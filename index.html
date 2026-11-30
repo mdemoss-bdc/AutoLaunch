@@ -5022,8 +5022,7 @@ document.addEventListener("click", function (e) {
   } else if (action === "queue-open-car") {
     const car = rawInventory.find(c => c.vin === vin);
     if (car) {
-      closeModal("queueModal");
-      openVehicleDetailsModal(car);
+      openQueueVehicleCard(car);
     }
   } else if (action === "queue-filter") {
     setQueueFilter(el.dataset.filter);
@@ -16603,6 +16602,55 @@ function renderQueueFilterBar(displayRows) {
 function setQueueFilter(key) {
     queueFilterKey = QUEUE_FILTER_CHIPS.some(c => c.key === key) ? key : "all";
     loadPostingQueue();
+}
+
+// QUEUE CARD OVERLAY (Matthew, 2026-11-30): a queue-row click opens
+// the vehicle card OVER the still-open queue (the queue-open-car
+// branch of the delegated click handler routes through
+// openQueueVehicleCard below) instead of closing the queue first —
+// closing the card drops the user back onto the queue exactly as
+// they left it, filter selection and scroll position untouched,
+// because this flow never closes or rebuilds the queue modal. Both
+// modals are fixed inset-0 z-50 and #queueModal sits LATER in the
+// DOM, so at equal z-index the queue would paint over the card; the
+// card is therefore raised with an inline z-index 60 for exactly as
+// long as it is open — the same pattern the Ask Luna inventory
+// cards use (LUNA-INVPLACE-350) — and an observer restores it the
+// moment the card hides again. Escape needs no new code: that
+// flow's capture-phase interceptor closes any details modal raised
+// to z-index 60 through closeModal, so Escape shuts the card, not
+// the queue underneath it. The card's own close paths (x button,
+// backdrop tap, Escape) all end at closeModal("vehicleDetailsModal"),
+// which has no queue side effects, so the queue underneath simply
+// shows its current data — no refresh is added here. Opened from
+// Inventory, the card is never raised and behaves exactly as before.
+let queueOverlayWatch = null;
+function queueLowerDetails() {
+  const m = document.getElementById("vehicleDetailsModal");
+  if (m) m.style.zIndex = "";
+  if (queueOverlayWatch) {
+    queueOverlayWatch.disconnect();
+    queueOverlayWatch = null;
+  }
+}
+function queueRaiseDetails() {
+  const m = document.getElementById("vehicleDetailsModal");
+  if (!m) return;
+  m.style.zIndex = "60";
+  if (queueOverlayWatch) return;
+  queueOverlayWatch = new MutationObserver(function () {
+    if (m.classList.contains("hidden")) queueLowerDetails();
+  });
+  queueOverlayWatch.observe(m, { attributes: true, attributeFilter: ["class"] });
+  // If the card never actually opens (the car vanished mid-click),
+  // do not leave the raise armed behind a hidden modal.
+  setTimeout(function () {
+    if (m.classList.contains("hidden")) queueLowerDetails();
+  }, 15000);
+}
+function openQueueVehicleCard(car) {
+  queueRaiseDetails();
+  openVehicleDetailsModal(car);
 }
 
 async function loadPostingQueue() {
