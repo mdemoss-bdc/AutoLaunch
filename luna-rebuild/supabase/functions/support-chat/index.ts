@@ -1239,9 +1239,17 @@ const DOC_CHUNKS: { id: string; title: string; k: [string, number][]; text: stri
    [
     "daily",
     1
+   ],
+   [
+    "video",
+    1
+   ],
+   [
+    "front",
+    1
    ]
   ],
-  "text": "Auto-post new arrivals: Tell AutoLaunch which locations and conditions to work from, and it queues every matching car that has not been posted yet — brand-new arrivals and the cars already sitting on your lot — then works through them at your daily posting limit. Queued cars go to Facebook Marketplace, plus your Facebook Page if you have switched that channel on. (Instagram posting is live, and TikTok is on its way — Automate-plan channels.)\nSteps:\n1. Flip the switch on this card — or open the card and press Done, because saving turns it on.\n2. Tick the locations it should post from (a location group counts as one pick) and pick the conditions — or leave everything unticked to post all cars from everywhere.\n3. Pick the minimum photo count. Cars with fewer real photos wait until more photos land on your website.\n4. Set how many may post per day under Safe posting limits — that limit covers everything that goes out in a day, and the auto poster fills the room that is left, newest cars first.\n5. Want more than Marketplace? Each channel's switch lives in Settings under its own tab — Facebook, Instagram or TikTok.\nGood to know:\n- Cars are picked up when your inventory syncs from your website feed — the nightly sync, or whenever you tap Sync Inventory in the left panel.\n- Posting itself runs through the AutoLaunch Chrome extension in your signed-in Facebook session — Chrome open, extension signed in.\n- Every auto-posted car counts against your daily posting limit, same as cars you queue by hand. …"
+  "text": "Auto-post new arrivals: Tell AutoLaunch which locations and conditions to work from, and it queues every matching car that has not been posted yet — brand-new arrivals and the cars already sitting on your lot — then works through them at your daily posting limit. Queued cars go to Facebook Marketplace, plus your Facebook Page if you have switched that channel on. (Instagram posting is live, and TikTok is on its way — Automate-plan channels.)\nSteps:\n1. Flip the switch on this card — or open the card and press Done, because saving turns it on.\n2. Tick the locations it should post from (a location group counts as one pick) and pick the conditions — or leave everything unticked to post all cars from everywhere.\n3. Pick the minimum photo count. Cars with fewer real photos wait until more photos land on your website.\n4. Set how many may post per day under Safe posting limits — that limit covers everything that goes out in a day, and the auto poster fills the room that is left, newest cars first.\n5. Want more than Marketplace? Each channel's switch lives in Settings under its own tab — Facebook, Instagram or TikTok.\nGood to know:\n- Cars are picked up when your inventory syncs from your website feed — the nightly sync, or whenever you tap Sync Inventory in the left panel.\n- Posting itself runs through the AutoLaunch Chrome extension in your signed-in Facebook session — Chrome open, extension signed in.\n- Every auto-posted car counts against your daily posting limit, same as cars you queue by hand.\n- Posting with video: keep a Facebook tab open in Chrome. When a post includes its video, the helper briefly brings the Facebook window to the front — but only after you've stepped away from the keyboard for about a minute. Busy working? The post just waits for a quiet moment. It never interrupts you."
  },
  {
   "id": "guide:repost",
@@ -1582,9 +1590,17 @@ const DOC_CHUNKS: { id: string; title: string; k: [string, number][]; text: stri
    [
     "install",
     1
+   ],
+   [
+    "video",
+    1
+   ],
+   [
+    "front",
+    1
    ]
   ],
-  "text": "The Chrome extension (your posting helper): AutoLaunch posts through a small Chrome extension — the helper — because Facebook Marketplace posting happens in YOUR signed-in Facebook session. The helper also powers Luca: it captures Marketplace chats into Prospects and delivers the replies you send from AutoLaunch. No helper, no posting and no chat sync — but your inventory, wishlist and settings live in AutoLaunch itself and work without it.\nSteps:\n1. Open the Chrome Extension page in AutoLaunch and click the Chrome Web Store install button there — one click, and Chrome keeps the helper up to date on its own. (A manual install is on the same page as a fallback: download, unzip, load it in chrome://extensions with Developer mode on.)\n2. Sign in to the helper with the same AutoLaunch account, and keep Chrome signed in to your Facebook account.\n3. Leave one computer as your hub: it must be AWAKE (locked is fine), with Chrome open and a Facebook or Messenger tab open. Posting, reposts, chat capture and reply delivery all run from that machine.\n4. In Chrome settings, exempt facebook.com from Memory Saver / tab sleeping — a slept Facebook tab can't post or sync.\n5. Confirm vs Full Auto: Confirm mode fills each listing in and waits for your click on Publish. Full Auto posts on its own. Start in Confirm until you trust the flow.\nGood to know: …"
+  "text": "The Chrome extension (your posting helper): AutoLaunch posts through a small Chrome extension — the helper — because Facebook Marketplace posting happens in YOUR signed-in Facebook session. The helper also powers Luca: it captures Marketplace chats into Prospects and delivers the replies you send from AutoLaunch. No helper, no posting and no chat sync — but your inventory, wishlist and settings live in AutoLaunch itself and work without it.\nSteps:\n1. Open the Chrome Extension page in AutoLaunch and click the Chrome Web Store install button there — one click, and Chrome keeps the helper up to date on its own. (A manual install is on the same page as a fallback: download, unzip, load it in chrome://extensions with Developer mode on.)\n2. Sign in to the helper with the same AutoLaunch account, and keep Chrome signed in to your Facebook account.\n3. Leave one computer as your hub: it must be AWAKE (locked is fine), with Chrome open and a Facebook or Messenger tab open. Posting, reposts, chat capture and reply delivery all run from that machine.\n4. In Chrome settings, exempt facebook.com from Memory Saver / tab sleeping — a slept Facebook tab can't post or sync.\n5. Confirm vs Full Auto: Confirm mode fills each listing in and waits for your click on Publish. Full Auto posts on its own. Start in Confirm until you trust the flow.\nGood to know:\n- Posting with video: keep a Facebook tab open in Chrome. When a post includes its video, the helper briefly brings the Facebook window to the front — but only after you've stepped away from the keyboard for about a minute. Busy working? The post just waits for a quiet moment. It never interrupts you."
  },
  {
   "id": "guide:inventory",
@@ -2240,9 +2256,17 @@ const DOC_CHUNKS: { id: string; title: string; k: [string, number][]; text: stri
    [
     "each",
     1
+   ],
+   [
+    "front",
+    1
+   ],
+   [
+    "keyboard",
+    1
    ]
   ],
-  "text": "VIN Reels: A short narrated showcase video made automatically from each car's real photos and details — a title card at the start shows the year, make, model, stock number and miles, big and centered so it reads right off the Instagram grid. A reel never shows the price: a baked-in price goes stale. Reels render in the background; you never upload or edit anything.\nSteps:\n1. Make one on demand: use the reel button on any car (Dashboard grid or table row, or the car's menu → Create reel), or open the car and use the VIN Reel section in its details.\n2. Watch the state on the car's chip: Reel queued…, Rendering reel…, Reel ready, or Reel failed. A ready reel plays right in the car's details.\n3. Turn on 'Make a video before posting' in Settings and posting waits for the video: each car is held until its reel is ready, then the video is attached to the Marketplace post right after it goes up.\nGood to know:\n- The gate never posts a car bare: with the setting on, a car whose video isn't ready stays held — it is not posted without its video.\n- If a video can't be attached after the car posts, the bare listing is taken back down and the post is retried. After 3 failed attempts the car stops and is flagged for your attention — nothing is left live without its video.\n- A failed render can be retried from the car's reel section. A reel is made from the car's real photos, so a car needs usable photos to get one. …"
+  "text": "VIN Reels: A short narrated showcase video made automatically from each car's real photos and details — a title card at the start shows the year, make, model, stock number and miles, big and centered so it reads right off the Instagram grid. A reel never shows the price: a baked-in price goes stale. Reels render in the background; you never upload or edit anything.\nSteps:\n1. Make one on demand: use the reel button on any car (Dashboard grid or table row, or the car's menu → Create reel), or open the car and use the VIN Reel section in its details.\n2. Watch the state on the car's chip: Reel queued…, Rendering reel…, Reel ready, or Reel failed. A ready reel plays right in the car's details.\n3. Turn on 'Make a video before posting' in Settings and posting waits for the video: each car is held until its reel is ready, then the video is attached to the Marketplace post right after it goes up.\nGood to know:\n- The gate never posts a car bare: with the setting on, a car whose video isn't ready stays held — it is not posted without its video.\n- If a video can't be attached after the car posts, the bare listing is taken back down and the post is retried. After 3 failed attempts the car stops and is flagged for your attention — nothing is left live without its video.\n- A failed render can be retried from the car's reel section. A reel is made from the car's real photos, so a car needs usable photos to get one.\n- Posting with video: keep a Facebook tab open in Chrome. When a post includes its video, the helper briefly brings the Facebook window to the front — but only after you've stepped away from the keyboard for about a minute. Busy working? The post just waits for a quiet moment. It never interrupts you."
  },
  {
   "id": "guide:trade",
