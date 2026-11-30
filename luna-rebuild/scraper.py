@@ -3691,6 +3691,70 @@ def _teammate_blocked_vins(uid: str) -> set:
         return set()
 
 
+REEL_BUFFER_TARGET = 10
+
+
+def _reel_buffer_fill(uid: str) -> int:
+    """RENDER BUFFER (Matthew, 2026-11-30): how many of this user's
+    reel buffer slots are already taken — distinct cars that are
+    still active in inventory, still have a pending marketplace
+    post, and already hold a live (queued / generating / ready)
+    reel. The box top-up watcher (reel_buffer_topup.py) keeps the
+    same count under the same definition. Raises on a failed read:
+    the caller picks the fallback."""
+    pending = set()
+    _off = 0
+    while True:
+        _page = (
+            db.table("auto_posting_queue")
+            .select("vin")
+            .eq("user_id", uid)
+            .eq("status", "pending")
+            .eq("action", "post")
+            .eq("target_channel", "marketplace")
+            .order("vin")
+            .range(_off, _off + 999)
+            .execute()
+        ).data or []
+        for r in _page:
+            if r.get("vin"):
+                pending.add(r["vin"])
+        if len(_page) < 1000:
+            break
+        _off += 1000
+    if not pending:
+        return 0
+    live = set()
+    _pending = sorted(pending)
+    for _i in range(0, len(_pending), 200):
+        _rows = (
+            db.table("vin_reels")
+            .select("vin")
+            .eq("user_id", uid)
+            .in_("vin", _pending[_i:_i + 200])
+            .in_("status", ["queued", "generating", "ready"])
+            .execute()
+        ).data or []
+        for r in _rows:
+            if r.get("vin"):
+                live.add(r["vin"])
+    if not live:
+        return 0
+    fill = 0
+    _live = sorted(live)
+    for _i in range(0, len(_live), 200):
+        _rows = (
+            db.table("scraped_inventory")
+            .select("vin")
+            .eq("user_id", uid)
+            .eq("is_active", True)
+            .in_("vin", _live[_i:_i + 200])
+            .execute()
+        ).data or []
+        fill += len({r["vin"] for r in _rows if r.get("vin")})
+    return fill
+
+
 def _queue_reel_jobs(uid: str, holds) -> None:
     """VIN REELS PHASE 2 (Matthew, 2026-11-05): ensure every car
     whose marketplace row was just queued HELD (awaiting_reel)
@@ -3714,8 +3778,26 @@ def _queue_reel_jobs(uid: str, holds) -> None:
             .execute()
         ).data or []
         have = {r.get("vin") for r in live if r.get("vin")}
+        # RENDER BUFFER GATE (Matthew, 2026-11-30): a pass never
+        # pushes the user's ready-or-in-flight reels past
+        # REEL_BUFFER_TARGET — a 200-car sync used to queue 200
+        # renders, most for cars that would sell, exit, or sit for
+        # weeks before posting. Holds past the cap keep their
+        # queue rows untouched; the box top-up watcher enqueues
+        # their renders later, in true post-queue order, as
+        # earlier reels are consumed. A failed fill read falls
+        # back to counting only this pass's own inserts, so even
+        # blind the pass adds at most REEL_BUFFER_TARGET renders.
+        try:
+            fill = _reel_buffer_fill(uid)
+        except Exception:
+            fill = 0
+        capped = 0
         for v, stk in holds:
             if v in have:
+                continue
+            if fill >= REEL_BUFFER_TARGET:
+                capped += 1
                 continue
             try:
                 db.table("vin_reels").insert({
@@ -3726,12 +3808,19 @@ def _queue_reel_jobs(uid: str, holds) -> None:
                     "status": "queued",
                 }).execute()
                 have.add(v)
+                fill += 1
             except Exception:
                 # The partial unique index allows one live
                 # (queued/generating) row per (user, VIN): a
                 # racing pass inserted it first. The hold
                 # resolves through that row — nothing to do.
                 pass
+        if capped:
+            print(
+                f"[*] VIN reel buffer for user {uid[:8]}: {capped} "
+                f"held car(s) left for the top-up watcher "
+                f"(buffer at {REEL_BUFFER_TARGET})."
+            )
     except Exception as e:
         print(f"[!] VIN reel job queue warning for user {uid[:8]} (non-fatal): {e}")
 
