@@ -4185,6 +4185,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       </div>
     </div>
     <div id="queueRetryNote" style="display:none" class="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2"></div>
+    <div id="queueFilterBar" class="flex flex-wrap items-center gap-1.5" style="display:none"></div>
     <div id="queueItemsList" class="space-y-2">
       <p class="text-xs text-slate-400 text-center py-8">Nothing queued yet. Pick a car on the Dashboard and press Post To Facebook — it lines up here, ready to launch.</p>
     </div>
@@ -5018,6 +5019,14 @@ document.addEventListener("click", function (e) {
     else selectedQueueIds.add(qid);
     el.checked = selectedQueueIds.has(qid);
     syncQueueBulkBar();
+  } else if (action === "queue-open-car") {
+    const car = rawInventory.find(c => c.vin === vin);
+    if (car) {
+      closeModal("queueModal");
+      openVehicleDetailsModal(car);
+    }
+  } else if (action === "queue-filter") {
+    setQueueFilter(el.dataset.filter);
   }
 });
 
@@ -16261,7 +16270,7 @@ function renderInstagramQueueRow(item) {
     const whenText = queueRowTimeText(item.created_at);
     return `
 
-        <div class="p-3 rounded-xl border border-slate-200 bg-slate-50" data-queue-row="${escapeHtml(item.id)}">
+        <div class="p-3 rounded-xl border border-slate-200 bg-slate-50${car ? " cursor-pointer hover:border-blue-300" : ""}" data-queue-row="${escapeHtml(item.id)}"${car ? ` data-action="queue-open-car" data-vin="${escapeHtml(item.vin || "")}"` : ""}>
 
             <div class="flex items-start justify-between">
 
@@ -16454,7 +16463,7 @@ const statusChip = blockedNoPhoto
 
     return `
 
-        <div class="p-3 rounded-xl border border-slate-200 bg-slate-50" data-queue-row="${escapeHtml(item.id)}">
+        <div class="p-3 rounded-xl border border-slate-200 bg-slate-50${car ? " cursor-pointer hover:border-blue-300" : ""}" data-queue-row="${escapeHtml(item.id)}"${car ? ` data-action="queue-open-car" data-vin="${escapeHtml(item.vin || "")}"` : ""}>
 
             <div class="flex items-start justify-between">
 
@@ -16533,6 +16542,67 @@ const statusChip = blockedNoPhoto
 
     `;
 
+}
+
+// QUEUE FILTER + CLICK-THROUGH (Matthew, 2026-11-30): the queue modal
+// gets a single-select chip row (All / Posts / Deletes / Price edits /
+// Shares / Instagram / TikTok / Failed) over the already-loaded merged
+// rows — pure show/hide, no new fetches — and a queue row whose car is
+// still in inventory opens that car's details card (the same
+// openVehicleDetailsModal the Inventory list opens), so a blocked row
+// ("Missing info — won't post") can be inspected and fixed. Rows whose
+// car has left inventory (a sold car's delete job, say) resolve to no
+// car in the row renderers and stay non-clickable. The row's own
+// controls (select / Remove / Retry / Dismiss) carry their own
+// data-action, so the delegated click handler's closest() match hits
+// them first and the card never opens from a control click.
+let queueFilterKey = "all";
+const QUEUE_FILTER_CHIPS = [
+    { key: "all", label: "All" },
+    { key: "post", label: "Posts" },
+    { key: "delete", label: "Deletes" },
+    { key: "update_price", label: "Price edits" },
+    { key: "share", label: "Shares" },
+    { key: "instagram", label: "Instagram" },
+    { key: "tiktok", label: "TikTok" },
+    { key: "failed", label: "Failed" }
+];
+function queueRowMatchesFilter(disp, key) {
+    if (!disp) return false;
+    if (key === "all") return true;
+    const item = disp.row || {};
+    if (key === "failed") return item.status === "failed";
+    if (key === "instagram") return disp.src === "ig" || item.target_channel === "instagram";
+    if (key === "tiktok") return disp.src === "fb" && item.target_channel === "tiktok";
+    // Action chips read the Facebook table's action; a row with no
+    // action recorded is a post (the channel fan-out inserts omit it).
+    return disp.src === "fb" && (item.action || "post") === key;
+}
+function queueFilterCountFor(displayRows, key) {
+    return (displayRows || []).filter(disp => queueRowMatchesFilter(disp, key)).length;
+}
+function renderQueueFilterBar(displayRows) {
+    const bar = document.getElementById("queueFilterBar");
+    if (!bar) return;
+    if (!displayRows || !displayRows.length) {
+        bar.innerHTML = "";
+        bar.style.display = "none";
+        return;
+    }
+    // The Shares chip exists only while share rows are actually in
+    // the loaded data.
+    const chips = QUEUE_FILTER_CHIPS.filter(c => c.key !== "share" || queueFilterCountFor(displayRows, "share") > 0);
+    if (!chips.some(c => c.key === queueFilterKey)) queueFilterKey = "all";
+    bar.style.display = "";
+    bar.innerHTML = chips.map(c => {
+        const n = queueFilterCountFor(displayRows, c.key);
+        const active = queueFilterKey === c.key;
+        return `<button type="button" data-action="queue-filter" data-filter="${c.key}" class="px-3 py-1.5 rounded-full border text-[11px] font-bold cursor-pointer ${active ? "bg-blue-600 text-white border-blue-600" : "bg-slate-50 text-slate-600 border-slate-200 hover:text-slate-900"}">${c.label} (${n})</button>`;
+    }).join("");
+}
+function setQueueFilter(key) {
+    queueFilterKey = QUEUE_FILTER_CHIPS.some(c => c.key === key) ? key : "all";
+    loadPostingQueue();
 }
 
 async function loadPostingQueue() {
@@ -16674,6 +16744,8 @@ async function loadPostingQueue() {
 
         if (!queueList) return;
 
+        renderQueueFilterBar(displayRows);
+
         if (!displayRows.length) {
 
             queueList.innerHTML = `
@@ -16685,7 +16757,20 @@ async function loadPostingQueue() {
             return;
         }
 
-        queueList.innerHTML = displayRows.map(disp => disp.src === "ig" ? renderInstagramQueueRow(disp.row) : renderFacebookQueueRow(disp.row)).join("");
+        const visibleRows = displayRows.filter(disp => queueRowMatchesFilter(disp, queueFilterKey));
+
+        if (!visibleRows.length) {
+
+            queueList.innerHTML = `
+                <p class="text-xs text-slate-400 text-center py-8">
+                    Nothing queued here.
+                </p>
+            `;
+
+            return;
+        }
+
+        queueList.innerHTML = visibleRows.map(disp => disp.src === "ig" ? renderInstagramQueueRow(disp.row) : renderFacebookQueueRow(disp.row)).join("");
 
     } catch (e) {
 
