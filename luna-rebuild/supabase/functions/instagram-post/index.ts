@@ -954,6 +954,7 @@ async function soldSweepCloseIntents(
   summary: FinishSummary,
   dryRun: boolean,
   budget: { used: number },
+  vacationIds: Set<string>,
 ): Promise<void> {
   const { data: intents } = await db
     .from("instagram_posts")
@@ -965,6 +966,7 @@ async function soldSweepCloseIntents(
     if (budget.used >= SOLD_SWEEP_LIMIT) break;
     const vin = intent.vin as string | null;
     if (!vin) continue;
+    if (vacationIds.has(intent.user_id as string)) continue; // [VACATION-374] paused account
     const state = await inventoryState(db, intent.user_id as string, vin);
     if (!state.known || !state.sold) continue;
     budget.used++;
@@ -995,6 +997,7 @@ async function soldSweepPublished(
   summary: FinishSummary,
   dryRun: boolean,
   budget: { used: number },
+  vacationIds: Set<string>,
 ): Promise<void> {
   const { data: rows } = await db
     .from("instagram_posts")
@@ -1007,6 +1010,7 @@ async function soldSweepPublished(
 
   for (const row of rows ?? []) {
     const userId = row.user_id as string;
+    if (vacationIds.has(userId)) continue; // [VACATION-374] paused account — no marks, no deletes
     const vin = row.vin as string | null;
     const mediaId = row.media_id as string | null;
     if (!vin || !mediaId) continue;
@@ -1582,6 +1586,7 @@ async function resumeTimedOutPublishes(
   db: Db,
   summary: FinishSummary,
   dryRun: boolean,
+  vacationIds: Set<string>,
 ): Promise<void> {
   const { data: rows } = await db
     .from("instagram_posts")
@@ -1591,7 +1596,8 @@ async function resumeTimedOutPublishes(
     .limit(50);
   const resumable = (rows ?? []).filter((row) =>
     row.container_id && !row.media_id &&
-    row.error_code === "media_processing_timeout"
+    row.error_code === "media_processing_timeout" &&
+    !vacationIds.has(row.user_id as string)
   ).slice(0, RESUME_CHECK_LIMIT);
   const connCache = new Map<string, ConnCheck>();
   for (const row of resumable) {
@@ -1724,6 +1730,20 @@ async function resumeTimedOutPublishes(
   }
 }
 
+// [VACATION-374] Vacation mode (Matthew, 2026-11-30): the
+// accounts whose user_settings.vacation_mode_enabled is on.
+// Every finisher pass skips them entirely — no parks, no
+// publishes, no sold marks, no sold deletes, no reclaims —
+// until the switch turns back off and the next run resumes
+// exactly where things left off.
+async function loadVacationUserIds(db: Db): Promise<Set<string>> {
+  const { data } = await db
+    .from("user_settings")
+    .select("user_id")
+    .eq("vacation_mode_enabled", true);
+  return new Set((data ?? []).map((r) => r.user_id as string));
+}
+
 // The finisher itself. dryRun reports the same decisions with no
 // writes and no Meta calls.
 async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
@@ -1736,6 +1756,12 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
     marked: [], mark_pending: [], mark_failed: [],
   };
 
+  // [VACATION-374] The paused accounts, loaded once per run.
+  const vacationIds = await loadVacationUserIds(db);
+  if (vacationIds.size) {
+    console.log(`instagram-post: vacation mode — skipping ${vacationIds.size} account(s) this run`);
+  }
+
   // 0) Reclaim abandoned claims: a finisher that died mid-publish
   //    leaves its intent at "finishing". Past 30 minutes the claim
   //    is certainly dead — resolve it FAILED rather than re-firing:
@@ -1745,7 +1771,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   const staleBefore = new Date(Date.now() - 30 * 60 * 1000).toISOString();
   const { data: staleRaw } = await db
     .from("instagram_posts")
-    .select("id, container_id, media_id, error_code")
+    .select("id, user_id, container_id, media_id, error_code")
     .eq("status", "finishing")
     .lt("created_at", staleBefore);
   // [IG-RESUME-363] A media-processing-timeout row (container
@@ -1755,7 +1781,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   const stale = (staleRaw ?? []).filter((row) => !(
     row.container_id && !row.media_id &&
     row.error_code === "media_processing_timeout"
-  ));
+  ) && !vacationIds.has(row.user_id as string));
   if (stale.length) {
     summary.reclaimed = stale.length;
     if (!dryRun) {
@@ -1785,6 +1811,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   for (const u of autoUsers ?? []) {
     if (parks >= FINISH_PARK_LIMIT) break;
     const userId = u.user_id as string;
+    if (vacationIds.has(userId)) continue; // [VACATION-374] paused account — park nothing
     const chk = await checkConnection(db, userId);
     if (chk.err) continue; // not connected / expired / unreadable — nothing to park
     const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -1861,7 +1888,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   // never publish one. The sweep shares its action budget with
   // the delete phase after the finish pass.
   const sweepBudget = { used: 0 };
-  await soldSweepCloseIntents(db, summary, dryRun, sweepBudget);
+  await soldSweepCloseIntents(db, summary, dryRun, sweepBudget, vacationIds);
 
   // Claim one parked intent atomically (awaiting_reel ->
   // finishing): exactly one publisher may ever proceed with it,
@@ -1892,6 +1919,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   let freshStarts = 0;
   for (const intent of intents ?? []) {
     const userId = intent.user_id as string;
+    if (vacationIds.has(userId)) { summary.skipped++; continue; } // [VACATION-374] paused account
     const vin = intent.vin as string | null;
     if (!vin) {
       summary.skipped++;
@@ -2004,12 +2032,12 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   // [IG-RESUME-363] Resume pass, after the finish pass so
   // brand-new posts go first: publish the timed-out containers
   // Meta has since finished processing.
-  await resumeTimedOutPublishes(db, summary, dryRun);
+  await resumeTimedOutPublishes(db, summary, dryRun, vacationIds);
 
   // [IG-SOLD-359] The delete sweep proper: two-sweep-confirmed
   // takedowns of published posts for sold/exited cars, gated on
   // the same auto-delete-on-exit switch as Marketplace.
-  await soldSweepPublished(db, summary, dryRun, sweepBudget);
+  await soldSweepPublished(db, summary, dryRun, sweepBudget, vacationIds);
   return summary;
 }
 
