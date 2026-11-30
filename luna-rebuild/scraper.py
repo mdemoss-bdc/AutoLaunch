@@ -4830,6 +4830,45 @@ def _auto_sync_skipped_uids(users, serving_job):
 # ==============================================================================
 
 # ==============================================================================
+# ========================= VACATION MODE START ================================
+# ==============================================================================
+# Vacation mode (Matthew, 2026-11-30): the app switch writes
+# user_settings.vacation_mode_enabled (additive column, DEFAULT
+# false). While it is ON the account is fully paused, so this
+# scraper must not sync its inventory and must not create queue
+# rows of any kind — the postpasses (_auto_post_filtered,
+# _queue_exit_listing_removals, _queue_exit_delete_retries,
+# _queue_price_updates) all ride a crawl or a served job, so
+# starving both starves them all. Unlike the auto-sync switch,
+# vacation bites even on a run serving a user-requested job: the
+# job is completed-and-skipped (see run_scraper), never crawled.
+# Fail-open the other way: the flag bites only on an explicit
+# True; an absent column/value, a missing settings row, or any
+# other shape means NOT on vacation (today's behavior for every
+# account).
+def _vacation_uids(users):
+    """UIDs whose vacation mode is ON. Pure: `users` is the loaded
+    user_settings rows."""
+    out = []
+    for u in users or []:
+        row = u or {}
+        uid = row.get("user_id")
+        if uid and row.get("vacation_mode_enabled") is True:
+            out.append(uid)
+    return out
+
+
+def _vacation_job_owner(settings_row):
+    """True when a served job's owner is on vacation. Pure:
+    `settings_row` is the job owner's loaded user_settings row
+    (None — a missing row is never on vacation)."""
+    return bool(settings_row) and settings_row.get(
+        "vacation_mode_enabled") is True
+# ==============================================================================
+# ========================== VACATION MODE END =================================
+# ==============================================================================
+
+# ==============================================================================
 # ====================== SCRAPER ENTRYPOINT START ==============================
 # ==============================================================================
 
@@ -5281,6 +5320,35 @@ async def run_scraper():
         except Exception as e:
             print(f"[!] Deferred-job pickup read failed (non-fatal): {e}")
 
+    # VACATION MODE (2026-11-30): a run serving a pending job
+    # whose owner is on vacation completes the row (0 cars) and
+    # stops — no crawl, no postpass, no queue rows — the same
+    # completion shape as the anchor guard below. This sits BEFORE
+    # the postpass adoption because a postpass for a vacation
+    # owner would queue posts, which is exactly what vacation
+    # forbids; it likewise covers anchor jobs (the box scheduler
+    # already refuses to queue those for vacation accounts — this
+    # is the backstop for a switch flipped between queue and run)
+    # and manual Sync jobs (vacation means no syncs at all, manual
+    # included — unlike the auto-sync switch, which manual sync
+    # bypasses). Fail-open: only an explicit True on the owner's
+    # loaded settings row bites.
+    if active_job is not None and _vacation_job_owner(target_settings_row):
+        print(
+            f"[*] Vacation mode ON for user {(target_uid or '')[:8]}: "
+            f"job {active_job_id} completed without syncing "
+            "(vacation pause)."
+        )
+        try:
+            db.table("scrape_jobs").update({
+                "status": "completed",
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+                "cars_synced": 0,
+            }).eq("id", active_job["id"]).execute()
+        except Exception as e:
+            print(f"[!] Vacation job completion stamp failed (non-fatal): {e}")
+        return
+
     # POSTPASS (2026-11-05): a helper-side DWS sync that completes a
     # full crawl stamps its assembled seen-VIN set on its job row
     # (helper_seen_vins) and leaves ONE 'postpass' job behind
@@ -5393,6 +5461,29 @@ async def run_scraper():
         users_to_scrape = [
             u for u in users_to_scrape
             if u.get("user_id") not in _auto_sync_skipped_set
+        ]
+
+    # VACATION MODE (2026-11-30): drop vacation accounts from any
+    # run that reaches here — AUTO sweeps and jobless targeted
+    # runs alike (a run serving a vacation owner's job already
+    # returned above). Visibly, never silently, same as the
+    # auto-sync drop. A dropped user's deferred jobs stay pending,
+    # exactly as they do for auto-sync-off accounts.
+    _vacation_skipped = _vacation_uids(users_to_scrape)
+    if _vacation_skipped:
+        for _skipped_uid in _vacation_skipped:
+            print(
+                f"[*] Vacation mode ON for user {_skipped_uid[:8]}: "
+                "skipping this run (no sync, no queue rows)."
+            )
+        print(
+            f"[*] Vacation: skipped {len(_vacation_skipped)} of "
+            f"{len(users_to_scrape)} account(s) on vacation."
+        )
+        _vacation_skipped_set = set(_vacation_skipped)
+        users_to_scrape = [
+            u for u in users_to_scrape
+            if u.get("user_id") not in _vacation_skipped_set
         ]
 
     # PREFERRED SYNC TIME ANCHOR (2026-11-25): an anchor job is an
