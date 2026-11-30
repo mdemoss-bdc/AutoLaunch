@@ -2279,6 +2279,17 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
         <span id="preferredSyncHint" class="text-slate-400" style="font-size:10px"></span>
       </span>
 
+      <span>&bull;</span>
+
+      <span class="flex items-center gap-1.5">
+        <span id="vacationModeLabel" class="text-slate-500 font-medium">Vacation mode</span>
+        <label class="relative inline-flex items-center cursor-pointer" title="Pause everything for this account — no syncs, no posts, no deletes, no price edits — until you turn it back off">
+          <input type="checkbox" id="chkVacationMode" onchange="toggleVacationModeSetting(this)" class="sr-only peer">
+          <div class="w-8 h-4 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-blue-600"></div>
+        </label>
+        <span id="vacationModeState" class="text-amber-600 font-semibold" style="font-size:10px"></span>
+      </span>
+
     </div>
 
   </div>
@@ -5182,6 +5193,16 @@ let autoSyncEnabled = true;
 // claim time; while it is on and posts are waiting, the helper
 // keeps this PC from sleeping or locking.
 let keepPcAwakeEnabled = true;
+// Vacation mode (Matthew, 2026-11-30): user_settings
+// .vacation_mode_enabled. DEFAULT OFF — only an explicit saved
+// true turns it on. While it is on, this account is paused end
+// to end: the app queues no automatic work (the sold-exit
+// auto-removal checks it), the box anchor scheduler skips the
+// account, the Instagram finisher skips it, and the helper
+// (v2.1.174+) claims nothing at all — not even rows already
+// queued. Manual actions stay possible in the UI; turning it
+// back off resumes everything, queued rows included.
+let vacationModeEnabled = false;
 // Preferred sync time (Matthew, 2026-11-25): user_settings
 // .preferred_sync_hour (0-23 in the user's own timezone; NULL = off)
 // + .preferred_sync_timezone (the IANA name captured from this
@@ -11421,6 +11442,11 @@ updateLastSyncDisplay();
         const chkKeepAwake = document.getElementById("chkKeepPcAwake");
         if (chkKeepAwake) chkKeepAwake.checked = keepPcAwakeEnabled;
       }
+      // Vacation mode: absent column leaves the default (OFF).
+      if (data.vacation_mode_enabled !== undefined && data.vacation_mode_enabled !== null) {
+        vacationModeEnabled = !!data.vacation_mode_enabled;
+        renderVacationModeControl();
+      }
       // Preferred sync time: an absent column or value leaves it off.
       if (data.preferred_sync_hour !== undefined) {
         let ph = data.preferred_sync_hour === null ? null : Number(data.preferred_sync_hour);
@@ -14528,7 +14554,9 @@ async function markVehicleSold(vin) {
   // PLANS (Matthew, 2026-10-28): automatic removal on exit is the
   // Automate delete feature. On Self Post the setting alone no longer
   // queues anything — the car is marked sold and the listing stays.
-  const autoRemoveActive = autoDeleteOnExitEnabled && tierAllows("auto_repost");
+  // Vacation mode (2026-11-30): while it is on, sold-exit queues
+  // nothing either — the car still marks sold, the listing stays.
+  const autoRemoveActive = autoDeleteOnExitEnabled && tierAllows("auto_repost") && !vacationModeEnabled;
 
   if ((car.status || "").toLowerCase() === "sold") {
     alert(`"${title}" is already marked sold.`);
@@ -15729,8 +15757,9 @@ async function removeVehicleFromInventory(vin) {
   const wasPosted = !!(car && car.marketplace_posted_at);
   // PLANS (Matthew, 2026-10-28): auto-removal on exit is the Automate
   // delete feature — the setting alone does not queue a removal on
-  // Self Post.
-  const autoRemoveActive = autoDeleteOnExitEnabled && tierAllows("auto_repost");
+  // Self Post. Vacation mode (2026-11-30): while it is on, the
+  // exit queues no removal — the car still leaves inventory.
+  const autoRemoveActive = autoDeleteOnExitEnabled && tierAllows("auto_repost") && !vacationModeEnabled;
   const removalNote = wasPosted && autoRemoveActive
     ? "\n\nIts Facebook listing will also be queued for removal — the helper will take it down."
     : "";
@@ -23594,6 +23623,51 @@ async function toggleKeepPcAwakeSetting(el) {
   } catch (err) {
     el.checked = !value;
     alert("Could not save the keep-awake setting: " + (err.message || "Unknown error"));
+  }
+}
+
+// Vacation mode: render the header switch from
+// vacationModeEnabled — the checkbox, the label's paused
+// styling, and the "Paused" state chip beside it.
+function renderVacationModeControl() {
+  const chkVacation = document.getElementById("chkVacationMode");
+  if (chkVacation) chkVacation.checked = vacationModeEnabled;
+  const vacationLabel = document.getElementById("vacationModeLabel");
+  if (vacationLabel) {
+    vacationLabel.className = vacationModeEnabled
+      ? "text-amber-600 font-semibold"
+      : "text-slate-500 font-medium";
+  }
+  const vacationState = document.getElementById("vacationModeState");
+  if (vacationState) vacationState.textContent = vacationModeEnabled ? "Paused" : "";
+}
+
+// Vacation mode: the switch writes
+// user_settings.vacation_mode_enabled immediately, like
+// Keep my PC awake. Every worker that reads the column
+// stands down for this account while it is on — the box
+// anchor scheduler, the Instagram finisher, and the
+// helper's claim gate (v2.1.174+). vacationModeEnabled,
+// which only an explicit saved true turns on, is what the
+// switch state reflects.
+async function toggleVacationModeSetting(el) {
+  if (!currentUser) { if (el) el.checked = !el.checked; return; }
+  const value = el.checked;
+  try {
+    const { error } = await supabaseClient
+      .from("user_settings")
+      .upsert({
+        user_id: currentUser.id,
+        vacation_mode_enabled: value,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "user_id" });
+    if (error) throw error;
+    vacationModeEnabled = value;
+    renderVacationModeControl();
+  } catch (err) {
+    el.checked = !value;
+    renderVacationModeControl();
+    alert("Could not save the vacation mode setting: " + (err.message || "Unknown error"));
   }
 }
 
