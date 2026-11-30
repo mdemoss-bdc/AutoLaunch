@@ -1678,10 +1678,16 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
         <h1 class="text-3xl font-black text-slate-900">Prospects</h1>
         <p class="text-slate-500 mt-1">Everyone who reached out about a car — and where they are in the buying process. Not a CRM. Just the list, kept current. <span class="text-blue-600 font-semibold cursor-pointer" onclick="openGuide('prospects')">How Prospects works →</span> <span class="text-blue-600 font-semibold cursor-pointer" onclick="openGuide('messages')">Get your messages flowing →</span></p>
       </div>
+      <div class="flex items-center gap-2 shrink-0">
+      <button type="button" onclick="openPasteChatModal()" class="px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs flex items-center gap-2 shadow-sm cursor-pointer hover:bg-slate-50">
+        <i class="fa-solid fa-paste text-[10px]"></i>
+        <span>Paste a chat</span>
+      </button>
       <button id="addProspectBtn" onclick="openProspectForm()" class="px-4 py-2.5 rounded-xl btn-gradient text-white font-bold text-xs flex items-center gap-2 shadow-sm cursor-pointer">
         <i class="fa-solid fa-plus text-[10px]"></i>
         <span>Add Prospect</span>
       </button>
+      </div>
     </div>
 
     <p id="prospectsSyncStatusRow" class="flex items-center gap-2 text-xs text-slate-500 -mt-2">
@@ -1766,6 +1772,8 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <button data-prospect-action="collapse-all-cards" class="px-3 py-1.5 rounded-full text-[11px] font-bold border cursor-pointer transition bg-white text-slate-600 border-slate-200 hover:bg-slate-50">Collapse all</button>
     </div>
     <!-- [PROSPECTS-COLLAPSE-356-MARKUP-END] -->
+
+    <div id="prospectsTodayStrip" class="hidden"></div>
 
     <div id="prospectsNudgeStrip" class="hidden"></div>
 
@@ -2821,6 +2829,65 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     <div class="flex gap-2.5 pt-1">
       <button onclick="saveProspectForm()" class="flex-1 py-2.5 rounded-xl btn-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Save Prospect</button>
       <button onclick="closeModal('prospectFormModal')" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs cursor-pointer">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<!-- Paste-a-chat import (Prospects upgrade, 2026-11-30): the rep
+     pastes a Marketplace chat; the parser pulls ONLY what the buyer
+     literally typed (name, car, phone, email, city/state) into an
+     editable preview, and nothing is saved until the rep confirms.
+     No thread_ref is created — a pasted chat is a manual prospect,
+     never a captured thread, and it can never resurrect a deleted
+     (tombstoned) prospect. -->
+<div id="pasteChatModal" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm hidden flex items-center justify-center p-4">
+  <div class="glass-card w-full max-w-lg rounded-2xl border border-slate-200 p-6 space-y-4 shadow-2xl bg-white text-slate-900 max-h-[90vh] overflow-y-auto">
+    <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+      <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+        <i class="fa-solid fa-paste text-blue-600"></i> Paste a chat
+      </h3>
+      <button onclick="closeModal('pasteChatModal')" class="text-slate-400 hover:text-slate-700 cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
+    </div>
+
+    <p class="text-[11px] text-slate-500 leading-relaxed">Copy a Marketplace conversation and paste it here. AutoLaunch pulls out only what the buyer actually typed — name, car, phone, email, where they're from — and shows it to you before anything is saved.</p>
+
+    <textarea id="pasteChatText" rows="7" placeholder="Paste the chat here…" class="w-full p-3 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+
+    <button onclick="previewPastedChat()" class="w-full py-2.5 rounded-xl btn-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Pull out the details</button>
+
+    <div id="pasteChatPreview" class="hidden space-y-3">
+      <div id="pasteChatDupe" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed"></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="col-span-2">
+          <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Name *</label>
+          <input type="text" id="pcName" oninput="updatePasteDupeWarning()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+        </div>
+        <div class="col-span-2">
+          <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Car they're asking about</label>
+          <input type="text" id="pcVehicle" oninput="updatePasteDupeWarning()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+        </div>
+        <div class="col-span-2">
+          <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Phone</label>
+          <input type="tel" id="pcPhone" oninput="updatePasteDupeWarning()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+        </div>
+        <div class="col-span-2">
+          <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Email</label>
+          <input type="email" id="pcEmail" oninput="updatePasteDupeWarning()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+        </div>
+        <div>
+          <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">City</label>
+          <input type="text" id="pcCity" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+        </div>
+        <div>
+          <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">State</label>
+          <input type="text" id="pcState" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+        </div>
+      </div>
+      <p id="pasteChatEvidence" class="text-[11px] text-slate-500 leading-relaxed"></p>
+      <div class="flex gap-2.5 pt-1">
+        <button onclick="savePastedChat()" class="flex-1 py-2.5 rounded-xl btn-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Save Prospect</button>
+        <button onclick="closeModal('pasteChatModal')" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs cursor-pointer">Cancel</button>
+      </div>
     </div>
   </div>
 </div>
@@ -20110,6 +20177,12 @@ function renderProspects() {
     pipeStats.innerHTML = parts.join(" · ");
     pipeStats.classList.toggle("hidden", !parts.length);
   }
+  // PROSPECTS UPGRADE (2026-11-30): "Needs you today" strip —
+  // rendered by renderProspectsTodayStrip from data already loaded
+  // (the same nudge computation the strip below uses, plus Visit
+  // set). Display only: it writes nothing.
+  renderProspectsTodayStrip();
+
   // LUCA PHASE 2 — "Needs a follow-up" strip (Track A). Rules
   // live in [luca-nudge-pure]; the strip only renders them.
   // Draft asks luca-draft into the strip's own panel; Dismiss
@@ -20219,6 +20292,7 @@ function renderProspects() {
       ${prospectChats[p.id] ? `<div class="mt-3 pt-3 border-t border-slate-100">
         <button data-prospect-action="draft" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3.5 py-2 rounded-xl btn-gradient text-white text-[11px] font-bold cursor-pointer shadow-sm">🌙 Draft reply with Luca</button>
         ${followDue ? `<button data-prospect-action="draft" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold cursor-pointer shadow-sm">⏰ Draft follow-up with Luca</button>` : ""}
+        ${quickChipsHtml(p)}
         <div id="lucaDraft-${escapeHtml(String(p.id))}"></div>
         <button data-prospect-action="toggle-thread" data-prospect-id="${escapeHtml(String(p.id))}" class="ml-2 px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer shadow-sm">💬 View conversation (${prospectChats[p.id].count}) ▾</button>
         <button data-prospect-action="trade-link" data-prospect-id="${escapeHtml(String(p.id))}" class="ml-2 px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer shadow-sm">🔗 Trade appraisal</button>
@@ -20246,6 +20320,8 @@ function renderProspects() {
       </div>` : ""}
       ${!prospectChats[p.id] && !p.thread_ref ? `<div class="mt-3 pt-3 border-t border-slate-100">
         <button data-prospect-action="trade-link" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer shadow-sm">🔗 Trade appraisal</button>
+        ${quickChipsHtml(p)}
+        <div id="lucaDraft-${escapeHtml(String(p.id))}"></div>
       </div>` : ""}
       </div>
     </div>`;
@@ -20291,9 +20367,445 @@ document.addEventListener("click", function (e) {
   else if (act === "intel-stage") applyProspectIntelStage(id, el);
   else if (act === "intel-dismiss") dismissProspectIntel(id, el);
   else if (act === "toggle-card") toggleProspectCard(id);
+  else if (act === "today-open") openProspectToday(id);
+  else if (act === "quick-chip") applyQuickChip(id, el.getAttribute("data-chip"), el);
+  else if (act === "copy-chip") copyQuickChip(id, el);
   else if (act === "expand-all-cards") setAllProspectCards(true);
   else if (act === "collapse-all-cards") setAllProspectCards(false);
 });
+
+/* =====================================================================
+   PROSPECTS UPGRADE (2026-11-30, Matthew's go): three additions on
+   the existing Prospects surface — a "Needs you today" strip,
+   quick-answer chips, and paste-a-chat import. The standing rules
+   do not move:
+   - Luca stays draft-only. Chips write a DRAFT into the same draft
+     panel the Luca draft uses (and prefill the reply box when a
+     thread is linked); the human always sends.
+   - Availability and price come ONLY from the one live inventory
+     row the prospect's car matches, verbatim. Sold / ambiguous /
+     no match -> a safe non-committal draft, never an invented
+     claim, and the panel says why.
+   - Financing points at the rep's own credit-app link only; the
+     trade chip offers the trade form link and NEVER a value.
+   - The paste parser fills ONLY what the buyer literally typed,
+     behind an editable confirm-before-save preview. It creates a
+     manual prospect with NO thread_ref, so it can never resurrect
+     a deleted (tombstoned) prospect.
+   ===================================================================== */
+
+// [prospects-today-pure:start]
+// "NEEDS YOU TODAY" (pure): today's list = the follow-up nudges
+// Luca already computed (oldest-quiet first — the most overdue
+// leads), plus every Visit-set prospect not already in that list
+// (the row stores no appointment date, so a live Visit-set stage
+// is the "relevant today" signal). Display only.
+function prospectsTodayEntries(prospectList, nudges, nowMs) {
+  const byId = {};
+  (prospectList || []).forEach(p => { if (p) byId[String(p.id)] = p; });
+  const seen = new Set();
+  const out = [];
+  (nudges || []).slice()
+    .sort((a, b) => (a.lastTouchAt || 0) - (b.lastTouchAt || 0))
+    .forEach(n => {
+      const p = byId[String(n.id)];
+      if (!p || seen.has(String(n.id))) return;
+      seen.add(String(n.id));
+      out.push({ id: p.id, kind: "follow", why: n.why || "Follow-up due" });
+    });
+  (prospectList || [])
+    .filter(p => p && (p.stage || "new") === "visit_set" && !seen.has(String(p.id)))
+    .sort((a, b) => String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || "")))
+    .forEach(p => {
+      seen.add(String(p.id));
+      out.push({ id: p.id, kind: "visit", why: "Visit set — check in today" });
+    });
+  return out;
+}
+// [prospects-today-pure:end]
+
+// [quick-chips-pure:start]
+// QUICK-ANSWER CHIPS (pure core): matching + draft text. The UI
+// shell below supplies the live context (inventory, closer
+// profile, trade link); everything testable lives here.
+const QUICK_CHIP_DEFS = [
+  { key: "available", label: "Still available?" },
+  { key: "price",     label: "Lowest price?" },
+  { key: "finance",   label: "Do you finance?" },
+  { key: "hours",     label: "Hours & location" },
+  { key: "visit",     label: "Test drive?" },
+  { key: "trade",     label: "Trade-in?" }
+];
+function quickChipNorm(s) {
+  return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+// Match free text (a prospect's vehicle_label, or a pasted chat)
+// to ONE live inventory row. Stock token first (unique per
+// account), then year + make + every model word. Anything but
+// exactly one hit is NOT a match — callers fall back to the safe
+// draft rather than guess which car the buyer means.
+function quickChipMatchText(text, inventory) {
+  const cars = (Array.isArray(inventory) ? inventory : []).filter(c => c && c.is_active !== false);
+  if (!cars.length) return { status: "none", car: null, count: 0 };
+  const hay = " " + quickChipNorm(text) + " ";
+  const byStock = cars.filter(c => {
+    const st = quickChipNorm(c.stock_number || c.stock_num || "");
+    return st.length >= 4 && hay.indexOf(" " + st + " ") >= 0;
+  });
+  if (byStock.length === 1) return { status: "matched", car: byStock[0], count: 1 };
+  if (byStock.length > 1) return { status: "ambiguous", car: null, count: byStock.length };
+  const ym = String(text || "").match(/\b(?:19|20)\d{2}\b/);
+  const year = ym ? Number(ym[0]) : null;
+  const cands = cars.filter(c => {
+    const make = quickChipNorm(c.make || "");
+    if (!make || hay.indexOf(" " + make + " ") < 0) return false;
+    const modelTokens = quickChipNorm(c.model || "").split(" ").filter(Boolean);
+    if (!modelTokens.length) return false;
+    if (!modelTokens.every(t => hay.indexOf(" " + t + " ") >= 0)) return false;
+    if (year && Number(c.year) && Number(c.year) !== year) return false;
+    return true;
+  });
+  if (cands.length === 1) return { status: "matched", car: cands[0], count: 1 };
+  if (cands.length > 1) return { status: "ambiguous", car: null, count: cands.length };
+  return { status: "none", car: null, count: 0 };
+}
+function quickChipCarName(car) {
+  if (!car) return "";
+  return [car.year, car.make, car.model, car.trim].filter(Boolean).join(" ");
+}
+function quickChipVehicleLabel(car) {
+  if (!car) return "";
+  const stock = car.stock_number || car.stock_num || "";
+  return quickChipCarName(car) + (stock ? ", stock " + stock : "");
+}
+function quickChipFmtHour(hhmm) {
+  const parts = String(hhmm || "").split(":").map(Number);
+  let h = parts[0];
+  if (!isFinite(h)) return "";
+  const m = parts[1] || 0;
+  const ap = h >= 12 ? "PM" : "AM";
+  h = h % 12; if (h === 0) h = 12;
+  return h + (m ? ":" + String(m).padStart(2, "0") : "") + " " + ap;
+}
+// Build one chip's draft. ctx: { firstName, match, creditUrl,
+// tradeUrl, storeName, storeToday, storeNextLabel, storeNextStart }
+// Returns { text, note } — note is set when the draft had to stay
+// non-committal, and the panel shows it so the rep knows why.
+function quickChipDraft(key, ctx) {
+  const c = ctx || {};
+  const hi = c.firstName ? "Hi " + c.firstName + "," : "Hi there,";
+  const match = c.match || { status: "none", car: null };
+  const car = match.status === "matched" ? match.car : null;
+  const carName = car ? quickChipCarName(car) : "";
+  const whyNot = match.status === "ambiguous"
+    ? "That description matches " + match.count + " cars in your live inventory, so this draft stays non-committal — pin down the exact car before you send."
+    : "That car isn't pinned to one live car in your inventory (it may have sold, or the card's car line is too loose), so this draft stays non-committal — double-check before you send.";
+  if (key === "available") {
+    if (car) return { text: hi + " yes — the " + carName + " is still here and available. Want me to have it pulled up for a test drive?", note: "" };
+    return { text: hi + " let me double-check on that one and get right back to you — I don't want to tell you wrong.", note: whyNot };
+  }
+  if (key === "price") {
+    const price = car ? Number(car.price) : NaN;
+    if (car && isFinite(price) && price > 0) {
+      return { text: "The " + carName + " is listed at $" + price.toLocaleString("en-US") + " — that's our advertised price. I can't promise anything under that without my manager, but come see it in person and we'll do our best.", note: "" };
+    }
+    if (car) return { text: hi + " let me confirm the exact price on the " + carName + " with my desk and get right back to you — I don't want to quote you wrong.", note: "That car has no listed price in your inventory right now, so this draft doesn't quote one." };
+    return { text: hi + " let me confirm the exact price on that one with my desk and get right back to you — I don't want to quote you wrong.", note: whyNot };
+  }
+  if (key === "finance") {
+    if (c.creditUrl) return { text: hi + " we do offer financing — you can start the application right here: " + c.creditUrl + " The finance team reviews every application themselves; I can't quote rates or promise an approval, but it only takes a few minutes.", note: "" };
+    return { text: hi + " we do work with lenders on financing — applications and rates are handled by our finance team, so I can't quote numbers here. Want me to have them reach out to you?", note: "No credit-app link is saved in Luca's profile, so this draft doesn't include one — add it under Luca · AI Assistant to have it ready." };
+  }
+  if (key === "hours") {
+    const store = c.storeName ? " at " + c.storeName : "";
+    if (c.storeToday && c.storeToday.open) {
+      return { text: "We're open today" + store + " from " + quickChipFmtHour(c.storeToday.start) + " to " + quickChipFmtHour(c.storeToday.end) + " — come on by, or tell me a time and I'll have the car ready.", note: "" };
+    }
+    if (c.storeToday && !c.storeToday.open && c.storeNextLabel) {
+      return { text: "We're closed today" + store + " — we reopen " + c.storeNextLabel + " at " + quickChipFmtHour(c.storeNextStart) + ". Want me to set your visit for then?", note: "" };
+    }
+    return { text: hi + " tell me what day and time suits you and I'll confirm we're here — I don't want to give you the wrong hours.", note: "Store hours aren't saved in Luca's profile yet, so this draft doesn't quote any — add them under Luca · AI Assistant to have them ready." };
+  }
+  if (key === "visit") {
+    if (car) return { text: hi + " let's set up a test drive — when works for you? I'll have the " + carName + " pulled up front and ready.", note: "" };
+    return { text: hi + " let's set up a test drive — when works for you? I'll have the car pulled up front and ready.", note: "" };
+  }
+  if (key === "trade") {
+    if (c.tradeUrl) return { text: hi + " if you've got a trade, this quick form gets it in front of our desk: " + c.tradeUrl + " Fill it in and they'll work up a real number — trade values are the desk's call, so I can't quote one here.", note: "" };
+    return { text: hi + " we do take trades — the desk works up every trade value in person, so I can't quote one here. Bring it by and they'll look it over, or I can send you our trade form link.", note: "The trade form link wasn't available just now, so this draft offers it instead of linking it." };
+  }
+  return { text: "", note: "" };
+}
+// [quick-chips-pure:end]
+
+// [paste-chat-pure:start]
+// PASTE-A-CHAT PARSER (pure): reads a pasted chat and returns
+// ONLY what the buyer literally typed — contact facts reuse the
+// autopull extractors (same conservative rules, same receipts),
+// the car must match the rep's own live inventory, and the name
+// must be stated ("my name is…"), label a speaker line, or stand
+// alone at the top the way Messenger copies lead with it. The
+// rep's own name is never taken as the buyer's.
+function pasteChatName(text, repName) {
+  const raw = String(text || "");
+  const rep = quickChipNorm(repName || "");
+  const nameOk = s => {
+    const words = String(s || "").trim().split(/\s+/);
+    if (words.length < 1 || words.length > 3) return "";
+    if (!words.every(w => /^[A-Z][a-zA-Z'.-]*$/.test(w))) return "";
+    const joined = words.join(" ");
+    if (quickChipNorm(joined) === rep) return "";
+    if (/\b(marketplace|facebook|messenger|listing|listed|price|stock|vin)\b/i.test(joined)) return "";
+    return joined;
+  };
+  let m = raw.match(/\bmy name is ([A-Z][a-z]+(?: [A-Z][a-zA-Z'.-]+){0,2})/)
+       || raw.match(/\bthis is ([A-Z][a-z]+(?: [A-Z][a-zA-Z'.-]+){0,2})/);
+  if (m) { const n = nameOk(m[1]); if (n) return n; }
+  const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  for (const line of lines.slice(0, 12)) {
+    const lm = line.match(/^([A-Z][a-zA-Z'.-]+(?: [A-Z][a-zA-Z'.-]+){1,2})\s*[:：]\s*\S/);
+    if (lm) { const n = nameOk(lm[1]); if (n) return n; }
+  }
+  for (let i = 0; i < Math.min(lines.length - 1, 6); i++) {
+    if (lines[i].split(/\s+/).length >= 2) { const n = nameOk(lines[i]); if (n) return n; }
+  }
+  return "";
+}
+function parsePastedChat(text, inventory, repName) {
+  const raw = String(text || "");
+  const out = { name: "", vehicleLabel: "", phone: "", email: "", city: "", state: "", evidence: [] };
+  const phones = prospectIntelPhones(raw);
+  if (phones.length) { out.phone = phones[0]; out.evidence.push("phone " + phones[0]); }
+  const emails = prospectIntelEmails(raw);
+  if (emails.length) { out.email = emails[0]; out.evidence.push("email " + emails[0]); }
+  const loc = prospectIntelLocation(raw);
+  if (loc) { out.city = loc.city; out.state = loc.state; out.evidence.push("location " + loc.city + ", " + loc.state); }
+  const match = quickChipMatchText(raw, inventory);
+  if (match.status === "matched" && match.car) {
+    out.vehicleLabel = quickChipVehicleLabel(match.car);
+    out.evidence.push("car matched to your inventory: " + out.vehicleLabel);
+  }
+  out.name = pasteChatName(raw, repName);
+  if (out.name) out.evidence.unshift("name " + out.name);
+  return out;
+}
+// [paste-chat-pure:end]
+
+/* ---- Prospects upgrade · UI wiring (not pure) ---- */
+
+// "Needs you today" strip: rendered from renderProspects with the
+// same nudge computation the follow-up strip uses, plus Visit set.
+// Tapping an entry opens that prospect's card — display only.
+function renderProspectsTodayStrip() {
+  const strip = document.getElementById("prospectsTodayStrip");
+  if (!strip) return;
+  const prof = (closerRecord && closerRecord.profile) || {};
+  const hasSched = !!(prof.schedule || (Array.isArray(prof.work_days) && prof.work_days.length));
+  const nudges = lucaComputeNudges(prospects, prospectMessages, Date.now(), hasSched ? clEffectiveSchedule(prof) : null);
+  const entries = prospectsTodayEntries(prospects, nudges, Date.now());
+  if (!entries.length) {
+    strip.innerHTML = "";
+    strip.classList.add("hidden");
+    return;
+  }
+  const byId = {};
+  prospects.forEach(p => { byId[String(p.id)] = p; });
+  strip.innerHTML = `<div class="glass-card rounded-2xl border border-rose-200 bg-rose-50 shadow-sm p-5">
+    <h3 class="font-bold text-slate-900 text-sm">🔥 Needs you today <span class="font-mono text-rose-700">${entries.length}</span></h3>
+    <p class="text-[11px] text-slate-500 mt-0.5">Follow-ups that are due, and visits on the books. Tap one to jump to their card.</p>
+    <div class="mt-3 space-y-2">${entries.map(en => {
+      const ep = byId[String(en.id)] || {};
+      return `<button data-prospect-action="today-open" data-prospect-id="${escapeHtml(String(en.id))}" class="w-full text-left rounded-xl bg-white border border-rose-200 p-3 cursor-pointer hover:bg-rose-50">
+        <span class="text-sm font-bold text-slate-900">${escapeHtml(ep.name || "Prospect")}</span>${ep.vehicle_label ? ` <span class="text-xs font-semibold text-slate-500">· ${escapeHtml(ep.vehicle_label)}</span>` : ""}
+        <span class="block text-[11px] text-rose-800 font-semibold mt-0.5">${en.kind === "visit" ? "📅 " : "⏰ "}${escapeHtml(en.why)}</span>
+      </button>`;
+    }).join("")}</div>
+  </div>`;
+  strip.classList.remove("hidden");
+}
+
+function openProspectToday(id) {
+  const p = prospects.find(x => String(x.id) === String(id));
+  if (!p) return;
+  if (prospectsStageFilter !== "all" && (p.stage || "new") !== prospectsStageFilter) prospectsStageFilter = "all";
+  setProspectCardOpen(id, true);
+  renderProspects();
+  const card = document.querySelector(`[data-prospect-card="${String(id).replace(/"/g, "")}"]`);
+  if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// Quick-answer chips: the row rendered inside a prospect card's
+// draft area. Tapping one builds the grounded draft (pure core
+// above) and lands it in the card's existing Luca draft panel —
+// same textarea, same copy flow — and in the reply box when a
+// Messenger thread is linked. Nothing is ever sent from here.
+function quickChipsHtml(p) {
+  const pid = escapeHtml(String(p.id));
+  return `<div class="mt-2.5 flex items-center gap-1.5 flex-wrap"><span class="text-[11px] font-black text-slate-400 uppercase tracking-wider mr-0.5">Quick answers</span>${QUICK_CHIP_DEFS.map(d => `<button data-prospect-action="quick-chip" data-chip="${d.key}" data-prospect-id="${pid}" class="px-2.5 py-1.5 rounded-full bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer hover:bg-slate-50">${d.label}</button>`).join("")}</div>`;
+}
+
+async function applyQuickChip(id, key, btn) {
+  const p = prospects.find(x => String(x.id) === String(id));
+  const panel = document.getElementById("lucaDraft-" + id);
+  if (!p || !panel || !key) return;
+  let tradeUrl = null;
+  if (key === "trade") {
+    try { if (!tradeToken) await ensureTradeToken(); } catch (e) { /* fail-soft: the draft offers the link instead */ }
+    if (tradeToken) tradeUrl = TRADE_PAGE_URL + "?t=" + tradeLinkId();
+  }
+  const prof = (closerRecord && closerRecord.profile) || {};
+  let storeToday = null, storeNextLabel = "", storeNextStart = "";
+  if (prof.store_schedule) {
+    const sched = clEffectiveStoreSchedule(prof);
+    const dayKeys = LUCA_NUDGE_DAYS; // indexed by Date.getDay(): sun..sat
+    const dayNames = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
+    const todayKey = dayKeys[new Date().getDay()];
+    storeToday = sched[todayKey] || null;
+    if (storeToday && !storeToday.open) {
+      for (let off = 1; off <= 7; off++) {
+        const k = dayKeys[(new Date().getDay() + off) % 7];
+        if (sched[k] && sched[k].open) {
+          storeNextLabel = off === 1 ? "tomorrow" : dayNames[k];
+          storeNextStart = sched[k].start;
+          break;
+        }
+      }
+    }
+  }
+  const firstName = String(p.name || "").trim().split(/\s+/)[0] || "";
+  const draft = quickChipDraft(key, {
+    firstName: firstName && firstName.toLowerCase() !== "prospect" ? firstName : "",
+    match: quickChipMatchText(p.vehicle_label || "", rawInventory),
+    creditUrl: prof.credit_app_url || "",
+    tradeUrl,
+    storeName: (typeof currentStore !== "undefined" && currentStore && currentStore.name && currentStore.name !== "Dealership Inventory") ? currentStore.name : "",
+    storeToday, storeNextLabel, storeNextStart
+  });
+  if (!draft.text) return;
+  lucaDrafts[id] = draft.text;
+  panel.innerHTML = `
+    ${draft.note ? `<p class="mt-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">⚠ ${escapeHtml(draft.note)}</p>` : ""}
+    <textarea id="lucaDraftText-${escapeHtml(String(id))}" rows="3" class="mt-2 w-full p-3 rounded-xl bg-blue-50 border border-blue-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600">${escapeHtml(draft.text)}</textarea>
+    <div class="mt-2 flex items-center gap-2 flex-wrap">
+      <button data-prospect-action="copy-chip" data-prospect-id="${escapeHtml(String(id))}" class="px-3 py-1.5 rounded-lg btn-gradient text-white text-[11px] font-bold cursor-pointer">Copy draft</button>
+      <span class="text-[11px] text-slate-400">Quick answer — a starting draft, grounded in your live inventory. Edit it, then copy it into the chat${p.thread_ref ? " — it's also sitting in the reply box below" : ""}. You always send it.</span>
+    </div>`;
+  const replyBox = document.getElementById("lucaReplyText-" + id);
+  if (replyBox) replyBox.value = draft.text;
+}
+
+// Copy for chip drafts: clipboard only. Chip text is a template,
+// not a Luca draft, so it never feeds Luca's correction learning.
+function copyQuickChip(id, btn) {
+  const ta = document.getElementById("lucaDraftText-" + id);
+  const text = (ta ? ta.value : "").trim();
+  if (!text || !btn) return;
+  const done = () => { const o = btn.innerHTML; btn.innerHTML = "Copied ✓"; setTimeout(() => { btn.innerHTML = o; }, 2000); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(done);
+  } else {
+    const tmp = document.createElement("textarea");
+    tmp.value = text;
+    document.body.appendChild(tmp);
+    tmp.select();
+    try { document.execCommand("copy"); } catch (e) { /* best effort */ }
+    tmp.remove();
+    done();
+  }
+}
+
+// Paste-a-chat import: parse -> editable preview -> confirm save.
+function openPasteChatModal() {
+  const ta = document.getElementById("pasteChatText");
+  if (ta) ta.value = "";
+  const pv = document.getElementById("pasteChatPreview");
+  if (pv) pv.classList.add("hidden");
+  const warn = document.getElementById("pasteChatDupe");
+  if (warn) { warn.classList.add("hidden"); warn.innerHTML = ""; }
+  const modal = document.getElementById("pasteChatModal");
+  if (modal) modal.classList.remove("hidden");
+}
+
+function previewPastedChat() {
+  const ta = document.getElementById("pasteChatText");
+  const text = ta ? ta.value : "";
+  if (!String(text).trim()) { alert("Paste the chat first."); return; }
+  const repName = ((closerRecord && closerRecord.profile) || {}).rep_name || "";
+  const parsed = parsePastedChat(text, rawInventory, repName);
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ""; };
+  set("pcName", parsed.name);
+  set("pcVehicle", parsed.vehicleLabel);
+  set("pcPhone", parsed.phone);
+  set("pcEmail", parsed.email);
+  set("pcCity", parsed.city);
+  set("pcState", parsed.state);
+  const ev = document.getElementById("pasteChatEvidence");
+  if (ev) ev.textContent = parsed.evidence.length
+    ? "Filled in only from the buyer's own words: " + parsed.evidence.join(" · ") + ". Check it over — you can fix anything before saving."
+    : "Nothing could be pulled out for sure — fill in what you know below.";
+  updatePasteDupeWarning();
+  const pv = document.getElementById("pasteChatPreview");
+  if (pv) pv.classList.remove("hidden");
+}
+
+function pasteDupeMatches(fields) {
+  const nm = quickChipNorm(fields.name || "");
+  if (!nm) return [];
+  const phone = String(fields.phone || "").replace(/\D/g, "");
+  const email = String(fields.email || "").trim().toLowerCase();
+  const veh = quickChipNorm(fields.vehicle || "");
+  return prospects.filter(p => {
+    if (quickChipNorm(p.name || "") !== nm) return false;
+    if (phone && String(p.phone || "").replace(/\D/g, "") === phone) return true;
+    if (email && String(p.email || "").trim().toLowerCase() === email) return true;
+    if (veh && quickChipNorm(p.vehicle_label || "") === veh) return true;
+    return false;
+  });
+}
+
+function readPasteFields() {
+  const get = id => { const el = document.getElementById(id); return el ? el.value.trim() : ""; };
+  return { name: get("pcName"), vehicle: get("pcVehicle"), phone: get("pcPhone"), email: get("pcEmail"), city: get("pcCity"), state: get("pcState") };
+}
+
+function updatePasteDupeWarning() {
+  const warn = document.getElementById("pasteChatDupe");
+  if (!warn) return;
+  const dupes = pasteDupeMatches(readPasteFields());
+  if (!dupes.length) { warn.classList.add("hidden"); warn.innerHTML = ""; return; }
+  const d = dupes[0];
+  warn.innerHTML = "⚠ <strong>You may already have this prospect:</strong> " + escapeHtml(d.name || "Prospect") +
+    (d.vehicle_label ? " · " + escapeHtml(d.vehicle_label) : "") +
+    " (stage: " + escapeHtml(prospectStage(d.stage || "new").label) + "). Saving will add a separate prospect — check first if it's the same person.";
+  warn.classList.remove("hidden");
+}
+
+async function savePastedChat() {
+  const f = readPasteFields();
+  if (!f.name) { alert("Please add the prospect's name — that's the one required field."); return; }
+  const dupes = pasteDupeMatches(f);
+  if (dupes.length && !confirm("You already have a prospect like this (" + (dupes[0].name || "Prospect") + "). Save anyway as a separate prospect?")) return;
+  const payload = {
+    name: f.name,
+    city: f.city || null,
+    state: f.state || null,
+    email: f.email || null,
+    phone: f.phone || null,
+    vehicle_label: f.vehicle || null,
+    stage: "new",
+    notes: "Added by pasting a chat.",
+    source: "manual"
+  };
+  try {
+    await persistProspect(payload);
+    closeModal('pasteChatModal');
+    await loadProspects();
+    renderProspects();
+  } catch (err) {
+    alert("Could not save that prospect: " + (err.message || err));
+  }
+}
+
 
 // REAL-MESSAGE RULE (Matthew's ask, 2026-10-26): Luca's drafts are
 // saved as closer_messages rows (direction 'out', origin 'ai') so
