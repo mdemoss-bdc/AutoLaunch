@@ -3525,6 +3525,40 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           </div>
 
         </div>
+        <!-- KEEP MY PC AWAKE (Matthew, 2026-11-30) -->
+
+        <div class="glass-card rounded-2xl p-6">
+
+          <div class="flex items-center justify-between">
+
+            <div>
+
+              <h3 class="font-bold text-lg">
+                Keep my PC awake
+              </h3>
+
+              <p class="text-sm text-slate-500">
+                While you have posts waiting, your helper keeps this PC from sleeping or locking. Turn off if you don't want that.
+              </p>
+
+            </div>
+
+            <label class="relative inline-flex items-center cursor-pointer">
+
+              <input
+                type="checkbox"
+                id="chkKeepPcAwake"
+                checked
+                onchange="toggleKeepPcAwakeSetting(this)"
+                class="sr-only peer">
+
+              <div class="w-11 h-6 bg-slate-200 rounded-full peer-checked:bg-blue-600 after:absolute after:top-[2px] after:left-[2px] after:bg-white after:h-5 after:w-5 after:rounded-full after:transition-all peer-checked:after:translate-x-5"></div>
+
+            </label>
+
+          </div>
+
+        </div>
         <!-- VIN REEL BEFORE POST (Matthew, 2026-11-05) -->
 
         <div class="glass-card rounded-2xl p-6">
@@ -5141,6 +5175,13 @@ let igSoldMode = "delete";
 // AUTO runs for users who turned it off; manual syncs (pending
 // scrape_jobs rows) are never affected.
 let autoSyncEnabled = true;
+// Keep my PC awake (Matthew, 2026-11-30): user_settings
+// .keep_pc_awake_enabled. DEFAULT ON — an absent column or an
+// unreadable value means keep-awake stays on; only an explicit
+// saved false turns it off. The helper reads the same column at
+// claim time; while it is on and posts are waiting, the helper
+// keeps this PC from sleeping or locking.
+let keepPcAwakeEnabled = true;
 // Preferred sync time (Matthew, 2026-11-25): user_settings
 // .preferred_sync_hour (0-23 in the user's own timezone; NULL = off)
 // + .preferred_sync_timezone (the IANA name captured from this
@@ -11373,6 +11414,12 @@ updateLastSyncDisplay();
         autoSyncEnabled = !!data.auto_sync_enabled;
         const chkAutoSync = document.getElementById("chkAutoSync");
         if (chkAutoSync) chkAutoSync.checked = autoSyncEnabled;
+      }
+      // Keep my PC awake: absent column leaves the default (ON).
+      if (data.keep_pc_awake_enabled !== undefined && data.keep_pc_awake_enabled !== null) {
+        keepPcAwakeEnabled = !!data.keep_pc_awake_enabled;
+        const chkKeepAwake = document.getElementById("chkKeepPcAwake");
+        if (chkKeepAwake) chkKeepAwake.checked = keepPcAwakeEnabled;
       }
       // Preferred sync time: an absent column or value leaves it off.
       if (data.preferred_sync_hour !== undefined) {
@@ -23521,6 +23568,32 @@ async function toggleAutoSyncSetting(el) {
   } catch (err) {
     el.checked = !value;
     alert("Could not save the auto-sync setting: " + (err.message || "Unknown error"));
+  }
+}
+
+// Keep my PC awake: the switch writes
+// user_settings.keep_pc_awake_enabled immediately, like
+// Auto-sync. The helper reads the same column at claim time;
+// while it is on and the user has posts waiting, the helper
+// keeps this PC from sleeping or locking. keepPcAwakeEnabled,
+// which only an explicit saved false turns off, is what the
+// switch state reflects.
+async function toggleKeepPcAwakeSetting(el) {
+  if (!currentUser) { if (el) el.checked = !el.checked; return; }
+  const value = el.checked;
+  try {
+    const { error } = await supabaseClient
+      .from("user_settings")
+      .upsert({
+        user_id: currentUser.id,
+        keep_pc_awake_enabled: value,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "user_id" });
+    if (error) throw error;
+    keepPcAwakeEnabled = value;
+  } catch (err) {
+    el.checked = !value;
+    alert("Could not save the keep-awake setting: " + (err.message || "Unknown error"));
   }
 }
 
