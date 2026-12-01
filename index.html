@@ -14141,15 +14141,16 @@ function toggleRowDropdown(event, vin) {
   if (addItem) addItem.classList.toggle("hidden", !!ddCar && !addPhotosOffered(ddCar));
 
   // MANUAL CARS (2026-12-01): Post Now shows only for a hand-added
-  // car that has not posted yet. Single-car sync and reel creation
-  // are feed features — a hand-added car has no dealer page to sync
-  // from and gets no rendered reel in v1 — so both hide for it.
+  // car that has not posted yet. Single-car sync is a feed feature
+  // — a hand-added car has no dealer page to sync from — so it
+  // hides for it. Reel creation hides only while the car has no
+  // photos to render from; with photos it behaves like any car.
   const postNowItem = document.getElementById("dropdownPostNowItem");
   if (postNowItem) postNowItem.classList.toggle("hidden", !(ddCar && ddCar.is_manual === true && !ddCar.marketplace_posted_at));
   const syncItem = document.getElementById("dropdownSyncOneItem");
   if (syncItem) syncItem.classList.toggle("hidden", !!(ddCar && ddCar.is_manual === true));
   const reelItem = document.getElementById("dropdownVinReelItem");
-  if (reelItem) reelItem.classList.toggle("hidden", !!(ddCar && ddCar.is_manual === true));
+  if (reelItem) reelItem.classList.toggle("hidden", !!(ddCar && ddCar.is_manual === true && !hasRealPhoto(ddCar)));
 
   // VIN Reel item label follows the car's reel state.
   const reelLabel = document.getElementById("dropdownVinReelLabel");
@@ -15132,9 +15133,12 @@ async function saveVehicleColors() {
 // live in custom_photo_urls, added afterwards through the Add
 // Photos flow; the video is the car's own user video). A manual
 // car is never auto-queued (the scraper's auto-post pass skips
-// is_manual), never reel-rendered in v1, and never exited by a
-// sync (the scraper's stale pass fences is_manual, and scoped
-// passes never see it — its source_key stays null).
+// is_manual) and never exited by a sync (the scraper's stale
+// pass fences is_manual, and scoped passes never see it — its
+// source_key stays null). With photos, it renders a VIN reel
+// from them like a scraped car (the render buffer and the
+// helper's claim-time hold both admit it); its own user video
+// still wins over the render at post time.
 // POST NOW: the manual car's jump-the-line post. One queue row
 // (action 'post', post_origin 'manual' — so trial/usage counting
 // keeps working — and post_now=true). Helper v2.1.183+ claims a
@@ -15930,9 +15934,13 @@ async function refreshVinReels() {
 async function vinReelAction(vin) {
   const car = rawInventory.find(c => c.vin === vin);
   if (!car || !currentUser) return;
-  if (car.is_manual === true) {
-    // MANUAL CARS (2026-12-01): no rendered reels in v1.
-    alert("Hand-added cars don't get a rendered reel — they post with your photos, or with your own video from the car's card.");
+  if (car.is_manual === true && !hasRealPhoto(car)) {
+    // MANUAL CARS (2026-12-01): a hand-added car WITH photos
+    // gets a rendered reel like any car (the flow below); with
+    // no photos there is nothing to render from, so point at
+    // the photo picker instead — the postNowVehicle pattern.
+    alert("That vehicle has no photos yet, so there's nothing to render a reel from.\n\nAdd your photos first — the photo picker opens now.");
+    openAddPhotosModal(vin);
     return;
   }
   const reel = vinReelFor(car);
@@ -15971,7 +15979,9 @@ function renderDetailsReelSection() {
   const car = rawInventory.find(c => c.vin === detailsReelVin);
   if (!car) return;
   const reel = vinReelFor(car);
-  const sig = detailsReelVin + ":" + (reel ? reel.status + ":" + (reel.video_url || "") : "none");
+  // A manual car's section also turns on its photo state:
+  // the explainer becomes the reel section once photos land.
+  const sig = detailsReelVin + ":" + (reel ? reel.status + ":" + (reel.video_url || "") : "none") + (car.is_manual === true ? ":" + (hasRealPhoto(car) ? "photos" : "nophotos") : "");
   if (sig === detailsReelRenderedSig) return; // never restart a playing video on a poll tick
   detailsReelRenderedSig = sig;
   el.innerHTML = vinReelSectionInnerHtml(car);
@@ -15983,12 +15993,14 @@ function vinReelSectionInnerHtml(car) {
       <i class="fa-solid fa-clapperboard text-slate-400 text-xs"></i>
       <span class="text-[10px] uppercase font-bold text-slate-500">VIN Reel</span>
     </div>`;
-  if (car && car.is_manual === true && !(reel && reel.status === "ready" && reel.video_url)) {
-    // MANUAL CARS (2026-12-01): no rendered reel in v1 — a
-    // hand-added car posts with its photos, or with the user's
-    // own video (the section below) when one is attached.
+  if (car && car.is_manual === true && !hasRealPhoto(car) && !(reel && reel.status === "ready" && reel.video_url)) {
+    // MANUAL CARS (2026-12-01): the explainer is only the
+    // no-photos case — a hand-added car WITH photos falls
+    // through to the normal reel section below (Create reel,
+    // render state, player), and its own video (the section
+    // after this one) still wins at post time.
     return `${head}
-    <p class="text-[11px] text-slate-500 leading-relaxed mt-2">Hand-added cars post with your photos — or your own video below. There's no rendered reel for a car that isn't on the website yet.</p>`;
+    <p class="text-[11px] text-slate-500 leading-relaxed mt-2">Add photos to this car and it can get a rendered reel here, just like a car from the website — or attach your own video below.</p>`;
   }
   if (reel && reel.status === "ready" && reel.video_url) {
     return `${head}
