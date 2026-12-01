@@ -15553,15 +15553,44 @@ function renderAddPhotosStrip() {
 // through too — the bucket's 10 MB cap is the backstop.
 function downscaleVehiclePhoto(file) {
   return new Promise((resolve) => {
+    // Settle-guard (2026-12-01): on iOS/WKWebView a full-res HEIC
+    // decode can simply never fire onload/onerror (or the web
+    // process dies mid-decode), and a promise that never settles
+    // froze the Add Photos modal at "Uploading photo 1…" forever.
+    // Every exit now funnels through done(), which resolves at
+    // most once, and a 15s guard passes the original file through
+    // if decode/toBlob hasn't settled — the same fail-open spirit
+    // as every other path here.
+    let settled = false;
+    let objectUrl = null;
+    const guard = setTimeout(() => { pass(); }, 15000);
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(guard);
+      if (objectUrl) { try { URL.revokeObjectURL(objectUrl); } catch (e) {} objectUrl = null; }
+      resolve(result);
+    };
     const pass = () => {
       const m = (file.name || "").match(/\.([a-z0-9]+)$/i);
-      resolve({ blob: file, ext: m ? m[1].toLowerCase() : "jpg", contentType: file.type || "image/jpeg" });
+      let ext = m ? m[1].toLowerCase() : "";
+      let contentType = file.type || "";
+      // HEIC/HEIF honesty: a passed-through iPhone original keeps
+      // its true format — never an HEIC body labeled image/jpeg
+      // (it stores "fine" but breaks downstream rendering).
+      if (ext === "heic" || ext === "heif" || /^image\/hei[cf]$/i.test(contentType)) {
+        const heif = ext === "heif" || /^image\/heif$/i.test(contentType);
+        ext = heif ? "heif" : "heic";
+        contentType = heif ? "image/heif" : "image/heic";
+      }
+      if (!ext) ext = "jpg";
+      if (!contentType) contentType = "image/jpeg";
+      done({ blob: file, ext: ext, contentType: contentType });
     };
     if (!/^image\//i.test(file.type || "")) { pass(); return; }
-    const url = URL.createObjectURL(file);
+    objectUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
-      URL.revokeObjectURL(url);
       const scale = Math.min(1, 1600 / Math.max(img.width || 1, img.height || 1));
       if (scale === 1 && file.size < 3 * 1024 * 1024) { pass(); return; }
       try {
@@ -15569,11 +15598,24 @@ function downscaleVehiclePhoto(file) {
         c.width = Math.round(img.width * scale);
         c.height = Math.round(img.height * scale);
         c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        c.toBlob((b) => { if (b) resolve({ blob: b, ext: "jpg", contentType: "image/jpeg" }); else pass(); }, "image/jpeg", 0.85);
+        c.toBlob((b) => { if (b) done({ blob: b, ext: "jpg", contentType: "image/jpeg" }); else pass(); }, "image/jpeg", 0.85);
       } catch (e) { pass(); }
     };
-    img.onerror = () => { URL.revokeObjectURL(url); pass(); };
-    img.src = url;
+    img.onerror = () => { pass(); };
+    img.src = objectUrl;
+  });
+}
+
+// Race a promise against a deadline (2026-12-01): the loser
+// rejects with the given message, so an await that would
+// otherwise hang forever lands in the caller's try/catch.
+function withTimeout(promise, ms, message) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(message)), ms);
+    Promise.resolve(promise).then(
+      (v) => { clearTimeout(t); resolve(v); },
+      (e) => { clearTimeout(t); reject(e); }
+    );
   });
 }
 
@@ -15608,8 +15650,12 @@ async function onAddPhotosChosen(input) {
       setAddPhotosStatus("Uploading photo " + (urls.length + 1) + "…");
       const shot = await downscaleVehiclePhoto(file);
       const path = currentUser.id + "/" + car.vin + "/" + Date.now() + "-" + Math.floor(Math.random() * 1e6) + "." + shot.ext;
-      const { error: upErr } = await supabaseClient.storage.from(VEHICLE_PHOTO_BUCKET)
-        .upload(path, shot.blob, { upsert: false, contentType: shot.contentType });
+      const { error: upErr } = await withTimeout(
+        supabaseClient.storage.from(VEHICLE_PHOTO_BUCKET)
+          .upload(path, shot.blob, { upsert: false, contentType: shot.contentType }),
+        45000,
+        "Upload timed out — check your connection and try again."
+      );
       if (upErr) throw upErr;
       const { data: pub } = supabaseClient.storage.from(VEHICLE_PHOTO_BUCKET).getPublicUrl(path);
       urls.push(pub.publicUrl);
