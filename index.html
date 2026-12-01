@@ -26026,15 +26026,20 @@ function formatDailyUsageLabel(split, limit) {
 // payloads inline and are deliberately NOT edited by this feature,
 // so for them the choice is ARMED here and stamped onto the
 // just-inserted rows by applyArmedLimitOverride, which
-// refreshSafetyCounter runs immediately after every queue insert
-// (both callers refresh the counter right after inserting). The
-// stamp is narrow by construction: this user's PENDING marketplace
-// post rows with post_origin 'manual' (the insert trigger stamps
-// app rows 'manual' and scraper rows 'auto'), created after the
-// choice, at most the number of rows the action was adding, newest
-// first. The arm is consumed by the first refresh that sees it and
-// expires 30 s after arming, so it can never leak onto a later,
-// unrelated queue action.
+// refreshSafetyCounter runs after every queue insert. The stamp is
+// narrow by construction: this user's PENDING marketplace post rows
+// with post_origin 'manual' (the insert trigger stamps app rows
+// 'manual' and scraper rows 'auto') that were NOT already pending
+// when the choice was made — the arm snapshots their IDs, so the
+// match is by row identity, never by timestamps — at most the
+// number of rows the action was adding, newest first. The arm is
+// consumed by a successful stamp or by a 10-minute fuse (and
+// checkDailyLimit clears any stale arm when a new gate runs), so
+// it can never leak onto a later, unrelated queue action. (The
+// first version matched on a client-clock created_at window
+// inside a 30 s fuse; the phone's post-insert chain outlasted
+// the fuse and a real override silently never landed — field
+// failure 2026-12-01, fixed same day.)
 
 // One evaluation of today's limit, shared by the gate and Post Now:
 // refreshes the counter UI exactly as the gate always has, and
@@ -26051,10 +26056,33 @@ async function dailyLimitEvaluation(adding) {
 let limitOverrideArm = null;
 let limitOverrideResolve = null;
 
-function armLimitOverride(count) {
+async function armLimitOverride(count) {
+  // Snapshot the pending manual marketplace post rows that exist
+  // BEFORE the caller's insert lands: the stamp later flags
+  // exactly the pending rows NOT in this set, so the match is
+  // keyed to row identity and no clock is ever compared. A failed
+  // snapshot degrades to an empty set — the stamp stays capped by
+  // count and newest-first, the same exposure the old time
+  // window had.
+  const beforeIds = new Set();
+  try {
+    const { data, error } = await supabaseClient
+      .from("auto_posting_queue")
+      .select("id, action")
+      .eq("user_id", currentUser.id)
+      .eq("status", "pending")
+      .eq("target_channel", "marketplace")
+      .eq("post_origin", "manual");
+    if (error) throw error;
+    (data || []).forEach(r => {
+      if (r && r.id && (!r.action || r.action === "post")) beforeIds.add(r.id);
+    });
+  } catch (err) {
+    console.error("Limit override arm snapshot failed:", err);
+  }
   limitOverrideArm = {
     count: Math.max(1, count || 1),
-    since: new Date(Date.now() - 5000).toISOString(),
+    beforeIds,
     at: Date.now()
   };
 }
@@ -26084,15 +26112,27 @@ function resolveLimitOverrideDialog(ok) {
 }
 
 // Consume the arm: stamp limit_override=true onto the rows the
-// manual action just inserted. Runs at the end of
-// refreshSafetyCounter; a no-op whenever nothing is armed, and it
-// disarms BEFORE stamping so no outcome — including an error —
-// can leave the arm live for a later action.
+// manual action just inserted — the pending manual marketplace
+// post rows that were NOT in the arm-time snapshot (set
+// difference on row IDs; timestamps are never compared). Runs
+// at the end of refreshSafetyCounter; a no-op whenever nothing
+// is armed. The arm is consumed ONLY by a successful stamp or
+// by expiry: a refresh that finds no new rows yet — the insert
+// is still in flight — leaves it armed for the next refresh,
+// and a failed stamp is logged and retried the same way. The
+// fuse is 10 minutes because the post-insert chain on a phone
+// (queue reload, inventory re-render, the counter's reads, a
+// blocking success alert, an app switch that suspends the
+// WebView) legitimately outlasts a short fuse — the original
+// 30 s one is exactly how the first version lost a real
+// override in the field (2026-12-01).
 async function applyArmedLimitOverride() {
   const arm = limitOverrideArm;
-  limitOverrideArm = null;
   if (!arm || !currentUser) return;
-  if (Date.now() - arm.at > 30000) return; // stale arm: the insert it belonged to never landed
+  if (Date.now() - arm.at > 600000) {
+    limitOverrideArm = null; // stale arm: the insert it belonged to never landed
+    return;
+  }
   try {
     const { data: rows, error: selErr } = await supabaseClient
       .from("auto_posting_queue")
@@ -26101,18 +26141,19 @@ async function applyArmedLimitOverride() {
       .eq("status", "pending")
       .eq("target_channel", "marketplace")
       .eq("post_origin", "manual")
-      .eq("limit_override", false)
-      .gte("created_at", arm.since)
-      .order("created_at", { ascending: false })
-      .limit(arm.count);
+      .eq("limit_override", false);
     if (selErr) throw selErr;
-    const fresh = (rows || []).filter(r => !r.action || r.action === "post");
-    if (!fresh.length) return;
+    const fresh = (rows || [])
+      .filter(r => r && r.id && !arm.beforeIds.has(r.id) && (!r.action || r.action === "post"))
+      .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+      .slice(0, arm.count);
+    if (!fresh.length) return; // insert hasn't landed yet — stay armed for the next refresh
     const { error: updErr } = await supabaseClient
       .from("auto_posting_queue")
       .update({ limit_override: true })
       .in("id", fresh.map(r => r.id));
     if (updErr) throw updErr;
+    if (limitOverrideArm === arm) limitOverrideArm = null; // stamped — consume
   } catch (err) {
     console.error("Limit override stamp failed:", err);
   }
@@ -26129,7 +26170,7 @@ async function checkDailyLimit(adding) {
   if (!ev.blocked) return true;
   const anyway = await showLimitOverrideDialog(ev.split, ev.limit);
   if (!anyway) return false;
-  armLimitOverride(adding);
+  await armLimitOverride(adding);
   return true;
 }
 
