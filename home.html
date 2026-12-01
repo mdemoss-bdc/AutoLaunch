@@ -39,6 +39,11 @@
   .hero-video{margin:38px auto 0;max-width:340px}
   .hero-video video{width:100%;height:auto;display:block;border-radius:16px;border:1px solid var(--line);background:#000}
   .cta-band{text-align:center}
+  .stats-strip{margin:42px auto 0;max-width:560px;border-top:1px solid var(--line);padding-top:28px;display:flex;justify-content:center;gap:56px;flex-wrap:wrap}
+  .stat{text-align:center}
+  .stat-num{font-size:40px;font-weight:900;line-height:1.1;color:var(--sky)}
+  .stat-label{color:var(--muted);font-size:14px;margin-top:2px}
+  .stat-since{flex-basis:100%;text-align:center;color:var(--muted);font-size:13px}
   @media (max-width:640px){.hero .promise{font-size:20px}}
   section{padding:48px 0;border-top:1px solid var(--line)}
   h2{font-size:30px;font-weight:800;margin-bottom:10px}
@@ -96,6 +101,17 @@
       <video controls playsinline preload="none" poster="/assets/commercial-poster.jpg" aria-label="AutoLaunch commercial">
         <source src="/assets/commercial.mp4" type="video/mp4">
       </video>
+    </div>
+    <div class="stats-strip" aria-label="AutoLaunch results so far">
+      <div class="stat">
+        <div class="stat-num" id="statPosted">373</div>
+        <div class="stat-label">Vehicles posted</div>
+      </div>
+      <div class="stat">
+        <div class="stat-num" id="statSold">84</div>
+        <div class="stat-label">Vehicles sold</div>
+      </div>
+      <div class="stat-since">Since October 25, 2026</div>
     </div>
   </div>
 
@@ -285,6 +301,31 @@
         else if (key === "dealership.group_seat.monthly") els[i].textContent = "Group seats from $" + v + "/seat/mo";
         else els[i].innerHTML = "$" + v + "<small>/mo</small>";
       }
+    }).catch(function () {});
+  } catch (e) {}
+})();
+</script>
+<script>
+/* Live social-proof counters: public_stats on the AutoLaunch backend is
+   the source (posted/sold totals across every account, counted by
+   database triggers on real post and exit events). The numbers baked
+   into the HTML above are the fallback and stay if this fetch fails. */
+(function () {
+  try {
+    if (typeof document === "undefined" || typeof fetch !== "function") return;
+    var key = "sb_publishable_hkEU-TniEPk-ShSxBZQ-kQ_zGrDUC8w";
+    fetch("https://api.autolaunch.org/rest/v1/public_stats?id=eq.1&select=posted_total,sold_total", {
+      headers: { "apikey": key, "Authorization": "Bearer " + key }
+    }).then(function (r) {
+      if (!r.ok) throw new Error("stats fetch " + r.status);
+      return r.json();
+    }).then(function (rows) {
+      if (!rows || !rows.length) return;
+      function fmt(n) { return (typeof n === "number" && isFinite(n)) ? n.toLocaleString("en-US") : null; }
+      var p = fmt(rows[0].posted_total), s = fmt(rows[0].sold_total);
+      var pe = document.getElementById("statPosted"), se = document.getElementById("statSold");
+      if (p !== null && pe) pe.textContent = p;
+      if (s !== null && se) se.textContent = s;
     }).catch(function () {});
   } catch (e) {}
 })();
