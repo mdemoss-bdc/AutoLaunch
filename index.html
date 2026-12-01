@@ -3065,7 +3065,8 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     <p class="text-[11px] text-slate-500 leading-relaxed">For a car that isn't on your website yet. Save it, then add your photos and your video on the car's card — and post it right away with <strong>Post Now</strong>. A car added by hand is never removed by a sync.</p>
     <div>
       <label class="block text-xs font-bold text-slate-500 uppercase mb-1.5">VIN</label>
-      <input type="text" id="addVehVin" maxlength="17" autocomplete="off" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 font-mono uppercase" placeholder="17-character VIN">
+      <input type="text" id="addVehVin" maxlength="17" autocomplete="off" oninput="addVehVinChanged(false)" onblur="addVehVinChanged(true)" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 font-mono uppercase" placeholder="17-character VIN">
+      <p id="addVehVinStatus" class="text-[11px] font-semibold mt-1.5 hidden"></p>
     </div>
     <div class="grid grid-cols-2 gap-3">
       <div>
@@ -15148,6 +15149,104 @@ function setAddVehicleStatus(msg) {
   if (el) el.textContent = msg || "";
 }
 
+// VIN AUTOFILL (2026-12-01): when the Add Vehicle form's VIN is
+// plausible (the same 11-17 char sanity the save path uses), decode
+// it with NHTSA vPIC — free, no key; the same decode the purchase
+// packet app runs — and fill Year / Make / Model / Trim (Trim,
+// falling back to Series). A field the user typed in is never
+// overwritten for the same VIN; changing the VIN re-arms the
+// decode. A position-9 check-digit mismatch only warns — it never
+// blocks saving. vPIC failure is silent: the form stays manual.
+let addVehDecodedVin = "";
+let addVehUserEdited = {};
+let addVehVinWired = false;
+
+function setAddVehVinStatus(msg, kind) {
+  const el = document.getElementById("addVehVinStatus");
+  if (!el) return;
+  el.textContent = msg || "";
+  el.className = "text-[11px] font-semibold mt-1.5 " +
+    (kind === "warn" ? "text-amber-600" : kind === "ok" ? "text-emerald-600" : "text-slate-500");
+  el.classList.toggle("hidden", !msg);
+}
+
+function addVehVinCheckDigitOk(v) {
+  const W = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+  const V = { A: 1, B: 2, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8, J: 1, K: 2, L: 3, M: 4, N: 5, P: 7, R: 9, S: 2, T: 3, U: 4, V: 5, W: 6, X: 7, Y: 8, Z: 9 };
+  let s = 0;
+  for (let i = 0; i < 17; i++) {
+    const c = v.charAt(i);
+    s += ((c >= "0" && c <= "9") ? parseInt(c, 10) : V[c]) * W[i];
+  }
+  const r = s % 11;
+  return v.charAt(8) === (r === 10 ? "X" : String(r));
+}
+
+function wireAddVehVinDecode() {
+  if (addVehVinWired) return;
+  addVehVinWired = true;
+  ["addVehYear", "addVehMake", "addVehModel", "addVehTrim"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("input", () => { addVehUserEdited[id] = true; });
+  });
+}
+
+function addVehVinChanged(onBlur) {
+  const vinEl = document.getElementById("addVehVin");
+  if (!vinEl) return;
+  const v = vinEl.value.toUpperCase().replace(/\s+/g, "");
+  if (v !== addVehDecodedVin) addVehUserEdited = {};
+  if (!/^[A-Z0-9]{11,17}$/.test(v) || v === addVehDecodedVin) return;
+  if (!onBlur && v.length !== 17) return;
+  if (v.length === 17) {
+    if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(v)) {
+      setAddVehVinStatus("⚠ VIN doesn't check out — VINs never contain I, O, or Q. Verify the number.", "warn");
+      return;
+    }
+    if (!addVehVinCheckDigitOk(v)) {
+      setAddVehVinStatus("⚠ VIN doesn't check out — the check digit doesn't match. Verify the number.", "warn");
+      return;
+    }
+  }
+  decodeAddVehVin(v);
+}
+
+async function decodeAddVehVin(v) {
+  addVehDecodedVin = v;
+  setAddVehVinStatus("Decoding VIN…", "");
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    let j;
+    try {
+      const r = await fetch("https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/" + encodeURIComponent(v) + "?format=json", { signal: ctl.signal });
+      j = await r.json();
+    } finally {
+      clearTimeout(timer);
+    }
+    const vinEl = document.getElementById("addVehVin");
+    if (!vinEl || vinEl.value.toUpperCase().replace(/\s+/g, "") !== v) return;
+    const row = (j && j.Results && j.Results[0]) || {};
+    const map = {
+      addVehYear: row.ModelYear,
+      addVehMake: row.Make,
+      addVehModel: row.Model,
+      addVehTrim: row.Trim || row.Series
+    };
+    let filled = 0;
+    Object.keys(map).forEach(id => {
+      const val = (map[id] == null ? "" : String(map[id])).trim();
+      const el = document.getElementById(id);
+      if (val && el && !addVehUserEdited[id]) { el.value = val; filled++; }
+    });
+    if (filled) setAddVehVinStatus("✓ Filled in from the VIN decode — check it over, edit anything that's off.", "ok");
+    else setAddVehVinStatus("", "");
+  } catch (e) {
+    // vPIC unreachable or timed out: stay silent, form stays manual.
+    if (addVehDecodedVin === v) setAddVehVinStatus("", "");
+  }
+}
+
 function openAddVehicleModal() {
   if (!currentUser) return;
   const sel = document.getElementById("addVehLocation");
@@ -15163,6 +15262,10 @@ function openAddVehicleModal() {
   const cond = document.getElementById("addVehCondition");
   if (cond) cond.value = "Used";
   setAddVehicleStatus("");
+  addVehDecodedVin = "";
+  addVehUserEdited = {};
+  setAddVehVinStatus("", "");
+  wireAddVehVinDecode();
   document.getElementById("addVehicleModal").classList.remove("hidden");
 }
 
