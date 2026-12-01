@@ -5003,11 +5003,12 @@ document.addEventListener("click", function (e) {
   } else if (action === "enqueue") {
     enqueueMarketplaceCar(vin);
   } else if (action === "complete-vehicle") {
-    // Opened from inside the vehicle details modal, the editor would
-    // stack UNDER it (same z-index, earlier in the DOM) and look like
-    // a dead click — close the details modal first so the editor is
-    // what the user sees. A no-op when it is already closed.
-    closeModal("vehicleDetailsModal");
+    // Opened from inside the vehicle details modal (a missing-color
+    // tile), the editor would stack UNDER that card — same z-index,
+    // earlier in the DOM — and under the queue modal beneath it, so
+    // it opened invisibly and the tap looked like it just closed the
+    // card (desk-proven 2026-12-01). The card now stays open and
+    // openCompleteVehicleModal raises the editor above it instead.
     openCompleteVehicleModal(vin);
   } else if (action === "add-photos") {
     openAddPhotosModal(vin);
@@ -10695,6 +10696,16 @@ function lunaInvRaiseDetails() {
 // own closeModal, exactly like its x button.
 document.addEventListener("keydown", function (e) {
   if (e.key !== "Escape") return;
+  // While the Complete Vehicle editor is raised above the details
+  // card (cvRaiseEditor), Escape belongs to the editor — it is the
+  // topmost surface — not to the raised card underneath it.
+  const ed = document.getElementById("completeVehicleModal");
+  if (ed && !ed.classList.contains("hidden") && ed.style.zIndex === "70") {
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof closeModal === "function") closeModal("completeVehicleModal");
+    return;
+  }
   const m = document.getElementById("vehicleDetailsModal");
   if (!m || m.classList.contains("hidden")) return;
   if (m.style.zIndex !== "60") return;
@@ -14903,6 +14914,42 @@ function openChangePriceModal(vin, currentPrice) {
 // left blank stays missing and the car stays gated). Mirrors the
 // change-price save: DB write, local row update, re-render.
 let completeVehicleVin = null;
+// EDITOR RAISE (2026-12-01): every modal is fixed inset-0 z-50 and
+// #completeVehicleModal sits EARLIER in the DOM than both
+// #vehicleDetailsModal and #queueModal, so at equal z-index the
+// card — and the queue under it — paint over the editor. Opened
+// from a missing-color tile, the editor therefore unhid invisibly
+// underneath them: the tap looked like it closed the card and did
+// nothing (Matt's desk recording, 2026-12-01). Mirrors
+// queueRaiseDetails exactly: an inline z-index 70 (above the
+// details card's own raise of 60) for exactly as long as the editor
+// is open, restored by an observer the moment it hides again. The
+// editor's close paths (x, Cancel, backdrop, Escape, a successful
+// save) all end at closeModal, which adds "hidden" — so every one
+// of them lowers the raise.
+let cvEditorWatch = null;
+function cvLowerEditor() {
+  const ed = document.getElementById("completeVehicleModal");
+  if (ed) ed.style.zIndex = "";
+  if (cvEditorWatch) {
+    cvEditorWatch.disconnect();
+    cvEditorWatch = null;
+  }
+}
+function cvRaiseEditor() {
+  const ed = document.getElementById("completeVehicleModal");
+  if (!ed) return;
+  ed.style.zIndex = "70";
+  if (cvEditorWatch) return;
+  cvEditorWatch = new MutationObserver(function () {
+    if (ed.classList.contains("hidden")) cvLowerEditor();
+  });
+  cvEditorWatch.observe(ed, { attributes: true, attributeFilter: ["class"] });
+  // If the editor never actually opens, do not leave the raise armed.
+  setTimeout(function () {
+    if (ed.classList.contains("hidden")) cvLowerEditor();
+  }, 15000);
+}
 function openCompleteVehicleModal(vin) {
   const car = rawInventory.find(c => c.vin === vin);
   if (!car) return;
@@ -14914,6 +14961,12 @@ function openCompleteVehicleModal(vin) {
   document.getElementById("cvExteriorMissing").classList.toggle("hidden", !colorMissingValue(car.color));
   document.getElementById("cvInteriorMissing").classList.toggle("hidden", !colorMissingValue(car.interior_color));
   document.getElementById("completeVehicleModal").classList.remove("hidden");
+  // Opened while the details card is up (a missing-color tile), the
+  // editor must paint above that card — raise it for exactly as long
+  // as it is open, the queueRaiseDetails pattern. A no-op from every
+  // other entry point, where the card is closed.
+  const detailsModalEl = document.getElementById("vehicleDetailsModal");
+  if (detailsModalEl && !detailsModalEl.classList.contains("hidden")) cvRaiseEditor();
 }
 
 async function saveVehicleColors() {
@@ -14937,6 +14990,14 @@ async function saveVehicleColors() {
 
     closeModal("completeVehicleModal");
     applyFilters();
+    // If this save started from the details card's missing-color
+    // tile, that card is still open underneath showing the stale
+    // "Missing" flags — re-render it for this car so it shows the
+    // colors just saved.
+    const detailsModalEl = document.getElementById("vehicleDetailsModal");
+    if (car && detailsModalEl && !detailsModalEl.classList.contains("hidden") && detailsReelVin === completeVehicleVin) {
+      openVehicleDetailsModal(car);
+    }
     alert("✓ Colors saved — this car is ready to post!");
   } catch (err) {
     alert("Could not save colors: " + err.message);
