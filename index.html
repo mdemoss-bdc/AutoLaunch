@@ -7467,7 +7467,7 @@ async function billingFunctionErrorCode(error) {
 // records the acceptance in terms_acceptances FIRST (user_id,
 // plan_key, terms_version) — if that write fails the checkout does
 // NOT proceed: the record is the point of the step.
-const TERMS_VERSION = "2026-10-26";
+const TERMS_VERSION = "2026-11-21";
 const CHECKOUT_PLAN_INFO = {
   post:          { title: "AutoLaunch Self Post", price: "$75/month",        terms: "Renews monthly on the day you subscribe, until you cancel. Cancel anytime in Settings → Plans; you keep access until the end of the paid period." },
   post_1y:       { title: "AutoLaunch Self Post — 1-year term", price: "$855 one-time", years: 1, terms: "One year of access, paid up front — 5% off monthly billing. One-time payment — access until {END}. It does not renew automatically; buy another term anytime and the time stacks on. Pay in full today, or with Affirm/Klarna at checkout where available." },
