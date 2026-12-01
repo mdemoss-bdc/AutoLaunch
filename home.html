@@ -44,6 +44,13 @@
   .stat-num{font-size:40px;font-weight:900;line-height:1.1;color:var(--sky)}
   .stat-label{color:var(--muted);font-size:14px;margin-top:2px}
   .stat-since{flex-basis:100%;text-align:center;color:var(--muted);font-size:13px}
+  .stat-live{flex-basis:100%;text-align:center;margin-bottom:18px}
+  .live-badge{display:inline-flex;align-items:center;gap:7px;color:var(--green);font-size:12px;font-weight:700;letter-spacing:2px}
+  .live-dot{width:8px;height:8px;border-radius:50%;background:var(--green);animation:livePulse 1.8s ease-in-out infinite}
+  @keyframes livePulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
+  .stat-num.tick{animation:statTick 1s ease-out}
+  @keyframes statTick{0%{color:#fff;transform:scale(1.12)}100%{color:var(--sky);transform:scale(1)}}
+  @media (prefers-reduced-motion: reduce){.live-dot{animation:none}.stat-num.tick{animation:none}}
   @media (max-width:640px){.hero .promise{font-size:20px}}
   section{padding:48px 0;border-top:1px solid var(--line)}
   h2{font-size:30px;font-weight:800;margin-bottom:10px}
@@ -103,6 +110,7 @@
       </video>
     </div>
     <div class="stats-strip" aria-label="AutoLaunch results so far">
+      <div class="stat-live"><span class="live-badge"><span class="live-dot"></span>LIVE DATA</span></div>
       <div class="stat">
         <div class="stat-num" id="statPosted">373</div>
         <div class="stat-label">Vehicles posted</div>
@@ -324,8 +332,16 @@
       function fmt(n) { return (typeof n === "number" && isFinite(n)) ? n.toLocaleString("en-US") : null; }
       var p = fmt(rows[0].posted_total), s = fmt(rows[0].sold_total);
       var pe = document.getElementById("statPosted"), se = document.getElementById("statSold");
-      if (p !== null && pe) pe.textContent = p;
-      if (s !== null && se) se.textContent = s;
+      function setNum(el, v) {
+        if (!el || v === null) return;
+        if (el.textContent !== v) {
+          el.textContent = v;
+          el.classList.add("tick");
+          setTimeout(function () { el.classList.remove("tick"); }, 1100);
+        }
+      }
+      setNum(pe, p);
+      setNum(se, s);
     }).catch(function () {});
   } catch (e) {}
 })();
