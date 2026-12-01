@@ -3076,6 +3076,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <div>
         <label class="block text-xs font-bold text-slate-500 uppercase mb-1.5">Condition</label>
         <select id="addVehCondition" class="w-full border border-slate-300 rounded-xl px-3.5 py-2.5">
+          <option value="" disabled selected>Choose…</option>
           <option value="Used">Used</option>
           <option value="New">New</option>
           <option value="Certified Pre-Owned">Certified Pre-Owned</option>
@@ -15260,7 +15261,7 @@ function openAddVehicleModal() {
    "addVehStock", "addVehPrice", "addVehMiles", "addVehColor", "addVehInterior"]
     .forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
   const cond = document.getElementById("addVehCondition");
-  if (cond) cond.value = "Used";
+  if (cond) cond.value = "";
   setAddVehicleStatus("");
   addVehDecodedVin = "";
   addVehUserEdited = {};
@@ -15280,7 +15281,7 @@ async function saveManualVehicle() {
   const price = priceRaw === "" ? null : parseInt(priceRaw, 10);
   const milesRaw = get("addVehMiles").replace(/[^0-9]/g, "");
   let mileage = milesRaw === "" ? null : parseInt(milesRaw, 10);
-  const condition = get("addVehCondition") || "Used";
+  const condition = get("addVehCondition");
   // VIN sanity mirrors the change-VIN editor's pattern exactly.
   if (!/^[A-Z0-9]{11,17}$/.test(vin)) {
     setAddVehicleStatus("That VIN doesn't look right — 11 to 17 letters and numbers, no spaces.");
@@ -15288,6 +15289,10 @@ async function saveManualVehicle() {
   }
   if (!year || year < 1950 || year > new Date().getFullYear() + 2) {
     setAddVehicleStatus("Enter the car's year.");
+    return;
+  }
+  if (!condition) {
+    setAddVehicleStatus("Choose the car's condition.");
     return;
   }
   if (!make || !model) {
@@ -15456,6 +15461,41 @@ function addPhotosCar() {
   return rawInventory.find(c => c.vin === addPhotosVin) || null;
 }
 
+// ADD-PHOTOS RAISE (2026-12-01): opened from inside the vehicle
+// details modal (the in-card Add Photos button, or Post Now's
+// no-photo guard), the picker would stack UNDER that card — same
+// z-50, earlier in the DOM — so it opened invisibly and the tap
+// looked like nothing happened (Matt's desk test, 2026-12-01).
+// Mirrors cvRaiseEditor exactly: an inline z-index 70 (above the
+// details card's own raise of 60) for exactly as long as the
+// picker is open, restored by an observer the moment it hides
+// again. The picker's close paths (x, Done, backdrop, Escape)
+// all end at a "hidden" add — so every one of them lowers the
+// raise; closeAddPhotosModal also lowers it directly.
+let apPhotosWatch = null;
+function apLowerPhotos() {
+  const m = document.getElementById("addPhotosModal");
+  if (m) m.style.zIndex = "";
+  if (apPhotosWatch) {
+    apPhotosWatch.disconnect();
+    apPhotosWatch = null;
+  }
+}
+function apRaisePhotos() {
+  const m = document.getElementById("addPhotosModal");
+  if (!m) return;
+  m.style.zIndex = "70";
+  if (apPhotosWatch) return;
+  apPhotosWatch = new MutationObserver(function () {
+    if (m.classList.contains("hidden")) apLowerPhotos();
+  });
+  apPhotosWatch.observe(m, { attributes: true, attributeFilter: ["class"] });
+  // If the picker never actually opens, do not leave the raise armed.
+  setTimeout(function () {
+    if (m.classList.contains("hidden")) apLowerPhotos();
+  }, 15000);
+}
+
 async function openAddPhotosModal(vin) {
   const car = rawInventory.find(c => c.vin === vin);
   if (!car) return;
@@ -15466,10 +15506,17 @@ async function openAddPhotosModal(vin) {
   setAddPhotosStatus("");
   renderAddPhotosStrip();
   document.getElementById("addPhotosModal").classList.remove("hidden");
+  // Opened while the details card is up, the picker must paint
+  // above that card — raise it for exactly as long as it is open,
+  // the cvRaiseEditor pattern. A no-op from the inventory rows,
+  // where the card is closed.
+  const detailsModalEl = document.getElementById("vehicleDetailsModal");
+  if (detailsModalEl && !detailsModalEl.classList.contains("hidden")) apRaisePhotos();
 }
 
 function closeAddPhotosModal() {
   closeModal("addPhotosModal");
+  apLowerPhotos();
   addPhotosVin = null;
   applyFilters();
 }
@@ -16393,6 +16440,20 @@ async function openVehicleDetailsModal(car) {
       </a>
     </div>`;
 
+  // ADD PHOTOS IN-CARD (2026-12-01): the details card carried no
+  // photo affordance of its own — the only in-card route to the
+  // picker was Post Now's no-photo guard, and the picker opened
+  // under this card (see apRaisePhotos). Show the same "Add photos
+  // to post" button the inventory row shows, under the same rule
+  // (showsAddPhotosButton), wired to the same delegated handler.
+  const detailAddPhotosHtml = showsAddPhotosButton(car) ? `
+    <div class="pt-2">
+      <button type="button" data-action="add-photos" data-vin="${detailVinAttrTop}" class="w-full px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition cursor-pointer">
+        <i class="fa-solid fa-camera text-[10px]"></i>
+        <span>Add photos to post</span>
+      </button>
+    </div>` : "";
+
   const detailGaps = postingGaps(car);
   const detailExtGap = detailGaps.some(g => g.key === "color");
   const detailIntGap = detailGaps.some(g => g.key === "interior_color");
@@ -16403,6 +16464,7 @@ async function openVehicleDetailsModal(car) {
       <img id="detailsModalMainImg" src="${photoUrl}" onerror="detailsModalMainImgError(this)" class="w-full h-full object-cover">
     </div>
     ${thumbsHtml}
+    ${detailAddPhotosHtml}
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
       <div class="p-3 bg-slate-50 rounded-xl border border-slate-200">
         <span class="text-slate-500 block text-[10px] uppercase font-bold">Price</span>
