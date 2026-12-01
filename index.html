@@ -15429,10 +15429,30 @@ async function postNowVehicle(vin) {
     return;
   }
   try {
-    const existing = postingQueue.find(i => i.vin === vin
+    let existing = postingQueue.find(i => i.vin === vin
       && (i.target_channel || "marketplace") === "marketplace"
       && (i.status === "pending" || i.status === "processing")
       && (i.action === null || i.action === undefined || i.action === "post"));
+    if (!existing) {
+      // TWIN GUARD (2026-12-01): the in-memory queue can lag the
+      // database — check the table itself before inserting, so a
+      // Post Now for a car whose row landed moments ago promotes
+      // that row instead of inserting a twin beside it.
+      try {
+        const { data: freshRows, error: freshErr } = await supabaseClient
+          .from("auto_posting_queue")
+          .select("id, status, post_now, action, target_channel")
+          .eq("user_id", currentUser.id)
+          .eq("vin", vin)
+          .eq("target_channel", "marketplace")
+          .in("status", ["pending", "processing"])
+          .limit(1);
+        if (!freshErr && freshRows && freshRows.length) {
+          const fr = freshRows[0];
+          if (!fr.action || fr.action === "post") existing = fr;
+        }
+      } catch (e) { /* the in-memory check above already ran */ }
+    }
     if (existing) {
       if (existing.status === "processing") {
         alert("The helper is already posting that car.");
@@ -17694,7 +17714,20 @@ document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") pollQueueTick();
 });
 
+  // TWIN GUARD (2026-12-01): the entry point the Post Selected
+  // button calls — a second run while one is in flight returns
+  // immediately instead of racing it into duplicate rows.
   async function bulkQueueSelectedVehicles() {
+    if (bulkQueueInFlight) return;
+    bulkQueueInFlight = true;
+    try {
+      await bulkQueueSelectedVehiclesRun();
+    } finally {
+      bulkQueueInFlight = false;
+    }
+  }
+
+  async function bulkQueueSelectedVehiclesRun() {
 
     if (!currentUser) return;
 
@@ -17733,6 +17766,22 @@ document.addEventListener("visibilitychange", function () {
         .filter(i => i.status === "pending" || i.status === "processing")
         .map(i => `${i.vin}|${i.target_channel || "marketplace"}`)
 );
+
+// TWIN GUARD (2026-12-01): union the table's own pending /
+// processing post rows into the dedupe keys — the in-memory
+// postingQueue above can lag the database, and a stale copy
+// must not admit a twin.
+try {
+    const { data: freshPending, error: freshErr } = await supabaseClient
+        .from("auto_posting_queue")
+        .select("vin, target_channel, action")
+        .eq("user_id", currentUser.id)
+        .in("vin", vehiclesToQueue.map(c => c.vin))
+        .in("status", ["pending", "processing"]);
+    if (!freshErr) (freshPending || []).forEach(r => {
+        if (r && (!r.action || r.action === "post")) existingKeys.add(`${r.vin}|${r.target_channel || "marketplace"}`);
+    });
+} catch (e) { /* the in-memory keys above already ran */ }
 
 const enabledChannels = getEnabledChannels();
 const rows = [];
@@ -17846,7 +17895,20 @@ function queueStockNum(car) {
   return s ? s : null;
 }
 
+// TWIN GUARD (2026-12-01): the entry point every Post button
+// calls — a second invocation for the same car while one is
+// already running returns immediately instead of racing it.
 async function enqueueMarketplaceCar(vin) {
+  if (enqueueInFlightVins.has(vin)) return;
+  enqueueInFlightVins.add(vin);
+  try {
+    await enqueueMarketplaceCarRun(vin);
+  } finally {
+    enqueueInFlightVins.delete(vin);
+  }
+}
+
+async function enqueueMarketplaceCarRun(vin) {
   if (!currentUser) return;
   // NO-PHOTO RULE + SOLD RULE (Phase B): never queue a sold car, or a
   // car with no real photos.
@@ -17870,14 +17932,26 @@ async function enqueueMarketplaceCar(vin) {
     return;
   }
   try {
+    // TWIN GUARD (2026-12-01): skip every channel that already
+    // holds a pending / processing post row for this car (fresh
+    // table read). When all of them do, the tap queues nothing.
+    const channels = getEnabledChannels();
+    const alreadyQueued = await pendingPostChannelsFresh(vin);
+    const channelsToInsert = channels.filter(ch => !alreadyQueued.has(ch));
+    if (!channelsToInsert.length) {
+      alert("That vehicle is already queued for posting.");
+      return;
+    }
     if (!(await trialQueueGate(1))) return;
     if (!(await postPlanQueueGate(1))) return;
-    if (!(await checkDailyLimit(1))) return;
+    // The daily limit counts marketplace posts, so it gates only
+    // when this tap actually adds a marketplace row; completing a
+    // partially queued car's other channels adds no post.
+    if (channelsToInsert.includes("marketplace") && !(await checkDailyLimit(1))) return;
 
     // Phase 6 fan-out: one queue row per enabled channel. The extension
     // claims marketplace rows; the other channels' workers pick up theirs.
-    const channels = getEnabledChannels();
-    const rows = channels.map(channel => ({
+    const rows = channelsToInsert.map(channel => ({
       user_id: currentUser.id,
       vin: vin,
       year: carForQueue ? (carForQueue.year ?? null) : null,
@@ -17894,8 +17968,8 @@ async function enqueueMarketplaceCar(vin) {
     await loadPostingQueue();
     applyFilters();
     refreshSafetyCounter();
-    alert(channels.length > 1
-      ? `✓ Vehicle scheduled in Post Queue for ${channels.length} channels: ${channels.join(", ")}!`
+    alert(channelsToInsert.length > 1
+      ? `✓ Vehicle scheduled in Post Queue for ${channelsToInsert.length} channels: ${channelsToInsert.join(", ")}!`
       : "✓ Vehicle scheduled in Post Queue!");
   } catch (err) {
     alert("Could not queue vehicle: " + err.message);
@@ -26157,6 +26231,44 @@ async function applyArmedLimitOverride() {
   } catch (err) {
     console.error("Limit override stamp failed:", err);
   }
+}
+
+// ---- Twin-row guard for the manual post paths (2026-12-01) ------
+// The manual post paths must never hold two pending post rows for
+// the same (car, channel). Three layers, mirroring the fresh-read
+// dedupe the delete and share paths adopted on 2026-10-22:
+// (1) pendingPostChannelsFresh reads the car's pending /
+// processing post rows from the table itself — the in-memory
+// postingQueue can lag the database — and the enqueue paths skip
+// any channel that already holds one; (2) the in-flight guards
+// below stop a second invocation from racing the first (a
+// double-tap close enough that both reads land before either
+// insert); (3) postNowVehicle promotes a freshly found existing
+// row instead of inserting beside it. AUTO queueing never reaches
+// any of this: the scraper produces auto rows server-side.
+const enqueueInFlightVins = new Set();
+let bulkQueueInFlight = false;
+
+async function pendingPostChannelsFresh(vin) {
+  const chans = new Set();
+  try {
+    const { data, error } = await supabaseClient
+      .from("auto_posting_queue")
+      .select("target_channel, action")
+      .eq("user_id", currentUser.id)
+      .eq("vin", vin)
+      .in("status", ["pending", "processing"]);
+    if (error) throw error;
+    (data || []).forEach(r => {
+      if (r && (!r.action || r.action === "post")) chans.add(r.target_channel || "marketplace");
+    });
+  } catch (err) {
+    console.error("Pending-channel check failed; using local queue:", err);
+    (postingQueue || []).forEach(r => {
+      if (r && r.vin === vin && (r.status === "pending" || r.status === "processing") && (!r.action || r.action === "post")) chans.add(r.target_channel || "marketplace");
+    });
+  }
+  return chans;
 }
 
 // Returns true when `adding` more queue rows may proceed: within
