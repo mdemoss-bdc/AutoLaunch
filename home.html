@@ -51,6 +51,12 @@
   .stat-num.tick{animation:statTick 1s ease-out}
   @keyframes statTick{0%{color:#fff;transform:scale(1.12)}100%{color:var(--sky);transform:scale(1)}}
   @media (prefers-reduced-motion: reduce){.live-dot{animation:none}.stat-num.tick{animation:none}}
+  .wheels{display:inline-flex;line-height:1}
+  .wheel{display:block;width:.62em;height:1em;overflow:hidden}
+  .wheel-col{display:block;transition:transform .9s cubic-bezier(.25,.8,.3,1)}
+  .wheel-col>span{display:block;height:1em;line-height:1;text-align:center}
+  .wheel-sep{display:block;height:1em;line-height:1}
+  @media (prefers-reduced-motion: reduce){.wheel-col{transition:none}}
   @media (max-width:640px){.hero .promise{font-size:20px}}
   section{padding:48px 0;border-top:1px solid var(--line)}
   h2{font-size:30px;font-weight:800;margin-bottom:10px}
@@ -107,11 +113,11 @@
     <div class="stats-strip" aria-label="AutoLaunch results so far">
       <div class="stat-live"><span class="live-badge"><span class="live-dot"></span>LIVE DATA</span></div>
       <div class="stat">
-        <div class="stat-num" id="statPosted">373</div>
+        <div class="stat-num" id="statPosted" role="img" aria-label="373" data-digits="373"><span class="wheels" aria-hidden="true"><span class="wheel"><span class="wheel-col" style="transform:translateY(-3em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span><span class="wheel"><span class="wheel-col" style="transform:translateY(-7em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span><span class="wheel"><span class="wheel-col" style="transform:translateY(-3em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span></span></div>
         <div class="stat-label">Vehicles posted</div>
       </div>
       <div class="stat">
-        <div class="stat-num" id="statSold">84</div>
+        <div class="stat-num" id="statSold" role="img" aria-label="84" data-digits="84"><span class="wheels" aria-hidden="true"><span class="wheel"><span class="wheel-col" style="transform:translateY(-8em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span><span class="wheel"><span class="wheel-col" style="transform:translateY(-4em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span></span></div>
         <div class="stat-label">Vehicles sold</div>
       </div>
       <div class="stat-since">Since October 25, 2026</div>
@@ -332,13 +338,82 @@
       function fmt(n) { return (typeof n === "number" && isFinite(n)) ? n.toLocaleString("en-US") : null; }
       var p = fmt(rows[0].posted_total), s = fmt(rows[0].sold_total);
       var pe = document.getElementById("statPosted"), se = document.getElementById("statSold");
+      /* Mechanical wheel counters: each digit is a wheel (a 0-9 column
+         plus a wrap 0 at the bottom) that rolls ONLY across the real
+         change — an unchanged digit never moves, and a carry like
+         379 -> 380 rolls the tens wheel one step and the units wheel
+         forward 9 -> 0 onto the wrap 0 (then snaps to the true 0 with
+         motion off). If the digit count changes, positions match from
+         the right: shared positions roll, new positions snap in at
+         their final digit. The end state always shows the exact
+         live value; there is never a spin from zero or a roll-up. */
+      function buildWheels(el, formatted, fromDigits) {
+        var digits = formatted.replace(/[^0-9]/g, "");
+        var wrap = document.createElement("span");
+        wrap.className = "wheels";
+        wrap.setAttribute("aria-hidden", "true");
+        var rolls = [];
+        var di = 0;
+        for (var k = 0; k < formatted.length; k++) {
+          var ch = formatted.charAt(k);
+          if (ch < "0" || ch > "9") {
+            var sep = document.createElement("span");
+            sep.className = "wheel-sep";
+            sep.textContent = ch;
+            wrap.appendChild(sep);
+            continue;
+          }
+          var target = ch.charCodeAt(0) - 48;
+          var start = target;
+          if (fromDigits) {
+            var j = di - (digits.length - fromDigits.length);
+            if (j >= 0 && j < fromDigits.length) start = fromDigits.charCodeAt(j) - 48;
+          }
+          var w = document.createElement("span");
+          w.className = "wheel";
+          var col = document.createElement("span");
+          col.className = "wheel-col";
+          for (var d = 0; d <= 10; d++) {
+            var cell = document.createElement("span");
+            cell.textContent = String(d % 10);
+            col.appendChild(cell);
+          }
+          col.style.transform = "translateY(-" + start + "em)";
+          w.appendChild(col);
+          wrap.appendChild(w);
+          if (start !== target) {
+            if (target === 0 && start > 0) rolls.push({ col: col, to: 10, snap: 0 });
+            else rolls.push({ col: col, to: target, snap: null });
+          }
+          di++;
+        }
+        el.textContent = "";
+        el.appendChild(wrap);
+        el.setAttribute("data-digits", digits);
+        el.setAttribute("aria-label", formatted);
+        if (rolls.length) {
+          void el.offsetWidth; // reflow: rolls start from the current digit
+          rolls.forEach(function (r) {
+            r.col.style.transform = "translateY(-" + r.to + "em)";
+            if (r.snap !== null) {
+              var colEl = r.col, snapTo = r.snap, wrapVal = "translateY(-" + r.to + "em)";
+              setTimeout(function () {
+                if (colEl.style.transform !== wrapVal) return;
+                colEl.style.transition = "none";
+                colEl.style.transform = "translateY(-" + snapTo + "em)";
+                void colEl.offsetWidth;
+                colEl.style.transition = "";
+              }, 1000);
+            }
+          });
+        }
+      }
       function setNum(el, v) {
         if (!el || v === null) return;
-        if (el.textContent !== v) {
-          el.textContent = v;
-          el.classList.add("tick");
-          setTimeout(function () { el.classList.remove("tick"); }, 1100);
-        }
+        if (el.getAttribute("data-digits") === v.replace(/[^0-9]/g, "")) return;
+        buildWheels(el, v, el.getAttribute("data-digits"));
+        el.classList.add("tick");
+        setTimeout(function () { el.classList.remove("tick"); }, 1100);
       }
       setNum(pe, p);
       setNum(se, s);
