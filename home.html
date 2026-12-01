@@ -35,6 +35,11 @@
   .btn-ghost{border:1px solid var(--line);color:var(--text);background:var(--panel)}
   .btn-ghost:hover{text-decoration:none;border-color:var(--sky)}
   .hero .note{margin-top:14px;color:var(--muted);font-size:14px}
+  .hero .promise{font-size:24px;font-weight:700;line-height:1.35;max-width:760px;margin:22px auto 0}
+  .hero-video{margin:38px auto 0;max-width:340px}
+  .hero-video video{width:100%;height:auto;display:block;border-radius:16px;border:1px solid var(--line);background:#000}
+  .cta-band{text-align:center}
+  @media (max-width:640px){.hero .promise{font-size:20px}}
   section{padding:48px 0;border-top:1px solid var(--line)}
   h2{font-size:30px;font-weight:800;margin-bottom:10px}
   .sub{color:var(--muted);max-width:760px;margin-bottom:28px}
@@ -80,13 +85,18 @@
 
 <main>
   <div class="wrap hero">
-    <h1>0 TO <span class="blue">POSTED</span></h1>
-    <p class="lede">AutoLaunch is listing automation for car dealerships and independent sales reps. Your inventory syncs from your dealership website, and your cars get posted to Facebook Marketplace and your other channels — entered once, posted everywhere, with none of the copy-paste.</p>
+    <h1>One Car. Entered Once. <span class="blue">Posted Everywhere.</span></h1>
+    <p class="promise">We don't promise you'll sell more cars. We promise more people will see them.</p>
+    <p class="lede">Your inventory syncs from your dealership website, and your cars get posted to Facebook Marketplace and your other channels — built by a working car salesman, for the sales floor.</p>
     <div class="cta-row">
-      <a class="btn btn-primary" href="/">Start your free 5-day trial</a>
-      <a class="btn btn-ghost" href="#pricing">See pricing</a>
+      <a class="btn btn-primary" href="https://autolaunch.org/">Start free — 5 days, no card up front</a>
+      <a class="btn btn-ghost" href="#how">See how it works</a>
     </div>
-    <p class="note">Free for 5 days — no card up front. Built by a working car salesman, for the sales floor.</p>
+    <div class="hero-video">
+      <video controls playsinline preload="none" poster="/assets/commercial-poster.jpg" aria-label="AutoLaunch commercial">
+        <source src="/assets/commercial.mp4" type="video/mp4">
+      </video>
+    </div>
   </div>
 
   <section id="features">
@@ -131,6 +141,12 @@
           <p>Help lives inside the app. Ask Luna answers questions about your account and your listings, any time — and she fixes the common problems herself (stuck posts, wrong prices, failed attaches) and tells you what she did. No ticket queue, no waiting on hold.</p>
         </div>
       </div>
+    </div>
+  </section>
+
+  <section class="cta-band">
+    <div class="wrap">
+      <a class="btn btn-primary" href="https://autolaunch.org/">Start free — 5 days, no card up front</a>
     </div>
   </section>
 
@@ -201,6 +217,12 @@
           </ul>
         </div>
       </div>
+    </div>
+  </section>
+
+  <section class="cta-band">
+    <div class="wrap">
+      <a class="btn btn-primary" href="https://autolaunch.org/">Start free — 5 days, no card up front</a>
     </div>
   </section>
 
