@@ -4978,6 +4978,11 @@ document.addEventListener("click", function (e) {
   } else if (action === "enqueue") {
     enqueueMarketplaceCar(vin);
   } else if (action === "complete-vehicle") {
+    // Opened from inside the vehicle details modal, the editor would
+    // stack UNDER it (same z-index, earlier in the DOM) and look like
+    // a dead click — close the details modal first so the editor is
+    // what the user sees. A no-op when it is already closed.
+    closeModal("vehicleDetailsModal");
     openCompleteVehicleModal(vin);
   } else if (action === "add-photos") {
     openAddPhotosModal(vin);
@@ -15754,6 +15759,27 @@ function userVideoSectionInnerHtml(car) {
   </div>`;
 }
 
+// Details-modal color tile (Matthew, 2026-12-01): the queue
+// click-through opens this modal to show what a car is missing, but
+// the Exterior tile printed the raw feed value — a missing color
+// showed as the word "Standard" with no flag — and Interior was not
+// shown at all. A color the posting gates count as missing (decided
+// by postingGaps, so the color waiver still applies) now shows amber
+// as "Missing — tap to add" and opens the Complete Vehicle editor; a
+// real color shows plainly, exactly as before.
+function detailsColorTileHtml(label, val, missing, vinAttr) {
+  if (missing) {
+    return `<button type="button" data-action="complete-vehicle" data-vin="${vinAttr}" class="p-3 bg-amber-50 rounded-xl border border-amber-300 text-left cursor-pointer">
+        <span class="text-amber-600 block text-[10px] uppercase font-bold">${label}</span>
+        <strong class="text-amber-700 text-sm">Missing — tap to add</strong>
+      </button>`;
+  }
+  return `<div class="p-3 bg-slate-50 rounded-xl border border-slate-200">
+        <span class="text-slate-500 block text-[10px] uppercase font-bold">${label}</span>
+        <strong class="text-slate-900 text-sm">${escapeHtml(val || 'Standard')}</strong>
+      </div>`;
+}
+
 async function openVehicleDetailsModal(car) {
   car = await ensureFullCar(car);
   document.getElementById("detailsModalTitle").innerText = `${car.year || ''} ${displayMakeText(car.make) || ''} ${displayModelText(car.model) || 'Vehicle'} ${car.trim || ''}`;
@@ -15787,6 +15813,11 @@ async function openVehicleDetailsModal(car) {
       </button>`).join("")}
     </div>` : "";
 
+  const detailGaps = postingGaps(car);
+  const detailExtGap = detailGaps.some(g => g.key === "color");
+  const detailIntGap = detailGaps.some(g => g.key === "interior_color");
+  const detailVinAttr = escapeHtml(car.vin || '');
+
   document.getElementById("detailsModalContent").innerHTML = `
     <div class="h-64 rounded-xl overflow-hidden border border-slate-200 bg-slate-100">
       <img id="detailsModalMainImg" src="${photoUrl}" onerror="detailsModalMainImgError(this)" class="w-full h-full object-cover">
@@ -15801,10 +15832,8 @@ async function openVehicleDetailsModal(car) {
         <span class="text-slate-500 block text-[10px] uppercase font-bold">Mileage</span>
         <strong class="text-slate-900 text-sm">${(car.mileage || 0).toLocaleString()} mi</strong>
       </div>
-      <div class="p-3 bg-slate-50 rounded-xl border border-slate-200">
-        <span class="text-slate-500 block text-[10px] uppercase font-bold">Exterior</span>
-        <strong class="text-slate-900 text-sm">${escapeHtml(car.color || 'Standard')}</strong>
-      </div>
+      ${detailsColorTileHtml("Exterior", car.color, detailExtGap, detailVinAttr)}
+      ${detailsColorTileHtml("Interior", car.interior_color, detailIntGap, detailVinAttr)}
       <div class="p-3 bg-slate-50 rounded-xl border border-slate-200">
         <span class="text-slate-500 block text-[10px] uppercase font-bold">Condition</span>
         <strong class="text-slate-900 text-sm">${escapeHtml(car.condition || 'Used')}</strong>
