@@ -847,6 +847,25 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
 .prospect-card-chevron { display: inline-block; transition: transform 0.15s ease; }
 .prospect-card-chevron.open { transform: rotate(180deg); }
 /* [PROSPECTS-COLLAPSE-356-CSS-END] */
+/* [SIGNUP-VIDEO-CSS-BEGIN] Signup-screen video panel (Matthew,
+   approved 2026-11-25): a muted looping panel INSIDE the auth card,
+   beside the form — never a popup, never a page background. Below
+   1440px the card is exactly what it has always been (panel hidden,
+   form untouched); at 1440px and up the card widens into a split
+   screen. The video file itself lazy-loads after window load (see
+   the load listener near switchAuthMode), so the form is always
+   the first thing ready. */
+.signup-video-panel { display: none; }
+@media (min-width: 1440px) {
+  #authOverlay .auth-card-wrap { max-width: 45rem; }
+  #authOverlay .auth-card-split { max-width: 45rem; display: flex; gap: 1.5rem; }
+  #authOverlay .auth-card-split > * { margin-top: 0 !important; }
+  #authOverlay .auth-form-col { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1.5rem; }
+  #authOverlay .signup-video-panel { display: block; position: relative; flex: none; width: 17rem; border-radius: 1rem; overflow: hidden; background: #0f172a; }
+  #authOverlay .signup-video-panel video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #authOverlay .signup-video-caption { position: absolute; left: 0; right: 0; bottom: 0; padding: 2.5rem 1rem 1rem; background: linear-gradient(to top, rgba(2,6,23,.85), rgba(2,6,23,0)); color: #fff; font-weight: 800; font-size: .875rem; line-height: 1.35; }
+}
+/* [SIGNUP-VIDEO-CSS-END] */
 </style>
 </head>
 <!-- ============================================================================== -->
@@ -975,8 +994,13 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
         <p class="text-xs font-bold text-slate-500 mt-auto pt-5">Start free — 5 auto + 10 manual posts, up to 5 days.</p>
         <button type="button" class="landing-trial-btn btn-gradient w-full py-2.5 rounded-xl text-white font-bold text-sm shadow-lg cursor-pointer mt-3">Start free trial</button>
       </section>
-      <div class="order-3 lg:order-2 w-full max-w-md shrink-0">
-  <div class="glass-card w-full max-w-md rounded-2xl p-8 space-y-6 shadow-2xl relative border border-slate-200 bg-white">
+      <div class="auth-card-wrap order-3 lg:order-2 w-full max-w-md shrink-0">
+  <div class="glass-card auth-card-split w-full max-w-md rounded-2xl p-8 space-y-6 shadow-2xl relative border border-slate-200 bg-white">
+    <div class="signup-video-panel" aria-hidden="true">
+      <video id="signupVideo" muted loop playsinline autoplay preload="none" poster="assets/signup-loop-poster.jpg"></video>
+      <div class="signup-video-caption">One car. Entered once.<br>Posted everywhere.</div>
+    </div>
+    <div class="auth-form-col">
     <div class="flex items-center gap-3 justify-center mb-2">
       <img src="icons/logo-mark-512.png" alt="AutoLaunch" class="w-12 h-12 rounded-2xl shadow-lg shadow-blue-500/25 object-cover">
       <div>
@@ -1045,6 +1069,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
         Resend confirmation email
       </button>
       <p id="authResendMsg" class="text-xs font-medium hidden"></p>
+    </div>
     </div>
   </div>
       </div>
@@ -8582,6 +8607,18 @@ function setSignupAccountType(type) {
   if (dealBtn) dealBtn.className = signupAccountType === "dealership" ? on : off;
   if (nameWrap) nameWrap.classList.toggle("hidden", signupAccountType !== "dealership");
 }
+
+// SIGNUP VIDEO (Matthew, approved 2026-11-25): the panel inside the
+// auth card is CSS-gated to wide screens; fetch the video file only
+// once the window has loaded (the form comes first) and only when
+// the panel is actually rendered.
+window.addEventListener("load", function initSignupVideo() {
+  const v = document.getElementById("signupVideo");
+  if (!v || !v.offsetParent) return;
+  v.src = "assets/signup-loop.mp4";
+  const p = v.play();
+  if (p && p.catch) p.catch(() => {});
+});
 
 function switchAuthMode(mode) {
   authMode = mode;
