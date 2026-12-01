@@ -36,15 +36,23 @@
   .btn-ghost:hover{text-decoration:none;border-color:var(--sky)}
   .hero .note{margin-top:14px;color:var(--muted);font-size:14px}
   .hero .promise{font-size:24px;font-weight:700;line-height:1.35;max-width:760px;margin:22px auto 0}
-  .hero-video{margin:38px auto 0;max-width:340px}
-  .hero-video video{width:100%;height:auto;display:block;border-radius:16px;border:1px solid var(--line);background:#000}
+  .band{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;align-items:stretch}
+  .band-video{display:flex;align-items:center}
+  .band-video video{width:100%;height:auto;display:block;border-radius:16px;border:1px solid var(--line);background:#000}
+  @media (max-width:1024px){.band{grid-template-columns:1fr;max-width:560px;margin:0 auto}.band-video{max-width:340px;margin:0 auto;width:100%}}
   .cta-band{text-align:center}
-  .stats-strip{margin:14px auto 0;max-width:560px;border-top:1px solid var(--line);padding-top:10px;display:flex;justify-content:center;column-gap:56px;row-gap:6px;flex-wrap:wrap}
+  .band-counter{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px;display:flex;flex-direction:column;justify-content:center;text-align:center}
+  .stat-pair{display:flex;justify-content:center;gap:40px}
+  .band-features{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px}
+  .feat{margin-bottom:13px}
+  .feat:last-child{margin-bottom:0}
+  .feat h3{font-size:15px;margin-bottom:2px}
+  .feat p{color:var(--muted);font-size:13.5px;line-height:1.45}
   .stat{text-align:center}
   .stat-num{font-size:40px;font-weight:900;line-height:1.1;color:var(--sky)}
   .stat-label{color:var(--muted);font-size:14px;margin-top:2px}
-  .stat-since{flex-basis:100%;text-align:center;color:var(--muted);font-size:13px}
-  .stat-live{flex-basis:100%;text-align:center;margin-bottom:0}
+  .stat-since{text-align:center;color:var(--muted);font-size:13px;margin-top:6px}
+  .stat-live{text-align:center;margin-bottom:6px}
   .live-badge{display:inline-flex;align-items:center;gap:7px;color:var(--green);font-size:12px;font-weight:700;letter-spacing:2px}
   .live-dot{width:8px;height:8px;border-radius:50%;background:var(--green);animation:livePulse 1.8s ease-in-out infinite}
   @keyframes livePulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.8)}}
@@ -110,65 +118,69 @@
       <a class="btn btn-primary" href="https://autolaunch.org/">Start free — 5 days, no card up front</a>
       <a class="btn btn-ghost" href="#how">See how it works</a>
     </div>
-    <div class="stats-strip" aria-label="AutoLaunch results so far">
-      <div class="stat-live"><span class="live-badge"><span class="live-dot"></span>LIVE DATA</span></div>
-      <div class="stat">
-        <div class="stat-num" id="statPosted" role="img" aria-label="373" data-digits="373"><span class="wheels" aria-hidden="true"><span class="wheel"><span class="wheel-col" style="transform:translateY(-3em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span><span class="wheel"><span class="wheel-col" style="transform:translateY(-7em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span><span class="wheel"><span class="wheel-col" style="transform:translateY(-3em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span></span></div>
-        <div class="stat-label">Vehicles posted</div>
-      </div>
-      <div class="stat">
-        <div class="stat-num" id="statSold" role="img" aria-label="84" data-digits="84"><span class="wheels" aria-hidden="true"><span class="wheel"><span class="wheel-col" style="transform:translateY(-8em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span><span class="wheel"><span class="wheel-col" style="transform:translateY(-4em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span></span></div>
-        <div class="stat-label">Vehicles sold</div>
-      </div>
-      <div class="stat-since">Since October 25, 2026</div>
-    </div>
-    <div class="hero-video">
-      <video controls playsinline preload="none" poster="/assets/commercial-poster.jpg" aria-label="AutoLaunch commercial">
-        <source src="/assets/commercial.mp4" type="video/mp4">
-      </video>
-    </div>
   </div>
 
   <section id="features">
     <div class="wrap">
       <h2>What AutoLaunch does</h2>
       <p class="sub">A lightweight, high-speed marketing and listing syndication suite. It is deliberately <strong>not</strong> a full CRM — no desking, no credit tools, no phone system. It does one job: get your cars in front of more buyers, faster, and keep the listings managed for you.</p>
-      <div class="grid">
-        <div class="card">
-          <h3>🚗 Automatic Marketplace posting</h3>
-          <p>Your synced inventory posts to Facebook Marketplace through the AutoLaunch browser helper, using your own signed-in Facebook account. Set your daily pace and let it run while you sell.</p>
+      <div class="band">
+        <div class="band-video">
+          <video controls playsinline preload="none" poster="/assets/commercial-poster.jpg" aria-label="AutoLaunch commercial">
+            <source src="/assets/commercial.mp4" type="video/mp4">
+          </video>
         </div>
-        <div class="card">
-          <h3>🔄 Delete &amp; repost, handled</h3>
-          <p>Sold a car? Its listing comes down automatically. Want fresh eyes on a stale unit? Auto delete &amp; repost refreshes it on your schedule.</p>
+        <div class="band-counter" aria-label="AutoLaunch results so far">
+          <div class="stat-live"><span class="live-badge"><span class="live-dot"></span>LIVE DATA</span></div>
+          <div class="stat-pair">
+          <div class="stat">
+            <div class="stat-num" id="statPosted" role="img" aria-label="373" data-digits="373"><span class="wheels" aria-hidden="true"><span class="wheel"><span class="wheel-col" style="transform:translateY(-3em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span><span class="wheel"><span class="wheel-col" style="transform:translateY(-7em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span><span class="wheel"><span class="wheel-col" style="transform:translateY(-3em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span></span></div>
+            <div class="stat-label">Vehicles posted</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num" id="statSold" role="img" aria-label="84" data-digits="84"><span class="wheels" aria-hidden="true"><span class="wheel"><span class="wheel-col" style="transform:translateY(-8em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span><span class="wheel"><span class="wheel-col" style="transform:translateY(-4em)"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>0</span></span></span></span></div>
+            <div class="stat-label">Vehicles sold</div>
+          </div>
+          </div>
+          <div class="stat-since">Since October 25, 2026</div>
         </div>
-        <div class="card">
-          <h3>💲 Price updates that follow your site</h3>
-          <p>When a price changes on your dealership website by $500 or more, the Marketplace listing is updated to match — your advertised final price, never a stale number. Smaller wiggles wait until the drift adds up, so listings don't churn.</p>
-        </div>
-        <div class="card">
-          <h3>✨ Rich listing descriptions</h3>
-          <p>Listings are written from each car's real data — features, factory packages, and specs pulled from the vehicle's own page. No invented equipment, no guesswork.</p>
-        </div>
-        <div class="card">
-          <h3>👥 Prospects + Luca, your drafting assistant</h3>
-          <p>A simple prospect tracker (New → Talking → Visit set → Came in → Sold) with Luca, an assistant that drafts follow-up replies in your voice. Luca drafts — you review and send every message yourself. One opt-in exception: a fixed “yes, it’s available” reply to a buyer’s first message, off by default.</p>
-        </div>
-        <div class="card">
-          <h3>🎯 Customer Wishlist</h3>
-          <p>Record what a customer wants — make, model, year, price, miles — and AutoLaunch watches your inventory and flags the match the moment it lands.</p>
-        </div>
-        <div class="card">
-          <h3>🔁 Trade appraisal link</h3>
-          <p>Every rep gets a personal trade-in link. Buyers answer a short condition survey and send photos; the full appraisal packet lands in your dashboard.</p>
-        </div>
-        <div class="card">
-          <h3>📣 More channels</h3>
-          <p>Facebook Page posting is built in, Instagram posting is live on the Automate plan, and TikTok is rolling out — the same queue, the same one-time entry.</p>
-        </div>
-        <div class="card">
-          <h3>💬 Ask Luna support</h3>
-          <p>Help lives inside the app. Ask Luna answers questions about your account and your listings, any time — and she fixes the common problems herself (stuck posts, wrong prices, failed attaches) and tells you what she did. No ticket queue, no waiting on hold.</p>
+        <div class="band-features">
+          <div class="feat">
+            <h3>🚗 Automatic Marketplace posting</h3>
+            <p>Synced inventory posts to Marketplace through the browser helper, on your own signed-in Facebook account — set your daily pace and let it run.</p>
+          </div>
+          <div class="feat">
+            <h3>🔄 Delete &amp; repost, handled</h3>
+            <p>Sold cars come down automatically, and stale units refresh with auto delete &amp; repost on your schedule.</p>
+          </div>
+          <div class="feat">
+            <h3>💲 Price updates that follow your site</h3>
+            <p>When your site price changes by $500 or more, the Marketplace listing updates to match — your advertised final price, never a stale number.</p>
+          </div>
+          <div class="feat">
+            <h3>✨ Rich listing descriptions</h3>
+            <p>Written from each car's real data — features, factory packages, and specs from the vehicle's own page. No invented equipment.</p>
+          </div>
+          <div class="feat">
+            <h3>👥 Prospects + Luca, your drafting assistant</h3>
+            <p>A simple prospect tracker (New → Talking → Visit set → Came in → Sold) with Luca drafting follow-up replies in your voice. Luca drafts — you review and send every message yourself.</p>
+          </div>
+          <div class="feat">
+            <h3>🎯 Customer Wishlist</h3>
+            <p>Record what a customer wants — make, model, year, price, miles — and AutoLaunch flags the match the moment it lands.</p>
+          </div>
+          <div class="feat">
+            <h3>🔁 Trade appraisal link</h3>
+            <p>Every rep gets a personal trade-in link; buyers send a condition survey and photos, and the full packet lands in your dashboard.</p>
+          </div>
+          <div class="feat">
+            <h3>📣 More channels</h3>
+            <p>Facebook Page posting built in, Instagram live on the Automate plan, TikTok rolling out — the same queue, the same one-time entry.</p>
+          </div>
+          <div class="feat">
+            <h3>💬 Ask Luna support</h3>
+            <p>Help inside the app, any time: Luna answers questions about your account and listings and fixes common problems herself — no ticket queue.</p>
+          </div>
         </div>
       </div>
     </div>
