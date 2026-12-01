@@ -4026,7 +4026,7 @@ def _auto_post_filtered(uid: str, only_vins=None) -> int:
         while True:
             _page = (
                 db.table("scraped_inventory")
-                .select("vin, year, make, model, price, condition, color, interior_color, status, location_name, stock_number, image_url, photos, custom_photo_urls, first_seen")
+                .select("vin, year, make, model, price, condition, color, interior_color, status, location_name, stock_number, image_url, photos, custom_photo_urls, first_seen, is_manual")
                 .eq("user_id", uid)
                 .eq("is_active", True)
                 .is_("marketplace_posted_at", "null")
@@ -4055,6 +4055,7 @@ def _auto_post_filtered(uid: str, only_vins=None) -> int:
         # users get an empty set — see _teammate_blocked_vins.
         blocked_vins = _teammate_blocked_vins(uid) if inv else set()
         guard_skipped = 0
+        manual_skipped = 0
 
         channels = ["marketplace"]
         if s.get("channel_instagram_enabled") is True:
@@ -4074,6 +4075,13 @@ def _auto_post_filtered(uid: str, only_vins=None) -> int:
         for car in inv:
             if allowance is not None and cars_queued >= allowance:
                 break
+            if car.get("is_manual"):
+                # MANUAL CARS (2026-12-01): hand-added cars are
+                # never auto-queued and never held for a rendered
+                # reel — the rep posts them by hand (Post Now /
+                # Post Selected on the car's card).
+                manual_skipped += 1
+                continue
             if (car.get("status") or "").strip().lower() == "sold":
                 continue
             if allowed_norm is not None and (car.get("location_name") or "").strip().lower() not in allowed_norm:
@@ -4126,6 +4134,12 @@ def _auto_post_filtered(uid: str, only_vins=None) -> int:
                             break
                 queue_rows.extend(new_rows)
                 cars_queued += 1
+        if manual_skipped:
+            print(
+                f"[*] Auto-post for user {uid[:8]}: skipped "
+                f"{manual_skipped} manual car(s) (hand-added; "
+                "never auto-queued)."
+            )
         if guard_skipped:
             print(
                 f"[*] Auto-post for user {uid[:8]}: dealership guard "
@@ -4568,7 +4582,7 @@ def mark_stale_inventory(uid: str, seen_vins: set, scope_keys=None) -> int:
         while True:
             res = (
                 db.table("scraped_inventory")
-                .select("vin, marketplace_posted_at, marketplace_posted_price, year, make, model, price, stock_number, source_key")
+                .select("vin, marketplace_posted_at, marketplace_posted_price, year, make, model, price, stock_number, source_key, is_manual")
                 .eq("user_id", uid)
                 .eq("is_active", True)
                 .order("vin")
@@ -4590,7 +4604,14 @@ def mark_stale_inventory(uid: str, seen_vins: set, scope_keys=None) -> int:
                 "active rows in scope."
             )
         active_vins = [r["vin"] for r in active_rows]
-        stale = [v for v in active_vins if v not in seen_vins]
+        # MANUAL CARS (2026-12-01): a hand-added car (is_manual) is
+        # not on the dealer feed by definition — it is never
+        # "unseen", so a sync can never exit it, queue its listing
+        # for removal, or cancel its pending rows through this pass
+        # (the exit-removal and sold-guard calls below both key off
+        # this same stale list).
+        manual_vins = {r["vin"] for r in active_rows if r.get("is_manual")}
+        stale = [v for v in active_vins if v not in seen_vins and v not in manual_vins]
         if not stale:
             _prod_tally_note_exits(uid, 0, 0)
             return 0
