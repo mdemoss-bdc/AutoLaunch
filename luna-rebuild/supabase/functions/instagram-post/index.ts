@@ -1882,6 +1882,96 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
     }
   }
 
+  // A2) [IG-MANUAL-375] MANUAL IG PASS — the second intent
+  //     source (Matthew approved 2026-12-01). The app's channel
+  //     fan-out writes an instagram-channel queue row for every
+  //     hand-queued car (Post / Post anyway / Post Selected),
+  //     but nothing ever read those rows: the auto pass above
+  //     only follows marketplace+auto rows, so a manual car with
+  //     Instagram on silently never posted (the 2026-12-01 BMW
+  //     M4 PW2641 sat pending with no consumer). This pass reads
+  //     the instagram rows themselves and parks the same
+  //     shared-path intent for them, under the auto pass's exact
+  //     gates: opted-in account, live connection, vacation off,
+  //     row at most 7 days old, car still active with a photo,
+  //     one post per car ever (the prior-row checks plus
+  //     holdIntent's own dedupe). The row itself is settled by
+  //     the settle pass at the end of this function, once its
+  //     intent resolves.
+  for (const u of autoUsers ?? []) {
+    if (parks >= FINISH_PARK_LIMIT) break;
+    const userId = u.user_id as string;
+    if (vacationIds.has(userId)) continue; // [VACATION-374] paused account — park nothing
+    const chk = await checkConnection(db, userId);
+    if (chk.err) continue; // not connected / expired / unreadable — nothing to park
+    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const { data: qrows } = await db
+      .from("auto_posting_queue")
+      .select("vin, stock_num, created_at")
+      .eq("user_id", userId)
+      .eq("target_channel", "instagram")
+      .eq("action", "post")
+      .eq("status", "pending")
+      .gte("created_at", since)
+      .order("created_at", { ascending: true })
+      .limit(50);
+    const seen = new Set<string>();
+    for (const q of qrows ?? []) {
+      if (parks >= FINISH_PARK_LIMIT) break;
+      const vin = q.vin as string | null;
+      if (!vin || seen.has(vin)) continue;
+      seen.add(vin);
+      // One post per car, ever: a live intent or a published row
+      // already satisfies this car. Any row from the last 24h is a
+      // recent attempt (failed / permission-pending) still cooling
+      // down — never re-park over it.
+      const { data: prior } = await db
+        .from("instagram_posts")
+        .select("status, created_at")
+        .eq("user_id", userId)
+        .eq("vin", vin)
+        .order("created_at", { ascending: false })
+        .limit(5);
+      const priorRows = prior ?? [];
+      if (priorRows.some((r) => r.status === "awaiting_reel" || r.status === "finishing" || r.status === "published")) {
+        summary.skipped++;
+        continue;
+      }
+      const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+      if (priorRows.some((r) => r.status !== "sold_reposted" && Date.parse(r.created_at as string) > dayAgo)) {
+        summary.skipped++;
+        continue;
+      }
+      const car = await inventoryRow(db, userId, vin);
+      if (!car || car.is_active === false || !rowHasPhoto(car)) {
+        summary.skipped++;
+        continue;
+      }
+      if (dryRun) {
+        summary.parked.push(vin);
+        parks++;
+        continue;
+      }
+      const held = await holdIntent(
+        db, userId, vin,
+        (car.stock_number as string) ?? (q.stock_num as string) ?? null,
+      );
+      if (held.kind !== "held") {
+        summary.skipped++;
+        continue;
+      }
+      summary.parked.push(vin);
+      parks++;
+      const reel = await latestReel(db, userId, vin);
+      const liveReel = reel && (reel.status === "queued" || reel.status === "generating" || reel.status === "ready");
+      if (!liveReel) {
+        if (await queueReelRow(db, userId, vin, (car.stock_number as string) ?? null)) {
+          summary.reels_queued.push(vin);
+        }
+      }
+    }
+  }
+
   // [IG-SOLD-359] Close the front door BEFORE the finish pass:
   // intents for cars that sold (or exited) while their reels
   // were rendering are closed here, so the finish pass below can
@@ -2038,6 +2128,69 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   // takedowns of published posts for sold/exited cars, gated on
   // the same auto-delete-on-exit switch as Marketplace.
   await soldSweepPublished(db, summary, dryRun, sweepBudget, vacationIds);
+
+  // [IG-MANUAL-375] SETTLE PASS — an instagram-channel queue
+  // row's work is done when its intent resolves, and this pass
+  // writes that ending onto the row (the auto pass's marketplace
+  // rows are settled by the helper; these rows have no other
+  // consumer, so the finisher settles its own). A published
+  // intent completes the row, in the 'completed' + executed_at
+  // shape every settled queue row carries. A terminally failed
+  // intent that THIS row spawned (created no earlier than the
+  // row) fails the row with the intent's message, so a dead row
+  // can never re-park in a loop. A live or cooling-down intent
+  // leaves the row pending and untouched.
+  if (!dryRun) {
+    const { data: igRows } = await db
+      .from("auto_posting_queue")
+      .select("id, user_id, vin, created_at")
+      .eq("target_channel", "instagram")
+      .eq("action", "post")
+      .eq("status", "pending")
+      .order("created_at", { ascending: true })
+      .limit(50);
+    for (const row of igRows ?? []) {
+      const rowUserId = row.user_id as string;
+      const rowVin = row.vin as string | null;
+      if (!rowVin) continue;
+      const { data: posts } = await db
+        .from("instagram_posts")
+        .select("status, error_message, created_at")
+        .eq("user_id", rowUserId)
+        .eq("vin", rowVin)
+        .order("created_at", { ascending: false })
+        .limit(5);
+      const postRows = posts ?? [];
+      if (postRows.some((r) => r.status === "published")) {
+        const { error } = await db
+          .from("auto_posting_queue")
+          .update({
+            status: "completed",
+            executed_at: new Date().toISOString(),
+            error_message: null,
+          })
+          .eq("id", row.id)
+          .eq("status", "pending");
+        if (error) console.error("instagram-post: queue settle (completed) failed: " + error.message);
+        continue;
+      }
+      const latest = postRows[0];
+      if (
+        latest && latest.status === "failed" &&
+        Date.parse(latest.created_at as string) >= Date.parse(row.created_at as string)
+      ) {
+        const { error } = await db
+          .from("auto_posting_queue")
+          .update({
+            status: "failed",
+            error_message: (latest.error_message as string) ?? "Instagram intent failed",
+          })
+          .eq("id", row.id)
+          .eq("status", "pending");
+        if (error) console.error("instagram-post: queue settle (failed) failed: " + error.message);
+      }
+    }
+  }
   return summary;
 }
 
