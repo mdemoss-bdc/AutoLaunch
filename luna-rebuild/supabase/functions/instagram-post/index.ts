@@ -1814,7 +1814,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
     if (vacationIds.has(userId)) continue; // [VACATION-374] paused account — park nothing
     const chk = await checkConnection(db, userId);
     if (chk.err) continue; // not connected / expired / unreadable — nothing to park
-    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(); // [IG-WINDOW-376] 30d park window (was 7d): backlog cars wait >7d under the daily cap; staleness is guarded by the active+photo and one-post-ever checks, not row age
     const { data: qrows } = await db
       .from("auto_posting_queue")
       .select("vin, stock_num, created_at")
@@ -1893,7 +1893,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   //     the instagram rows themselves and parks the same
   //     shared-path intent for them, under the auto pass's exact
   //     gates: opted-in account, live connection, vacation off,
-  //     row at most 7 days old, car still active with a photo,
+  //     row at most 30 days old, car still active with a photo,
   //     one post per car ever (the prior-row checks plus
   //     holdIntent's own dedupe). The row itself is settled by
   //     the settle pass at the end of this function, once its
@@ -1904,7 +1904,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
     if (vacationIds.has(userId)) continue; // [VACATION-374] paused account — park nothing
     const chk = await checkConnection(db, userId);
     if (chk.err) continue; // not connected / expired / unreadable — nothing to park
-    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(); // [IG-WINDOW-376] 30d park window (was 7d): backlog cars wait >7d under the daily cap; staleness is guarded by the active+photo and one-post-ever checks, not row age
     const { data: qrows } = await db
       .from("auto_posting_queue")
       .select("vin, stock_num, created_at")
