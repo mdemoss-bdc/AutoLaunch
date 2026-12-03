@@ -2169,7 +2169,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.186 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.187 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -3767,6 +3767,39 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
                 id="chkKeepPcAwake"
                 checked
                 onchange="toggleKeepPcAwakeSetting(this)"
+                class="sr-only peer">
+
+              <div class="w-11 h-6 bg-slate-200 rounded-full peer-checked:bg-blue-600 after:absolute after:top-[2px] after:left-[2px] after:bg-white after:h-5 after:w-5 after:rounded-full after:transition-all peer-checked:after:translate-x-5"></div>
+
+            </label>
+
+          </div>
+
+        </div>
+        <!-- DUAL MONITORS (Matthew, 2026-12-03) -->
+
+        <div class="glass-card rounded-2xl p-6">
+
+          <div class="flex items-center justify-between">
+
+            <div>
+
+              <h3 class="font-bold text-lg">
+                Dual monitors
+              </h3>
+
+              <p class="text-sm text-slate-500">
+                Turn this on if you keep AutoLaunch and Facebook open on a second monitor. Posts — videos included — will keep running on that screen while you work on your main one, instead of waiting until you step away. Leave it off if you use a single screen.
+              </p>
+
+            </div>
+
+            <label class="relative inline-flex items-center cursor-pointer">
+
+              <input
+                type="checkbox"
+                id="chkDualMonitor"
+                onchange="toggleDualMonitorSetting(this)"
                 class="sr-only peer">
 
               <div class="w-11 h-6 bg-slate-200 rounded-full peer-checked:bg-blue-600 after:absolute after:top-[2px] after:left-[2px] after:bg-white after:h-5 after:w-5 after:rounded-full after:transition-all peer-checked:after:translate-x-5"></div>
@@ -5425,6 +5458,14 @@ let keepPcAwakeEnabled = true;
 // queued. Manual actions stay possible in the UI; turning it
 // back off resumes everything, queued rows included.
 let vacationModeEnabled = false;
+// Dual monitors (Matthew, 2026-12-03): user_settings
+// .dual_monitor_enabled. DEFAULT OFF — only an explicit saved
+// true turns it on. While it is on, the helper (v2.1.187+) may
+// run the video step on a second screen without waiting for
+// the desk to go idle, as long as the posting page itself
+// reads visible there; off, posting keeps the idle-gated
+// fronting behavior exactly as before.
+let dualMonitorEnabled = false;
 // Preferred sync time (Matthew, 2026-11-25): user_settings
 // .preferred_sync_hour (0-23 in the user's own timezone; NULL = off)
 // + .preferred_sync_timezone (the IANA name captured from this
@@ -11690,6 +11731,12 @@ updateLastSyncDisplay();
       if (data.vacation_mode_enabled !== undefined && data.vacation_mode_enabled !== null) {
         vacationModeEnabled = !!data.vacation_mode_enabled;
         renderVacationModeControl();
+      }
+      // Dual monitors: absent column leaves the default (OFF).
+      if (data.dual_monitor_enabled !== undefined && data.dual_monitor_enabled !== null) {
+        dualMonitorEnabled = !!data.dual_monitor_enabled;
+        const chkDual = document.getElementById("chkDualMonitor");
+        if (chkDual) chkDual.checked = dualMonitorEnabled;
       }
       // Preferred sync time: an absent column or value leaves it off.
       if (data.preferred_sync_hour !== undefined) {
@@ -25114,6 +25161,34 @@ async function toggleKeepPcAwakeSetting(el) {
   } catch (err) {
     el.checked = !value;
     alert("Could not save the keep-awake setting: " + (err.message || "Unknown error"));
+  }
+}
+
+// Dual monitors: the switch writes
+// user_settings.dual_monitor_enabled immediately, like
+// Keep my PC awake. The helper (v2.1.187+) reads the same
+// column at claim time and carries it on the job; at the
+// video step, on means the posting page may proceed on the
+// second screen without the idle wait when the page itself
+// reads visible there. dualMonitorEnabled, which only an
+// explicit saved true turns on, is what the switch state
+// reflects.
+async function toggleDualMonitorSetting(el) {
+  if (!currentUser) { if (el) el.checked = !el.checked; return; }
+  const value = el.checked;
+  try {
+    const { error } = await supabaseClient
+      .from("user_settings")
+      .upsert({
+        user_id: currentUser.id,
+        dual_monitor_enabled: value,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "user_id" });
+    if (error) throw error;
+    dualMonitorEnabled = value;
+  } catch (err) {
+    el.checked = !value;
+    alert("Could not save the dual monitor setting: " + (err.message || "Unknown error"));
   }
 }
 
