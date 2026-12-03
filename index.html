@@ -20805,10 +20805,13 @@ async function openTradeDetail(id) {
     refreshTradeBadge();
   }
   document.getElementById("tradeDetailTitle").innerText = (a.customer_name || "Trade customer") + " — " + tradeVehicleLine(a);
-  document.getElementById("tradeDetailSub").innerText =
-    "Submitted " + (a.created_at ? new Date(a.created_at).toLocaleString() : "") +
-    (a.customer_contact ? " · " + a.customer_contact : "") +
-    (a.vin ? " · VIN " + a.vin : " · No VIN provided");
+  // [VIN-380] The VIN is a tap-to-copy button, not plain text.
+  document.getElementById("tradeDetailSub").innerHTML =
+    "Submitted " + escapeHtml(a.created_at ? new Date(a.created_at).toLocaleString() : "") +
+    (a.customer_contact ? " · " + escapeHtml(a.customer_contact) : "") +
+    (a.vin
+      ? ' · <button id="tradeVinCopyBtn" onclick="copyTradeVin(\'' + a.id + '\')" class="font-bold text-blue-600 hover:text-blue-800 cursor-pointer" title="Tap to copy the VIN">VIN ' + escapeHtml(a.vin) + ' <i class="fa-regular fa-copy"></i></button>'
+      : " · No VIN provided");
 
   const answers = a.answers || {};
   // Shape tolerance: the public form writes an OBJECT keyed
@@ -21012,6 +21015,37 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "ArrowLeft") tradeLightboxNav(-1);
   else if (e.key === "Escape") closeTradeLightbox();
 });
+
+// ---- copy the VIN [VIN-380] ----
+// One tap on the VIN in the packet header copies it (clipboard API,
+// with the textarea fallback for older browsers); the button flashes
+// "Copied" so the rep knows it took.
+async function copyTradeVin(id) {
+  const a = tradeAppraisals.find(x => String(x.id) === String(id));
+  if (!a || !a.vin) return;
+  const btn = document.getElementById("tradeVinCopyBtn");
+  const flash = (label) => {
+    if (!btn) return;
+    const orig = btn.innerHTML;
+    btn.innerHTML = label;
+    setTimeout(() => { btn.innerHTML = orig; }, 1500);
+  };
+  try {
+    await navigator.clipboard.writeText(a.vin);
+    flash("Copied \u2713");
+  } catch (e) {
+    const ta = document.createElement("textarea");
+    ta.value = a.vin;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    let okCopy = false;
+    try { okCopy = document.execCommand("copy"); } catch (e2) { okCopy = false; }
+    ta.remove();
+    flash(okCopy ? "Copied \u2713" : "Copy failed");
+  }
+}
 
 async function saveTradeDesk() {
   const a = tradeAppraisals.find(x => String(x.id) === String(tradeDetailId));
