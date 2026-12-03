@@ -76,6 +76,24 @@
   .status.err { color: var(--err); font-weight: 700; }
   .hidden { display: none; }
   .big-ok { font-size: 44px; text-align: center; }
+  .printbtn { width: 100%; padding: 13px; border-radius: 14px; background: var(--field); border: 1px solid var(--edge); color: var(--h); font-size: 15px; font-weight: 700; cursor: pointer; margin-top: 12px; }
+  .printbtn:disabled { opacity: .45; cursor: not-allowed; }
+  #printSheet { display: none; }
+  @media print {
+    @page { margin: 14mm; }
+    body { background: #fff !important; padding: 0; }
+    .wrap { display: none !important; }
+    #printSheet { display: block; color: #111; font-size: 12.5px; line-height: 1.45; }
+    #printSheet h1 { color: #000; font-size: 21px; margin: 0 0 2px; }
+    #printSheet .ps-brand { font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #444; }
+    #printSheet .ps-meta { color: #444; margin-bottom: 10px; }
+    #printSheet h2 { color: #000; font-size: 13.5px; margin: 14px 0 5px; padding-bottom: 3px; border-bottom: 1.5px solid #111; }
+    #printSheet table { width: 100%; border-collapse: collapse; }
+    #printSheet td { padding: 2.5px 0; vertical-align: top; }
+    #printSheet td.k { width: 34%; color: #444; font-weight: 600; padding-right: 10px; }
+    #printSheet .ps-value { margin-top: 16px; border: 1.5px solid #111; padding: 10px 12px; font-size: 14px; }
+    #printSheet .ps-foot { margin-top: 14px; color: #444; font-size: 11.5px; }
+  }
 </style>
 </head>
 <body>
@@ -265,6 +283,7 @@
       <p class="submit-hint hidden" id="submitHint" role="status"></p>
       <button type="button" id="submitBtn" disabled>Submit my trade appraisal</button>
       <p class="status" id="submitStatus"></p>
+      <button type="button" class="printbtn" id="printBtn" disabled>Print appraisal</button>
     </div>
   </div>
 
@@ -272,6 +291,7 @@
     <div class="big-ok">✅</div>
     <h1>Got it — thank you!</h1>
     <p>Your trade information is in. We&rsquo;ll review everything and be in touch with your trade figure.</p>
+    <button type="button" class="printbtn" id="printBtnDone">Print appraisal</button>
   </div>
 
   <div id="badLinkRoot" class="card hidden" style="text-align:center">
@@ -1184,6 +1204,7 @@ function refresh() {
   pc.classList.toggle("done", photos.gallery.length >= 6 && photos.vin && photos.dash);
   const ok = isValid();
   document.getElementById("submitBtn").disabled = !ok;
+  document.getElementById("printBtn").disabled = !ok;
   const hint = document.getElementById("submitHint");
   const reason = ok ? "" : (firstUnmetReason() || "");
   hint.textContent = reason;
@@ -1192,6 +1213,72 @@ function refresh() {
 document.addEventListener("input", refresh);
 document.addEventListener("change", refresh);
 refresh();
+
+// ---- print appraisal sheet ----
+// The sheet is rebuilt from the live form fields every time it is
+// printed, so what lands on paper is exactly what this appraisal
+// holds. This page never carries a rep-entered appraised value, so
+// the value line always prints blank for handwriting -- a figure is
+// never computed, estimated or filled in here.
+function escHtml(s) {
+  return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function psRow(label, value) {
+  const v = String(value == null ? "" : value).trim();
+  if (!v) return "";
+  return '<tr><td class="k">' + escHtml(label) + "</td><td>" + escHtml(v) + "</td></tr>";
+}
+function buildPrintSheet() {
+  const val = (id) => document.getElementById(id).value.trim();
+  const cityState = [val("fCity"), val("fState")].filter(Boolean).join(", ");
+  const location = [cityState, val("fZip")].filter(Boolean).join(" ");
+  const vehicleLine = [val("fYear"), val("fMake"), val("fModel"), val("fTrim")].filter(Boolean).join(" ");
+  const milesNum = parseInt(val("fMiles").replace(/[^0-9]/g, ""), 10);
+  const miles = milesNum > 0 ? milesNum.toLocaleString("en-US") + " miles" : val("fMiles");
+  let h = '<div class="ps-brand">AutoLaunch \u2014 Trade-In Appraisal</div>';
+  h += "<h1>Trade Appraisal</h1>";
+  h += '<div class="ps-meta">Date: ' + escHtml(new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })) + "</div>";
+  h += "<h2>Customer</h2><table>";
+  h += psRow("Name", val("fName"));
+  h += psRow("Phone or email", val("fContact"));
+  h += psRow("Location", location);
+  h += "</table>";
+  h += "<h2>Vehicle</h2><table>";
+  h += psRow("Vehicle", vehicleLine);
+  h += psRow("VIN", val("fVin").toUpperCase());
+  h += psRow("Mileage", miles);
+  h += "</table>";
+  h += "<h2>Condition answers</h2><table>";
+  QUESTIONS.forEach((q, i) => {
+    const n = i + 1;
+    const picked = document.querySelector('input[name="q' + n + '"]:checked');
+    let answer = picked ? (picked.value === "yes" ? "Yes" : "No") : "Not answered";
+    const note = val("note" + n);
+    if (note) answer += " \u2014 " + note;
+    h += psRow(n + ". " + q, answer);
+  });
+  h += "</table>";
+  const owePicked = document.querySelector('input[name="oweMoney"]:checked');
+  const owes = !!owePicked && owePicked.value === "Yes, I still owe on it";
+  let tradeRows = "";
+  if (owePicked) tradeRows += psRow("Still owes money on it", owePicked.value);
+  if (owes) {
+    tradeRows += psRow("Payoff amount (approx.)", val("fPayoff") ? "$" + val("fPayoff") : "");
+    tradeRows += psRow("Loan through", val("fLoanBank"));
+  }
+  tradeRows += psRow("Customer is hoping to get", val("fDesired") ? "$" + val("fDesired") : "");
+  if (tradeRows) h += "<h2>About the trade</h2><table>" + tradeRows + "</table>";
+  h += '<div class="ps-value"><strong>Appraised value: ____________</strong></div>';
+  h += '<div class="ps-foot">Appraisal subject to in-person inspection.</div>';
+  document.getElementById("printSheet").innerHTML = h;
+}
+function printAppraisal() {
+  buildPrintSheet();
+  window.print();
+}
+document.getElementById("printBtn").onclick = printAppraisal;
+document.getElementById("printBtnDone").onclick = printAppraisal;
+window.addEventListener("beforeprint", buildPrintSheet);
 
 document.getElementById("submitBtn").onclick = async () => {
   const btn = document.getElementById("submitBtn");
@@ -1258,5 +1345,6 @@ document.getElementById("submitBtn").onclick = async () => {
   }
 };
 </script>
+<div id="printSheet" aria-hidden="true"></div>
 </body>
 </html>
