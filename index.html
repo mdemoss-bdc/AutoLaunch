@@ -2767,6 +2767,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
   <img id="tradeLightboxImg" src="" alt="Trade photo" class="max-w-[94vw] max-h-[82vh] object-contain rounded-lg">
   <button onclick="tradeLightboxNav(1)" class="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer z-10"><i class="fa-solid fa-chevron-right"></i></button>
   <p id="tradeLightboxCount" class="text-white/70 text-xs font-bold mt-3"></p>
+  <button onclick="downloadTradePhoto()" class="mt-2 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"><i class="fa-solid fa-download"></i> Download this photo</button>
 </div>
 
 <div id="tradeDetailModal" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm hidden flex items-center justify-center p-4">
@@ -20846,7 +20847,7 @@ async function openTradeDetail(id) {
   tradePhotos = photos.map(p => {
     const url = typeof p === "string" ? p : (p && p.url) || "";
     const kind = (p && p.kind) || "gallery";
-    return url ? { url, label: kindLabel[kind] || "Photo" } : null;
+    return url ? { url, kind, label: kindLabel[kind] || "Photo" } : null;
   }).filter(Boolean);
   const photosHtml = tradePhotos.length
     ? `<div class="grid grid-cols-3 sm:grid-cols-4 gap-2">${tradePhotos.map((p, idx) => {
@@ -20868,7 +20869,10 @@ async function openTradeDetail(id) {
       ${ackHtml}
     </div>
     <div>
-      <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-400 mb-2">Photos (${tradePhotos.length})</h4>
+      <div class="flex items-center justify-between gap-3 mb-2">
+      <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-400">Photos (${tradePhotos.length})</h4>
+      ${tradePhotos.length ? `<button id="tradeDownloadBtn" onclick="downloadTradePhotos('${a.id}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-[11px] cursor-pointer shrink-0"><i class="fa-solid fa-download"></i> Download all</button>` : ""}
+    </div>
       ${photosHtml}
     </div>
     <div class="bg-slate-50 border border-slate-100 rounded-2xl p-4 space-y-3">
@@ -21045,6 +21049,86 @@ async function copyTradeVin(id) {
     ta.remove();
     flash(okCopy ? "Copied \u2713" : "Copy failed");
   }
+}
+
+// ---- download appraisal photos [PHOTOS-381] ----
+// "Download all" zips the packet's photos (STORE method, no
+// compression library needed) as vin/dash/gallery-N files named for
+// the customer + VIN; the viewer also offers the single photo.
+// Photos are fetched as blobs because the download attribute is
+// ignored cross-origin.
+const TRADE_CRC_TABLE = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); t[n] = c >>> 0; } return t; })();
+function tradeCrc32(bytes) { let c = 0xFFFFFFFF; for (let i = 0; i < bytes.length; i++) c = TRADE_CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+function zipStoredTradePhotos(files) {
+  const enc = new TextEncoder();
+  const chunks = []; const central = []; let offset = 0;
+  const u16 = (v) => new Uint8Array([v & 255, (v >>> 8) & 255]);
+  const u32 = (v) => new Uint8Array([v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]);
+  const cat = (arrs) => { let n = 0; arrs.forEach(a => n += a.length); const out = new Uint8Array(n); let o = 0; arrs.forEach(a => { out.set(a, o); o += a.length; }); return out; };
+  for (const f of files) {
+    const nameB = enc.encode(f.name);
+    const crc = tradeCrc32(f.bytes);
+    const local = cat([u32(0x04034b50), u16(20), u16(0), u16(0), u16(0), u16(0), u32(crc), u32(f.bytes.length), u32(f.bytes.length), u16(nameB.length), u16(0), nameB]);
+    chunks.push(local, f.bytes);
+    central.push(cat([u32(0x02014b50), u16(20), u16(20), u16(0), u16(0), u16(0), u16(0), u32(crc), u32(f.bytes.length), u32(f.bytes.length), u16(nameB.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(offset), nameB]));
+    offset += local.length + f.bytes.length;
+  }
+  let centralSize = 0; central.forEach(c => centralSize += c.length);
+  const end = cat([u32(0x06054b50), u16(0), u16(0), u16(files.length), u16(files.length), u32(centralSize), u32(offset), u16(0)]);
+  return new Blob([...chunks, ...central, end], { type: "application/zip" });
+}
+function tradePhotoName(p, counters) {
+  const ext = ((String(p.url).split("?")[0].match(/\.([a-z0-9]+)$/i) || [null, "jpg"])[1] || "jpg").toLowerCase();
+  const base = p.kind === "vin" ? "vin" : p.kind === "dash" ? "dash" : "gallery";
+  counters[base] = (counters[base] || 0) + 1;
+  return base === "gallery" ? "gallery-" + counters[base] + "." + ext : base + "." + ext;
+}
+function saveBlobAs(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+async function fetchTradePhotoBlob(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error("photo fetch " + r.status);
+  return r.blob();
+}
+async function downloadTradePhoto() {
+  const p = tradePhotos[tradePhotoIdx];
+  if (!p) return;
+  const counters = {};
+  let name = "";
+  tradePhotos.slice(0, tradePhotoIdx + 1).forEach((q, i) => { const n = tradePhotoName(q, counters); if (i === tradePhotoIdx) name = n; });
+  try { saveBlobAs(await fetchTradePhotoBlob(p.url), name); } catch (e) { /* viewer stays open; rep can retry */ }
+}
+async function downloadTradePhotos(id) {
+  const a = tradeAppraisals.find(x => String(x.id) === String(id));
+  if (!a) return;
+  const photos = (Array.isArray(a.photos) ? a.photos : []).map(p => {
+    const url = typeof p === "string" ? p : (p && p.url) || "";
+    return url ? { url, kind: (p && p.kind) || "gallery" } : null;
+  }).filter(Boolean);
+  if (!photos.length) return;
+  const btn = document.getElementById("tradeDownloadBtn");
+  const orig = btn ? btn.innerHTML : "";
+  const setBtn = (t) => { if (btn) btn.innerHTML = t; };
+  setBtn("Preparing\u2026");
+  try {
+    const counters = {};
+    const files = [];
+    for (const p of photos) {
+      const blob = await fetchTradePhotoBlob(p.url);
+      files.push({ name: tradePhotoName(p, counters), bytes: new Uint8Array(await blob.arrayBuffer()) });
+    }
+    const slug = String(a.customer_name || "trade").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "trade";
+    saveBlobAs(zipStoredTradePhotos(files), slug + "-" + (a.vin || "photos") + "-photos.zip");
+    setBtn("Saved \u2713");
+  } catch (e) {
+    setBtn("Download failed");
+  }
+  setTimeout(() => setBtn(orig), 2000);
 }
 
 async function saveTradeDesk() {
