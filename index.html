@@ -2738,6 +2738,28 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
 </div>
 
 <!-- 1c. Customer Wishlist: Add/Edit Form Modal -->
+<style>
+  /* [TRADEPRINT-378] Rep-side appraisal print sheet: hidden on screen;
+     in print, only the sheet is visible. */
+  #tradePrintSheet { display: none; }
+  @media print {
+    body * { visibility: hidden; }
+    #tradePrintSheet, #tradePrintSheet * { visibility: visible; }
+    #tradePrintSheet { display: block; position: absolute; top: 0; left: 0; right: 0; padding: 8px 4px; color: #111; font-size: 12.5px; line-height: 1.45; }
+    #tradePrintSheet h1 { color: #000; font-size: 21px; margin: 0 0 2px; }
+    #tradePrintSheet .tp-brand { font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #444; }
+    #tradePrintSheet .tp-meta { color: #444; margin-bottom: 10px; }
+    #tradePrintSheet h2 { color: #000; font-size: 13.5px; margin: 14px 0 5px; padding-bottom: 3px; border-bottom: 1.5px solid #111; }
+    #tradePrintSheet table { width: 100%; border-collapse: collapse; }
+    #tradePrintSheet td { padding: 2.5px 0; vertical-align: top; }
+    #tradePrintSheet td.tp-k { width: 34%; color: #444; font-weight: 600; padding-right: 10px; }
+    #tradePrintSheet .tp-photos img { width: 24%; aspect-ratio: 4 / 3; object-fit: cover; margin: 0 1% 6px 0; border: 1px solid #ccc; }
+    #tradePrintSheet .tp-value { margin-top: 16px; border: 1.5px solid #111; padding: 10px 12px; font-size: 14px; }
+    #tradePrintSheet .tp-foot { margin-top: 10px; color: #444; font-size: 11.5px; }
+  }
+</style>
+<div id="tradePrintSheet" aria-hidden="true"></div>
+
 <div id="tradeDetailModal" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm hidden flex items-center justify-center p-4">
   <div class="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
     <div class="p-6 border-b border-slate-100 flex items-start justify-between gap-3 sticky top-0 bg-white rounded-t-3xl z-10">
@@ -20859,11 +20881,74 @@ async function openTradeDetail(id) {
       <p id="tradeSaveStatus" class="text-[11px] text-slate-400"></p>
       ${prospectHtml}
     </div>
+    <button onclick="printTradeAppraisal('${a.id}')" class="w-full px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs cursor-pointer"><i class="fa-solid fa-print"></i> Print appraisal</button>
     <div class="flex items-center justify-between gap-3 pt-1">
       <p class="text-[11px] text-slate-400">Wrong submission, a duplicate, or a test slip?</p>
       <button onclick="openTradeDelete('${a.id}')" class="text-rose-600 hover:text-rose-700 font-bold text-xs cursor-pointer shrink-0"><i class="fa-solid fa-trash-can"></i> Delete this appraisal</button>
     </div>`;
   openModal("tradeDetailModal");
+}
+
+// ---- print appraisal sheet (rep view) [TRADEPRINT-378] ----
+// Builds a clean sheet from the appraisal on screen — including
+// whatever is currently typed in the desk-figure fields, saved or
+// not — and prints it. The desk figure prints only when one is
+// entered; otherwise the value line prints blank for handwriting.
+// A figure is never computed or estimated here.
+function printTradeAppraisal(id) {
+  const a = tradeAppraisals.find(x => String(x.id) === String(id));
+  if (!a) return;
+  const esc = escapeHtml;
+  const answers = a.answers || {};
+  const answerFor = (i) => {
+    const r = Array.isArray(answers) ? answers[i] : answers["q" + (i + 1)];
+    return (r && typeof r === "object") ? r : {};
+  };
+  const valEl = document.getElementById("tradeDeskValue");
+  const notesEl = document.getElementById("tradeDeskNotes");
+  const rawFig = valEl ? valEl.value : (a.desk_value != null ? String(a.desk_value) : "");
+  const figNum = rawFig === "" || rawFig == null ? null : Number(rawFig);
+  const deskNotes = notesEl ? notesEl.value.trim() : (a.desk_notes || "");
+  const loc = answers._location || {};
+  const locLine = [[loc.city, loc.state].filter(Boolean).join(", "), loc.zip].filter(Boolean).join(" ");
+  const intent = answers._intent || {};
+  const row = (k, v) => { const s = String(v == null ? "" : v).trim(); return s ? '<tr><td class="tp-k">' + esc(k) + "</td><td>" + esc(s) + "</td></tr>" : ""; };
+  let h = '<div class="tp-brand">AutoLaunch \u2014 Trade-In Appraisal</div><h1>Trade Appraisal</h1>';
+  h += '<div class="tp-meta">Submitted ' + esc(a.created_at ? new Date(a.created_at).toLocaleString() : "") + " \u00b7 Appraised as Fair condition</div>";
+  h += "<h2>Customer</h2><table>";
+  h += row("Name", a.customer_name);
+  h += row("Phone or email", a.customer_contact);
+  h += row("Location", locLine);
+  h += "</table><h2>Vehicle</h2><table>";
+  h += row("Vehicle", tradeVehicleLine(a));
+  h += row("VIN", a.vin ? String(a.vin).toUpperCase() : "");
+  h += row("Mileage", a.miles != null ? Number(a.miles).toLocaleString("en-US") + " miles" : "");
+  h += "</table><h2>Condition answers</h2><table>";
+  TRADE_QUESTIONS.forEach((q, i) => {
+    const r = answerFor(i);
+    let ans = (r.answer === "yes" || r.answer === true) ? "Yes" : (r.answer === "no" || r.answer === false) ? "No" : "Not answered";
+    if (r.note) ans += " \u2014 " + r.note;
+    h += row((i + 1) + ". " + q, ans);
+  });
+  h += "</table>";
+  let tradeRows = "";
+  if (intent.owes_money) tradeRows += row("Still owes money on it", intent.owes_money);
+  if (intent.payoff_amount) tradeRows += row("Payoff amount (approx.)", "$" + intent.payoff_amount);
+  if (intent.loan_bank) tradeRows += row("Loan through", intent.loan_bank);
+  if (intent.desired_amount) tradeRows += row("Customer is hoping to get", "$" + intent.desired_amount);
+  if (tradeRows) h += "<h2>About the trade</h2><table>" + tradeRows + "</table>";
+  const photos = Array.isArray(a.photos) ? a.photos : [];
+  const urls = photos.map(p => typeof p === "string" ? p : (p && p.url) || "").filter(Boolean);
+  if (urls.length) {
+    h += "<h2>Photos (" + urls.length + ')</h2><div class="tp-photos">' + urls.map(u => '<img src="' + esc(u) + '" alt="">').join("") + "</div>";
+  }
+  if (deskNotes) h += "<h2>Desk notes</h2><p>" + esc(deskNotes) + "</p>";
+  h += (figNum != null && !Number.isNaN(figNum))
+    ? '<div class="tp-value"><strong>Appraised value: $' + figNum.toLocaleString("en-US") + "</strong></div>"
+    : '<div class="tp-value"><strong>Appraised value: ____________</strong></div>';
+  h += '<div class="tp-foot">Appraisal subject to in-person inspection.</div>';
+  document.getElementById("tradePrintSheet").innerHTML = h;
+  window.print();
 }
 
 async function saveTradeDesk() {
