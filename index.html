@@ -2760,6 +2760,15 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
 </style>
 <div id="tradePrintSheet" aria-hidden="true"></div>
 
+<div id="tradeLightbox" class="fixed inset-0 z-[70] bg-black/95 hidden flex-col items-center justify-center select-none" ontouchstart="tradeSwipeStart(event)" ontouchend="tradeSwipeEnd(event)">
+  <button onclick="closeTradeLightbox()" class="absolute top-4 right-4 text-white/80 hover:text-white cursor-pointer z-10"><i class="fa-solid fa-xmark text-2xl"></i></button>
+  <p id="tradeLightboxLabel" class="absolute top-4 left-4 text-white/80 text-xs font-bold uppercase tracking-wider"></p>
+  <button onclick="tradeLightboxNav(-1)" class="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer z-10"><i class="fa-solid fa-chevron-left"></i></button>
+  <img id="tradeLightboxImg" src="" alt="Trade photo" class="max-w-[94vw] max-h-[82vh] object-contain rounded-lg">
+  <button onclick="tradeLightboxNav(1)" class="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer z-10"><i class="fa-solid fa-chevron-right"></i></button>
+  <p id="tradeLightboxCount" class="text-white/70 text-xs font-bold mt-3"></p>
+</div>
+
 <div id="tradeDetailModal" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm hidden flex items-center justify-center p-4">
   <div class="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto">
     <div class="p-6 border-b border-slate-100 flex items-start justify-between gap-3 sticky top-0 bg-white rounded-t-3xl z-10">
@@ -20829,15 +20838,19 @@ async function openTradeDetail(id) {
 
   const photos = Array.isArray(a.photos) ? a.photos : [];
   const kindLabel = { vin: "VIN plate", dash: "Dash — running", gallery: "Photo" };
-  const photosHtml = photos.length
-    ? `<div class="grid grid-cols-3 sm:grid-cols-4 gap-2">${photos.map(p => {
-        const url = typeof p === "string" ? p : (p && p.url) || "";
-        const kind = (p && p.kind) || "gallery";
-        if (!url) return "";
-        return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener" class="relative block rounded-xl overflow-hidden border border-slate-200">
-          <img src="${escapeHtml(url)}" alt="${kindLabel[kind] || "Photo"}" class="w-full h-20 object-cover" loading="lazy">
-          <span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded-md bg-slate-900/70 text-white text-[9px] font-bold uppercase tracking-wide">${kindLabel[kind] || "Photo"}</span>
-        </a>`;
+  // [SWIPE-379] One cleaned list drives both the thumbnail grid and
+  // the swipe viewer, so their indexes can never drift apart.
+  tradePhotos = photos.map(p => {
+    const url = typeof p === "string" ? p : (p && p.url) || "";
+    const kind = (p && p.kind) || "gallery";
+    return url ? { url, label: kindLabel[kind] || "Photo" } : null;
+  }).filter(Boolean);
+  const photosHtml = tradePhotos.length
+    ? `<div class="grid grid-cols-3 sm:grid-cols-4 gap-2">${tradePhotos.map((p, idx) => {
+        return `<button onclick="openTradeLightbox(${idx})" class="relative block rounded-xl overflow-hidden border border-slate-200 cursor-pointer">
+          <img src="${escapeHtml(p.url)}" alt="${p.label}" class="w-full h-20 object-cover" loading="lazy">
+          <span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded-md bg-slate-900/70 text-white text-[9px] font-bold uppercase tracking-wide">${p.label}</span>
+        </button>`;
       }).join("")}</div>`
     : '<p class="text-xs text-slate-400">No photos were attached to this submission.</p>';
 
@@ -20852,7 +20865,7 @@ async function openTradeDetail(id) {
       ${ackHtml}
     </div>
     <div>
-      <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-400 mb-2">Photos (${photos.length})</h4>
+      <h4 class="text-xs font-extrabold uppercase tracking-wider text-slate-400 mb-2">Photos (${tradePhotos.length})</h4>
       ${photosHtml}
     </div>
     <div class="bg-slate-50 border border-slate-100 rounded-2xl p-4 space-y-3">
@@ -20950,6 +20963,55 @@ function printTradeAppraisal(id) {
   document.getElementById("tradePrintSheet").innerHTML = h;
   window.print();
 }
+
+// ---- trade photo swipe viewer [SWIPE-379] ----
+// Tap any appraisal photo to open it full-screen; swipe (or use the
+// arrows / arrow keys) to move through the packet's photos instead
+// of opening each one in its own tab.
+let tradePhotos = [];
+let tradePhotoIdx = 0;
+let tradeSwipeX = null;
+function openTradeLightbox(i) {
+  if (!tradePhotos.length) return;
+  tradePhotoIdx = Math.max(0, Math.min(i, tradePhotos.length - 1));
+  renderTradeLightbox();
+  const lb = document.getElementById("tradeLightbox");
+  lb.classList.remove("hidden");
+  lb.classList.add("flex");
+}
+function closeTradeLightbox() {
+  const lb = document.getElementById("tradeLightbox");
+  lb.classList.add("hidden");
+  lb.classList.remove("flex");
+}
+function renderTradeLightbox() {
+  const p = tradePhotos[tradePhotoIdx];
+  if (!p) return;
+  document.getElementById("tradeLightboxImg").src = p.url;
+  document.getElementById("tradeLightboxLabel").innerText = p.label;
+  document.getElementById("tradeLightboxCount").innerText = (tradePhotoIdx + 1) + " of " + tradePhotos.length;
+}
+function tradeLightboxNav(dir) {
+  if (!tradePhotos.length) return;
+  tradePhotoIdx = (tradePhotoIdx + dir + tradePhotos.length) % tradePhotos.length;
+  renderTradeLightbox();
+}
+function tradeSwipeStart(e) {
+  tradeSwipeX = e.changedTouches && e.changedTouches.length ? e.changedTouches[0].clientX : null;
+}
+function tradeSwipeEnd(e) {
+  if (tradeSwipeX == null || !e.changedTouches || !e.changedTouches.length) return;
+  const dx = e.changedTouches[0].clientX - tradeSwipeX;
+  tradeSwipeX = null;
+  if (Math.abs(dx) > 40) tradeLightboxNav(dx < 0 ? 1 : -1);
+}
+document.addEventListener("keydown", (e) => {
+  const lb = document.getElementById("tradeLightbox");
+  if (!lb || lb.classList.contains("hidden")) return;
+  if (e.key === "ArrowRight") tradeLightboxNav(1);
+  else if (e.key === "ArrowLeft") tradeLightboxNav(-1);
+  else if (e.key === "Escape") closeTradeLightbox();
+});
 
 async function saveTradeDesk() {
   const a = tradeAppraisals.find(x => String(x.id) === String(tradeDetailId));
