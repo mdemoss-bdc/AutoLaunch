@@ -2169,7 +2169,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.189 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.190 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -3832,6 +3832,39 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
                 type="checkbox"
                 id="chkDualMonitor"
                 onchange="toggleDualMonitorSetting(this)"
+                class="sr-only peer">
+
+              <div class="w-11 h-6 bg-slate-200 rounded-full peer-checked:bg-blue-600 after:absolute after:top-[2px] after:left-[2px] after:bg-white after:h-5 after:w-5 after:rounded-full after:transition-all peer-checked:after:translate-x-5"></div>
+
+            </label>
+
+          </div>
+
+        </div>
+        <!-- MARKETPLACE CHECK (Matthew, 2026-12-04) -->
+
+        <div class="glass-card rounded-2xl p-6">
+
+          <div class="flex items-center justify-between">
+
+            <div>
+
+              <h3 class="font-bold text-lg">
+                Marketplace check
+              </h3>
+
+              <p class="text-sm text-slate-500">
+                Every couple of days, the helper compares your live Marketplace listings with the app — same cars, same prices — and reports any differences to you here. It only reports; it never changes a listing on its own.
+              </p>
+
+            </div>
+
+            <label class="relative inline-flex items-center cursor-pointer">
+
+              <input
+                type="checkbox"
+                id="chkMarketplaceSweep"
+                onchange="toggleMarketplaceSweepSetting(this)"
                 class="sr-only peer">
 
               <div class="w-11 h-6 bg-slate-200 rounded-full peer-checked:bg-blue-600 after:absolute after:top-[2px] after:left-[2px] after:bg-white after:h-5 after:w-5 after:rounded-full after:transition-all peer-checked:after:translate-x-5"></div>
@@ -5600,6 +5633,15 @@ let vacationModeEnabled = false;
 // reads visible there; off, posting keeps the idle-gated
 // fronting behavior exactly as before.
 let dualMonitorEnabled = false;
+// Marketplace check (Matthew, 2026-12-04): user_settings
+// .marketplace_sweep_enabled. DEFAULT OFF — only an explicit
+// saved true turns it on. While it is on, the helper
+// (v2.1.190+) runs a read-only reconciliation sweep every
+// couple of days: it walks the Selling page, compares the
+// live listings against the app, and files any differences
+// as report-only Ask Luna cards (marketplace_mismatch). It
+// never changes a listing, a price, or a record on its own.
+let marketplaceSweepEnabled = false;
 // Preferred sync time (Matthew, 2026-11-25): user_settings
 // .preferred_sync_hour (0-23 in the user's own timezone; NULL = off)
 // + .preferred_sync_timezone (the IANA name captured from this
@@ -9446,6 +9488,42 @@ function lunaRepairsIsCluster(p) {
   return !!p && p.action === "post_failure_cluster";
 }
 
+// [SWEEP-390-APP-BEGIN] — Marketplace check cards
+// (v2.1.190): a marketplace_mismatch proposal is a
+// report, not a repair — it renders as an alert card
+// (the cluster card's shape) with a dismiss only,
+// never a Fix it button.
+function lunaRepairsIsSweep390(p) {
+  return !!p && p.action === "marketplace_mismatch";
+}
+
+function lunaSweepPlain390(p) {
+  const ev = (p && p.evidence) || {};
+  const stock = typeof ev.stock_number === "string" && ev.stock_number
+    ? "Stock " + ev.stock_number : "";
+  if (ev.class === "missing") {
+    return ["Marked posted in the app", "not found on Marketplace", stock]
+      .filter(Boolean).join(" · ");
+  }
+  if (ev.class === "price") {
+    const exp = typeof ev.expected_price === "number" ? "$" + ev.expected_price.toLocaleString() : "?";
+    const fnd = typeof ev.found_price === "number" ? "$" + ev.found_price.toLocaleString() : "?";
+    return ["App shows " + exp, "Marketplace shows " + fnd, stock]
+      .filter(Boolean).join(" · ");
+  }
+  if (ev.class === "needs_attention") {
+    const st = typeof ev.status_text === "string" && ev.status_text
+      ? ev.status_text : "Facebook flagged this listing";
+    return [st, stock].filter(Boolean).join(" · ");
+  }
+  if (ev.class === "untracked") {
+    return ["On Marketplace", "not tracked as live in the app — informational", stock]
+      .filter(Boolean).join(" · ");
+  }
+  return stock;
+}
+// [SWEEP-390-APP-END]
+
 function lunaClusterPlain(p) {
   const ev = (p && p.evidence) || {};
   const n = Number(ev.count) || 0;
@@ -9470,7 +9548,7 @@ function lunaRepairsRender() {
     return;
   }
   sec.classList.remove("hidden");
-  if (lunaRepairsOpen.some(function (p) { return !lunaRepairsIsCluster(p); })) {
+  if (lunaRepairsOpen.some(function (p) { return !lunaRepairsIsCluster(p) && !lunaRepairsIsSweep390(p); })) {
     const h = document.createElement("p");
     h.className = "text-[11px] font-bold text-slate-500 uppercase tracking-wide";
     h.textContent = "Luna found things she can fix";
@@ -9522,6 +9600,55 @@ function lunaRepairsRender() {
       card.appendChild(row);
       sec.appendChild(card);
       continue;
+    }
+    if (lunaRepairsIsSweep390(p)) {
+      // [SWEEP-390-APP-CARD-BEGIN] — report-only alert
+      // card: summary, the finding in plain terms, the
+      // report-only note, and a dismiss only. There is
+      // no Fix it: the sweep changed nothing and there
+      // is nothing for a tap to apply.
+      const card = document.createElement("div");
+      card.setAttribute("data-repair-card", "1");
+      card.className = "rounded-xl border border-blue-300 bg-blue-50 px-3.5 py-2.5 space-y-2";
+      const h = document.createElement("p");
+      h.className = "text-[11px] font-bold text-blue-700 uppercase tracking-wide";
+      h.textContent = "Marketplace check";
+      card.appendChild(h);
+      const t = document.createElement("p");
+      t.className = "text-xs text-slate-800 leading-relaxed";
+      t.setAttribute("data-repair-summary", "1");
+      t.textContent = p.summary || "Luna's Marketplace check found a difference.";
+      card.appendChild(t);
+      const d = document.createElement("p");
+      d.className = "text-[11px] font-semibold text-slate-500";
+      d.textContent = lunaSweepPlain390(p);
+      card.appendChild(d);
+      const note = document.createElement("p");
+      note.className = "text-[11px] text-slate-500 leading-relaxed";
+      note.textContent = "Report only — Luna didn't change anything.";
+      card.appendChild(note);
+      const row = document.createElement("div");
+      row.className = "flex items-center gap-2";
+      const spacer = document.createElement("span");
+      spacer.className = "flex-1";
+      row.appendChild(spacer);
+      const no = document.createElement("button");
+      no.className = "px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer";
+      no.textContent = "Got it";
+      no.setAttribute("data-repair-action", "dismiss");
+      no.setAttribute("data-repair-id", p.id);
+      row.appendChild(no);
+      const sspeakBtn = document.createElement("button");
+      sspeakBtn.type = "button";
+      sspeakBtn.className = "px-3 py-1.5 rounded-xl bg-blue-100 text-blue-800 text-[11px] font-semibold cursor-pointer";
+      sspeakBtn.setAttribute("data-repair-speak", "1");
+      sspeakBtn.innerHTML = '<i class="fa-solid fa-volume-high"></i>';
+      sspeakBtn.title = "Hear it";
+      row.appendChild(sspeakBtn);
+      card.appendChild(row);
+      sec.appendChild(card);
+      continue;
+      // [SWEEP-390-APP-CARD-END]
     }
     const card = document.createElement("div");
     card.setAttribute("data-repair-card", "1");
@@ -11873,6 +12000,12 @@ updateLastSyncDisplay();
         dualMonitorEnabled = !!data.dual_monitor_enabled;
         const chkDual = document.getElementById("chkDualMonitor");
         if (chkDual) chkDual.checked = dualMonitorEnabled;
+      }
+      // Marketplace check: absent column leaves the default (OFF).
+      if (data.marketplace_sweep_enabled !== undefined && data.marketplace_sweep_enabled !== null) {
+        marketplaceSweepEnabled = !!data.marketplace_sweep_enabled;
+        const chkSweep = document.getElementById("chkMarketplaceSweep");
+        if (chkSweep) chkSweep.checked = marketplaceSweepEnabled;
       }
       // Preferred sync time: an absent column or value leaves it off.
       if (data.preferred_sync_hour !== undefined) {
@@ -25560,6 +25693,31 @@ async function toggleDualMonitorSetting(el) {
   } catch (err) {
     el.checked = !value;
     alert("Could not save the dual monitor setting: " + (err.message || "Unknown error"));
+  }
+}
+
+// Marketplace check: the switch writes
+// user_settings.marketplace_sweep_enabled immediately, like
+// Dual monitors. The helper (v2.1.190+) reads the same column
+// when it plans its read-only sweep; the findings come back
+// as report-only Ask Luna cards and nothing is ever changed
+// by the check itself.
+async function toggleMarketplaceSweepSetting(el) {
+  if (!currentUser) { if (el) el.checked = !el.checked; return; }
+  const value = el.checked;
+  try {
+    const { error } = await supabaseClient
+      .from("user_settings")
+      .upsert({
+        user_id: currentUser.id,
+        marketplace_sweep_enabled: value,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "user_id" });
+    if (error) throw error;
+    marketplaceSweepEnabled = value;
+  } catch (err) {
+    el.checked = !value;
+    alert("Could not save the Marketplace check setting: " + (err.message || "Unknown error"));
   }
 }
 

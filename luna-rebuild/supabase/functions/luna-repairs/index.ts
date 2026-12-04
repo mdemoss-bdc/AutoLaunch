@@ -68,6 +68,29 @@
 // queue_row_id, which is null here): an open proposal for the same
 // signature is updated in place as the cluster grows.
 //
+// Marketplace reconciliation sweep (2026-12-04, helper
+// v2.1.190; Matthew's direction): every couple of days the
+// helper walks the user's own Selling page (read-only) and
+// compares it against the app's believed-live set. Findings
+// arrive through { action: "report_sweep" } on the caller's
+// own JWT and land as proposals of ONE new class,
+// marketplace_mismatch — report-only, forever: execute
+// refuses the class, the card is an alert with a dismiss
+// only, and the class is never in AUTO_APPLY_ACTIONS (its
+// luna_repairs_config row ships auto_apply=false). Classes:
+// missing (app shows live, the listing is not on
+// Marketplace), price (the live price differs from the
+// posted stamp), needs_attention (Facebook is holding the
+// listing), untracked (a listing is up that the app does
+// not track as live — informational; it may be one the user
+// posted by hand). Dedup is manual, like the cluster (the
+// open-proposal index keys on queue_row_id, which is null
+// here): an open card for the same car + class is updated
+// in place with the fresh evidence, and a card the user
+// dismissed inside the last 7 days is not re-raised — a
+// persistent mismatch re-surfaces at most weekly instead of
+// stacking a new card every sweep.
+
 // Instagram failures (2026-11-20, Matthew's direction: "make sure
 // Ask Luna can help with failed insta posts too"): IG outcomes live
 // in public.instagram_posts, not the queue, so two IG classes ride
@@ -421,6 +444,183 @@ async function inventoryByVin(svc: any, userId: string, vins: string[]) {
     .eq("user_id", userId).in("vin", vins);
   for (const r of data ?? []) map.set(r.vin, r);
   return map;
+}
+
+// ---------------------------------------------------------------------
+// Marketplace reconciliation sweep reports (helper v2.1.190).
+// The helper observes; this function rules. A finding is a
+// structured fact ({vin, stock_number, class, evidence}) — the
+// summary wording is composed here, never by the caller, and
+// the dedupe follows the cluster semantics above: an open
+// card for the same car + class is updated in place, a card
+// dismissed inside 7 days stays dismissed, anything else is a
+// fresh proposal. Report-only: nothing here writes anywhere
+// but luna_repairs.
+// ---------------------------------------------------------------------
+
+const SWEEP_CLASSES = ["missing", "price", "needs_attention", "untracked"];
+const SWEEP_DISMISS_WINDOW_MS = 7 * 24 * 3600 * 1000;
+
+function sweepMoney(v: unknown): number | null {
+  const n = Number(v);
+  return isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+function sweepSummary(cls: string, label: string, ev: any): string {
+  const stock = typeof ev?.stock_number === "string" && ev.stock_number
+    ? ` (stock ${ev.stock_number})` : "";
+  if (cls === "missing") {
+    return `Your ${label}${stock} is marked as posted in the app, but Luna's Marketplace check couldn't find the listing on your Selling page. It may have been removed on Facebook's side. Nothing was changed — this is a heads-up to check it.`;
+  }
+  if (cls === "price") {
+    const exp = sweepMoney(ev?.expected_price);
+    const fnd = sweepMoney(ev?.found_price);
+    const pair = exp !== null && fnd !== null
+      ? ` The app shows $${exp.toLocaleString()}; the live listing shows $${fnd.toLocaleString()}.`
+      : "";
+    return `The price on your ${label}${stock} doesn't match the app.${pair} Luna didn't change anything — take a look and adjust whichever side is wrong.`;
+  }
+  if (cls === "needs_attention") {
+    const st = typeof ev?.status_text === "string" && ev.status_text
+      ? ` Facebook's note on it reads: "${ev.status_text.slice(0, 140)}"` : "";
+    return `Your ${label}${stock} is up on Marketplace, but Facebook is holding it as needing attention, so buyers may not be seeing it.${st} Nothing was changed — this one needs your eyes on Facebook.`;
+  }
+  const title = typeof ev?.title === "string" && ev.title ? ev.title : label;
+  return `Luna's Marketplace check found a listing — ${title}${stock} — that the app doesn't track as live. It may be one you posted by hand; no action is needed if it's yours on purpose. Nothing was changed.`;
+}
+
+async function reportSweepFindings(svc: any, userId: string, body: any) {
+  const raw = Array.isArray(body?.findings) ? body.findings : null;
+  if (!raw) return json({ error: "findings required" }, 400);
+  if (raw.length > 50) return json({ error: "too many findings" }, 400);
+  const now = Date.now();
+  const sweptAt = typeof body?.swept_at === "string" && body.swept_at
+    ? body.swept_at.slice(0, 40) : new Date(now).toISOString();
+
+  // Car labels for the summaries, from the caller's own
+  // inventory — a finding whose VIN is not the caller's car
+  // is dropped, never filed against someone else's label.
+  const vins = [...new Set(raw.map((f: any) =>
+    typeof f?.vin === "string" && f.vin ? f.vin.toUpperCase() : null,
+  ).filter(Boolean))];
+  const invByVin = new Map<string, any>();
+  if (vins.length) {
+    const { data: invRows } = await svc.from("scraped_inventory")
+      .select("vin, year, make, model, stock_number")
+      .eq("user_id", userId).in("vin", vins);
+    for (const r of invRows ?? []) invByVin.set(String(r.vin).toUpperCase(), r);
+  }
+
+  // The dedupe key of a stored card: its VIN when it has one,
+  // else the stock it was filed under (an untracked listing
+  // read for its stock alone carries no VIN on the row).
+  const keyOfRow = (r: any): string => {
+    const v = typeof r?.vin === "string" && r.vin ? r.vin
+      : (typeof r?.evidence?.stock_number === "string" && r.evidence.stock_number
+        ? `stock:${r.evidence.stock_number}` : "");
+    return `${v}|${r?.evidence?.class ?? ""}`;
+  };
+  const { data: openRows } = await svc.from("luna_repairs")
+    .select("id, vin, evidence")
+    .eq("user_id", userId).eq("action", "marketplace_mismatch")
+    .in("status", ["proposed", "needs_verify", "ready"]).limit(100);
+  const openByKey = new Map<string, any>();
+  for (const r of openRows ?? []) {
+    const k = keyOfRow(r);
+    if (!openByKey.has(k)) openByKey.set(k, r);
+  }
+  const { data: dismissedRows } = await svc.from("luna_repairs")
+    .select("vin, evidence, updated_at")
+    .eq("user_id", userId).eq("action", "marketplace_mismatch")
+    .eq("status", "dismissed")
+    .order("updated_at", { ascending: false }).limit(100);
+  const dismissedAt = new Map<string, number>();
+  for (const r of dismissedRows ?? []) {
+    const k = keyOfRow(r);
+    if (!dismissedAt.has(k)) {
+      dismissedAt.set(k, new Date(r.updated_at).getTime());
+    }
+  }
+
+  let created = 0, updated = 0, suppressed = 0, dropped = 0;
+  for (const f of raw) {
+    const cls = typeof f?.class === "string" ? f.class : "";
+    if (!SWEEP_CLASSES.includes(cls)) { dropped++; continue; }
+    const evIn = (f.evidence && typeof f.evidence === "object") ? f.evidence : {};
+    const vin = typeof f?.vin === "string" && f.vin
+      ? f.vin.toUpperCase().slice(0, 32) : null;
+    const stock = typeof f?.stock_number === "string" && f.stock_number
+      ? f.stock_number.slice(0, 40)
+      : (typeof evIn.stock_number === "string" ? evIn.stock_number.slice(0, 40) : null);
+    // A tracked-car class (missing / price / needs_attention)
+    // must name a car in the caller's own inventory; an
+    // untracked finding is by definition not in it, but must
+    // still carry the stock it was filed under.
+    const inv = vin ? invByVin.get(vin) : null;
+    if (cls !== "untracked" && !inv) { dropped++; continue; }
+    if (cls === "untracked" && !stock) { dropped++; continue; }
+    const keyVin = cls === "untracked" ? (vin ?? `stock:${stock}`) : vin!;
+    const key = `${keyVin}|${cls}`;
+    const evidence: any = {
+      class: cls,
+      stock_number: stock ?? inv?.stock_number ?? null,
+      swept_at: sweptAt,
+    };
+    if (cls === "price") {
+      evidence.expected_price = sweepMoney(evIn.expected_price);
+      evidence.found_price = sweepMoney(evIn.found_price);
+      if (evidence.expected_price === null ||
+          evidence.found_price === null ||
+          evidence.expected_price === evidence.found_price) {
+        dropped++; continue;
+      }
+    }
+    if (cls === "needs_attention") {
+      evidence.status_text = typeof evIn.status_text === "string"
+        ? evIn.status_text.slice(0, 200) : null;
+      evidence.found_price = sweepMoney(evIn.found_price);
+    }
+    if (cls === "missing") {
+      evidence.expected_price = sweepMoney(evIn.expected_price);
+    }
+    if (cls === "untracked") {
+      evidence.title = typeof evIn.title === "string"
+        ? evIn.title.slice(0, 160) : null;
+      evidence.listing_price = sweepMoney(evIn.listing_price);
+      evidence.listing_id = typeof evIn.listing_id === "string"
+        ? evIn.listing_id.slice(0, 40) : null;
+    }
+    const label = inv ? carLabel(inv)
+      : (evidence.title || "listing");
+    const summary = sweepSummary(cls, label, evidence);
+
+    const existing = openByKey.get(key);
+    if (existing) {
+      await svc.from("luna_repairs").update({
+        evidence, summary, updated_at: new Date().toISOString(),
+      }).eq("id", existing.id);
+      updated++;
+      continue;
+    }
+    const disAt = dismissedAt.get(key);
+    if (disAt && now - disAt < SWEEP_DISMISS_WINDOW_MS) {
+      suppressed++;
+      continue;
+    }
+    const ok = await insertProposal(svc, {
+      user_id: userId,
+      action: "marketplace_mismatch",
+      vin: cls === "untracked" ? vin : vin!,
+      queue_row_id: null,
+      lane: "ask",
+      actor: "luna",
+      status: "proposed",
+      evidence,
+      summary,
+    });
+    if (ok) created++; else suppressed++;
+  }
+  return json({ ok: true, created, updated, suppressed, dropped });
 }
 
 async function insertProposal(svc: any, p: any): Promise<boolean> {
@@ -1892,6 +2092,14 @@ async function executeRepair(
       return json({ ok: false, message: "There's nothing to fix on your side for this one \u2014 Luna has escalated it and is investigating." }, 200);
     }
 
+    case "marketplace_mismatch": {
+      // Report-only (helper v2.1.190): a sweep finding is a
+      // heads-up about the live Marketplace, not a repair —
+      // there is nothing for a tap to apply. The card is an
+      // alert with a dismiss only.
+      return json({ ok: false, message: "There's nothing for Luna to change on this one \u2014 it's a heads-up from her Marketplace check. Use \"Got it\" to close the card." }, 200);
+    }
+
     case "auto_retry_post": {
       // The opt-out path's Fix it: the same bounded re-queue the
       // sweep performs automatically, with every precondition
@@ -2736,6 +2944,13 @@ Deno.serve(async (req: Request) => {
   const user = await verifyUser(req);
   if (!user) return json({ error: "unauthorized" }, 401);
   const userId = user.id as string;
+
+  // Marketplace sweep reports (helper v2.1.190): the helper's
+  // read-only Selling-page check files its findings here, on
+  // the caller's own JWT — proposals for the caller only.
+  if (action === "report_sweep") {
+    return reportSweepFindings(svc, userId, body);
+  }
 
   if (action === "evaluate" || action === "list") {
     if (action === "evaluate") {
