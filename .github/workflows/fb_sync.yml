@@ -1,9 +1,9 @@
 name: Facebook Auto-Poster Sync
 
 on:
-  schedule:
-    # Runs automatically at minute 0 of every single hour
-    - cron: '0 * * * *'
+  # Schedule removed 2026-12-03: legacy FB catalog feed, unused by the
+  # app (last row 2026-11-18) and failing since the server move. Manual
+  # dispatch stays available.
   workflow_dispatch:
 
 jobs:

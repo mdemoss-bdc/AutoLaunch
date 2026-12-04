@@ -1,11 +1,8 @@
 name: AutoLaunch Scraper Runner
 
 on:
-  schedule:
-    # Runs automatically once a day at 11:17 UTC (6:17 AM EST / 7:17 AM EDT).
-    # Daily cadence per Matthew (2026-11-07): dealer inventory turns over
-    # daily; on-demand syncs still dispatch runs any time.
-    - cron: '17 11 * * *'
+  # Schedule removed 2026-12-03: syncs run on the server now (box sync
+  # runner). Manual dispatch stays available for emergencies.
   workflow_dispatch:
     inputs:
       user_id:
