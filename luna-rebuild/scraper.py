@@ -2465,6 +2465,24 @@ def parse_vdp_details(html: str, vin: str, page_url: str) -> dict:
     # ---- JSON-LD: price / color / bodyType / fallback image list
     jsonld_price = None
     jsonld_images = []
+    # PRICE SCOPE (2026-12-04): a JSON-LD price is accepted ONLY from an
+    # item bound to THIS car — its vehicleIdentificationNumber equals
+    # the requested VIN, or (carrying no VIN) its URL is this page's
+    # URL (DealerOn's Product block). The old loop took the first priced
+    # vehicle item anywhere in the document: a priced item for a
+    # DIFFERENT car (a cross-sell block, a variant template) would land
+    # on this car, and a priceless subject item never stopped the scan.
+    # Proven live on the 2027 Corvette ZC7000 (call-for-price): stored
+    # at $62,620, a BMW 430i's MSRP from elsewhere on the page.
+    _vin_u = (vin or "").strip().upper()
+
+    def _norm_url(u):
+        return str(u or "").strip().rstrip("/").lower()
+
+    _page_u = _norm_url(page_url)
+    _bound_price = None
+    _unbound_prices = []
+    _saw_vin_item = False
     for m in re.finditer(
         r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>', html, re.S | re.I
     ):
@@ -2488,16 +2506,36 @@ def parse_vdp_details(html: str, vin: str, page_url: str) -> dict:
                 "vehicleIdentificationNumber"
             ):
                 continue
+            _ivin = str(
+                item.get("vehicleIdentificationNumber") or ""
+            ).strip().upper()
+            if _ivin:
+                _saw_vin_item = True
             off = item.get("offers")
             if isinstance(off, list):
                 off = off[0] if off else None
-            if isinstance(off, dict) and jsonld_price is None:
+            if isinstance(off, dict):
                 p = off.get("price")
                 if p is None and isinstance(off.get("priceSpecification"), dict):
                     p = off["priceSpecification"].get("price")
                 if p is None:
                     p = off.get("lowPrice")
-                jsonld_price = _money_int(p)
+                _cand = _money_int(p)
+                if _cand is not None:
+                    _iurl = item.get("url") or off.get("url")
+                    _bound = bool(
+                        (_ivin and _ivin == _vin_u)
+                        or (
+                            not _ivin
+                            and _page_u
+                            and _norm_url(_iurl) == _page_u
+                        )
+                    )
+                    if _bound:
+                        if _bound_price is None:
+                            _bound_price = _cand
+                    else:
+                        _unbound_prices.append(_cand)
             img = item.get("image")
             if isinstance(img, str):
                 jsonld_images.append(img)
@@ -2520,6 +2558,18 @@ def parse_vdp_details(html: str, vin: str, page_url: str) -> dict:
                 mv = _mileage_int(odo)
                 if mv is not None:
                     out["mileage"] = mv
+
+    # JSON-LD price resolution (2026-12-04): the subject-bound price
+    # wins. Legacy fallback: a page whose vehicle items carry no VIN
+    # anywhere and exactly ONE priced vehicle item keeps the old
+    # behavior (only one candidate exists, so no cross-car leak is
+    # possible). Anything else — above all a subject car whose own
+    # structured price is absent — yields NO structured price; another
+    # car's number is never borrowed.
+    if _bound_price is not None:
+        jsonld_price = _bound_price
+    elif not _saw_vin_item and len(_unbound_prices) == 1:
+        jsonld_price = _unbound_prices[0]
 
     # ---- MILEAGE fallback: the VDP spec block prints the figure
     # even when the SRP card regex missed it and the JSON-LD carries
@@ -2583,29 +2633,53 @@ def parse_vdp_details(html: str, vin: str, page_url: str) -> dict:
     # amount renders as the text "Call for Price" and its JSON-LD
     # offers.price is empty, so the unfenced highlight scan found only
     # rail amounts and stored a 2013 Elantra's $9,999 MSRP as this
-    # car's price. The JSON-LD rung above is deliberately NOT fenced:
-    # DealerOn emits structured data for the subject car only, and
-    # those blocks sit in the document footer — after the rail — on
-    # every observed page, so a positional cut would break the rung.
+    # car's price. The JSON-LD rung above is deliberately NOT fenced
+    # positionally: DealerOn's structured blocks sit in the document
+    # footer — after the rail — on every observed page, so a positional
+    # cut would break the rung. It is scoped by IDENTITY instead
+    # (2026-12-04): only an item bound to this car (VIN match, or the
+    # page-URL Product block) may supply the structured price.
     _price_cut = len(html)
     for _marker in (
         "vehicles you might like",
         "you may also like",
+        "you might also like",
         "similar vehicles",
         "recommended vehicles",
+        "related vehicles",
     ):
         _idx = html.lower().find(_marker)
         if 0 <= _idx < _price_cut:
             _price_cut = _idx
     _own_html = html[:_price_cut]
-    feat_amounts = [
-        _money_int(m.group(1))
-        for m in re.finditer(
-            r"vehiclePricingHighlightAmount[^>]*>\s*\$?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{4,6})",
-            _own_html,
+    # LABEL GUARD (2026-12-04): a highlight amount whose paired
+    # vehiclePricingHighlightLabel names an adjustment figure (MSRP /
+    # SRP / retail / list / savings / discount / rebate / doc fee) is
+    # NEVER a candidate — from any section, fenced or not (Matthew's
+    # never-MSRP rule). The fence alone proved brittle: on a fetch
+    # variant whose rail heading matched no marker, the max() below
+    # took the rail BMW's $62,620 MSRP highlight for the call-for-price
+    # Corvette ZC7000. Every rail copy carries the MSRP label, so the
+    # guard closes the leak even when the fence misses. Amounts with
+    # no paired label keep the old eligibility.
+    _hl_bad_label = re.compile(
+        r"msrp|\bsrp\b|retail|list\s*price|savings|discount|rebate|doc\s*fee",
+        re.I,
+    )
+    feat_amounts = []
+    for m in re.finditer(
+        r"vehiclePricingHighlightAmount[^>]*>\s*\$?\s*([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{4,6})",
+        _own_html,
+    ):
+        _lm = re.search(
+            r"vehiclePricingHighlightLabel[^>]*>\s*([^<]*)",
+            _own_html[m.end():m.end() + 300],
         )
-    ]
-    feat_amounts = [v for v in feat_amounts if v]
+        if _lm and _hl_bad_label.search(_lm.group(1)):
+            continue
+        _v = _money_int(m.group(1))
+        if _v:
+            feat_amounts.append(_v)
     feat_price = max(feat_amounts) if feat_amounts else None
     has_stack = (
         feat_price is not None
@@ -2625,7 +2699,7 @@ def parse_vdp_details(html: str, vin: str, page_url: str) -> dict:
         # "Moses Price", "Glockner Price", "Internet Price", "Sale Price",
         # "Our Price", "Final Price", "Selling Price"... Scan visible text
         # lines for a price label carrying a $ amount; adjustment lines
-        # (MSRP / retail / savings / discount / rebate / doc fee / payment /
+        # (MSRP / SRP / retail / savings / discount / rebate / doc fee / payment /
         # estimate / trade) never qualify. The LAST qualifying line wins:
         # the final total sits at the bottom of the pricing stack.
         try:
@@ -2636,7 +2710,7 @@ def parse_vdp_details(html: str, vin: str, page_url: str) -> dict:
             _text = re.sub(r"<script.*?</script>|<style.*?</style>", " ", _own_html, flags=re.S | re.I)
             _text = re.sub(r"<[^>]+>", " ", _text).replace("&nbsp;", " ")
             _text = re.sub(r"\s+", " ", _text)
-            _bad = re.compile(r"msrp|retail|savings|discount|rebate|doc fee|payment|per mo|/mo|list price|estimate|trade", re.I)
+            _bad = re.compile(r"msrp|\bsrp\b|retail|savings|discount|rebate|doc fee|payment|per mo|/mo|list price|estimate|trade", re.I)
             def _zone_ok(zone):
                 # A zone qualifies when its LAST "price" mention comes
                 # after its last adjustment word ("Doc Fee +$499 Glockner
@@ -2691,8 +2765,10 @@ def parse_vdp_details(html: str, vin: str, page_url: str) -> dict:
         for _marker in (
             "vehicles you might like",
             "you may also like",
+            "you might also like",
             "similar vehicles",
             "recommended vehicles",
+            "related vehicles",
         ):
             _idx = _visible_text.lower().find(_marker)
             if 0 <= _idx < _cut:
