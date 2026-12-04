@@ -4198,6 +4198,15 @@ def _auto_post_filtered(uid: str, only_vins=None) -> int:
                     "model": car.get("model"),
                     "stock_num": car.get("stock_number"),
                     "price": car.get("price"),
+                    # EVERY row carries awaiting_reel explicitly:
+                    # PostgREST fills a key that is present on only
+                    # SOME rows of a bulk insert with an explicit
+                    # null on the rest, and awaiting_reel is NOT
+                    # NULL — one held marketplace row used to poison
+                    # its whole chunk (23502, nothing queued). The
+                    # reel-hold block below flips this to True on
+                    # the marketplace row it holds.
+                    "awaiting_reel": False,
                 })
                 live_keys.add((vin, ch))
             if new_rows:
