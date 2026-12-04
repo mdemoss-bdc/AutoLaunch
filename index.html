@@ -23441,7 +23441,7 @@ async function showCloserPage() {
   syncQueuePoller();
 }
 
-function openSettingsModal() { document.getElementById("settingsModal").classList.remove("hidden"); renderUserId(); if (typeof syncOwnerTabVisibility === "function") syncOwnerTabVisibility(); renderLocationGroupsSettings(); renderThemePicker(); refreshTikTokStatus(); refreshInstagramStatus(); safeLoadIntroVideos(); }
+function openSettingsModal() { document.getElementById("settingsModal").classList.remove("hidden"); renderUserId(); if (typeof syncOwnerTabVisibility === "function") syncOwnerTabVisibility(); renderLocationGroupsSettings(); renderThemePicker(); refreshTikTokStatus(); refreshInstagramStatus(); safeLoadIntroVideos(); if (typeof lockOwnerTab === "function") lockOwnerTab(); const _ownerPanelOnOpen = document.getElementById("settingsPanelOwner"); if (_ownerPanelOnOpen && !_ownerPanelOnOpen.classList.contains("hidden") && typeof loadOwnerPanel === "function") loadOwnerPanel(); }
 function renderUserId() { const el = document.getElementById("settingsUserId"); if (el) el.textContent = (currentUser && currentUser.id) ? currentUser.id : "—"; }
 async function copyUserId() {
   const id = (currentUser && currentUser.id) ? currentUser.id : "";
@@ -25243,6 +25243,7 @@ function updateClearFiltersVisibility() {
 function closeModal(id) {
   document.getElementById(id).classList.add("hidden");
   if (id === "queueModal") syncQueuePoller();
+  if (id === "settingsModal" && typeof lockOwnerTab === "function") lockOwnerTab();
   if (id === "planGateModal") clearDemoVideo("planGateVideoSlot");
   if (id === "trialNoticeModal") clearDemoVideo("trialNoticeVideoSlot");
   if (id === "guideModal") clearDemoVideo("guideVideoSlot");
