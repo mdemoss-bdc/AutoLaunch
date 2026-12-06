@@ -928,7 +928,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <li><strong>Listing prep:</strong> photos get a dealership branding frame and clean listing copy is generated for every car, so no listing starts from a blank page.</li>
       <li><strong>Marketplace posting &amp; queue:</strong> post to Facebook Marketplace from one workspace, with a managed post queue plus daily posting limits and pacing designed to keep accounts in good standing.</li>
       <li><strong>Automation (Automate plan):</strong> auto-post new arrivals, automatically delete sold listings and repost on your schedule, and post to your Facebook Page.</li>
-      <li><strong>Luca, the AI drafting assistant:</strong> buyer messages from your listings land in one Prospects inbox, and Luca drafts replies in your voice — you review and send every message yourself.</li>
+      <li><strong>Luca, the AI drafting assistant:</strong> paste a buyer's message into Prospects and Luca drafts the reply in your voice — you review and send every message yourself.</li>
       <li><strong>Trade appraisals &amp; wishlist:</strong> send customers your trade-in appraisal link, and keep a wishlist of what buyers are hunting for, matched against new arrivals.</li>
     </ul>
     <h2>Plans</h2>
@@ -1871,6 +1871,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       🌙 <strong>Luca only drafts — you always send.</strong> Your profile below is what he works from: your name, your schedule, your lot, your credit-app link, your rules. He answers buyers from your live inventory and never invents a price, a payment, or a promise.
     </div>
 
+    <div id="lucaAutoReplySection" class="hidden space-y-6">
     <div>
       <h2 class="text-base font-black text-slate-900">Luca auto-replies</h2>
       <p class="text-[11px] text-slate-500 mt-0.5">The only messages Luca ever sends himself. Each one is a fixed reply with its own switch, every one is off by default, and each switch stops its replies instantly. Everything else stays draft-only — Luca drafts, you send.</p>
@@ -1927,6 +1928,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           <div class="w-8 h-4 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-blue-600"></div>
         </label>
       </div>
+    </div>
     </div>
 
     <div id="closerStorageNotice" class="hidden p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
@@ -2173,7 +2175,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.191 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.192 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -5687,6 +5689,24 @@ let dualMonitorEnabled = false;
 // as report-only Ask Luna cards (marketplace_mismatch). It
 // never changes a listing, a price, or a record on its own.
 let marketplaceSweepEnabled = false;
+// Luca capture master switch (Matthew, 2026-12-06):
+// user_settings.luca_capture_enabled. DEFAULT OFF — the
+// deliberate opposite of auto_sync_enabled: an absent
+// column (the additive migration not applied yet), an
+// absent row, or a NULL all read as OFF; only an
+// explicit saved true turns capture on. While off, the
+// app never asks the helper to capture (the Prospects
+// auto-sync scheduler never starts and the sync poke is
+// a no-op), the Luca auto-replies section stays hidden,
+// and the helper files nothing from Messenger. There
+// is NO UI switch: the feature is parked, and the flag
+// is flipped server-side if it is ever revived. The
+// paste-in flow is the only message intake while off.
+let lucaCaptureEnabled = false;
+function renderLucaCaptureGate() {
+  const sec = document.getElementById("lucaAutoReplySection");
+  if (sec) sec.classList.toggle("hidden", !lucaCaptureEnabled);
+}
 // Preferred sync time (Matthew, 2026-11-25): user_settings
 // .preferred_sync_hour (0-23 in the user's own timezone; NULL = off)
 // + .preferred_sync_timezone (the IANA name captured from this
@@ -12052,6 +12072,14 @@ updateLastSyncDisplay();
         const chkSweep = document.getElementById("chkMarketplaceSweep");
         if (chkSweep) chkSweep.checked = marketplaceSweepEnabled;
       }
+      // Luca capture: absent column / NULL leaves the default
+      // (OFF — see the declaration; the opposite default from
+      // auto-sync). An explicit true revives capture, the
+      // Prospects sync pokes, and the auto-replies section.
+      if (data.luca_capture_enabled !== undefined && data.luca_capture_enabled !== null) {
+        lucaCaptureEnabled = !!data.luca_capture_enabled;
+      }
+      renderLucaCaptureGate();
       // Preferred sync time: an absent column or value leaves it off.
       if (data.preferred_sync_hour !== undefined) {
         let ph = data.preferred_sync_hour === null ? null : Number(data.preferred_sync_hour);
@@ -21683,7 +21711,9 @@ function prospectsSyncStatus(input) {
   const version = input.pongVersion || input.storedVersion || null;
   const buyerSeg = input.lastBuyerAt
     ? "last buyer synced " + prospectsRelTime(input.lastBuyerAt, nowMs)
-    : "no buyers synced yet — open a Marketplace conversation on Facebook to start";
+    : (input.captureOff
+      ? "no buyers added yet — paste a chat to draft a reply, and save the buyers who matter"
+      : "no buyers synced yet — open a Marketplace conversation on Facebook to start");
   if (!version) {
     return { tone: "warn", text: "Helper not connected yet — open the Extension page to finish setup, then keep a Facebook tab open." };
   }
@@ -21715,6 +21745,7 @@ function updateProspectsSyncStatus() {
     pongVersion: helperPongVersion,
     expectedVersion: EXPECTED_EXT_VERSION,
     lastBuyerAt: prospectsLastBuyerAt,
+    captureOff: !lucaCaptureEnabled,
     nowMs: Date.now()
   });
   el.textContent = s.text;
@@ -22927,6 +22958,11 @@ window.addEventListener("message", (event) => {
 // soft-realtime driver below and the Prospects auto-sync scheduler
 // both call this; there is no second poke path.
 function requestLucaSyncNow() {
+  // [CAPTURE-GATE-392] Capture parked (Matthew, 2026-12-06):
+  // while luca_capture_enabled is off (the default), the poke
+  // is never sent — no capture pass is ever requested, from
+  // the scheduler or the soft-realtime driver alike.
+  if (!lucaCaptureEnabled) return;
   try { window.postMessage({ type: "AUTOLAUNCH_EXT_SYNC_REQUEST", reqId: ++lucaSyncReqSeq }, "*"); } catch (e) { /* repaint fallback below */ }
   if (lucaSyncFallbackTimer) clearTimeout(lucaSyncFallbackTimer);
   lucaSyncFallbackTimer = setTimeout(() => refreshProspectsSoft(), 4000);
@@ -22958,6 +22994,9 @@ let prospectsSyncInFlight = false;
 let prospectsSyncInFlightTimer = null;
 let prospectsAutoSyncTimer = null;
 function prospectsSyncCanFire() {
+  // [CAPTURE-GATE-392] While capture is parked the scheduler
+  // never starts and a running one stops at its next tick.
+  if (!lucaCaptureEnabled) return false;
   if (!currentUser) return false;
   const overlay = document.getElementById("authOverlay");
   if (overlay && !overlay.classList.contains("hidden")) return false;
@@ -26549,10 +26588,10 @@ const GUIDES = {
     icon: "fa-solid fa-users",
     iconClasses: "bg-emerald-50 text-emerald-600 border-emerald-200",
     modal: null,
-    what: "Everyone who reached out about a car, and where they are in the process: New → Talking → Visit set → Came in → Sold / Not now. Deliberately NOT a CRM — no logging busywork, just the list, kept current. Luca fills it for you: Marketplace chats are captured automatically, and you can add anyone by hand.",
+    what: "Everyone who reached out about a car, and where they are in the process: New → Talking → Visit set → Came in → Sold / Not now. Deliberately NOT a CRM — no logging busywork, just the list, kept current. You fill it: paste a buyer's message and Luca drafts the reply in your voice — save the buyers who matter here, with your own notes.",
     steps: [
-      "Marketplace chats appear on their own once the helper is running — the helper walks your Marketplace inbox and captures new threads by itself, so you don't have to open anything; Luca saves the buyer and the thread.",
-      "Chats that did NOT start on Marketplace are never added automatically. Add those yourself (Add Prospect), or use the 'Capture chat for Luca' button inside the Messenger thread.",
+      "A buyer messages you on Marketplace as usual — the conversation stays in Messenger. When you want Luca's help with it, copy the buyer's message and tap \"Paste or type a message\": Luca drafts your reply, grounded in that car's real listing.",
+      "Nothing is pulled in automatically — no chat is read or saved by itself. If a buyer matters beyond one reply, tap \"Save as prospect\" in the paste window and jot your notes about them, or add them by hand with Add Prospect.",
       "Open a card's conversation to read the whole thread, draft with Luca, or reply right from the card — the helper delivers your reply into Messenger for you.",
       "Move the stage as things progress. The ✕ Close chat buttons collapse an open conversation and take you back to the list."
     ],
@@ -26567,23 +26606,17 @@ const GUIDES = {
     icon: "fa-solid fa-comments",
     iconClasses: "bg-cyan-50 text-cyan-600 border-cyan-200",
     modal: null,
-    what: "When a buyer messages you about a vehicle on Marketplace, the chat shows up in Prospects on its own — a brand-new buyer gets a card created for them, no clicking, nothing to open. The helper does it by reading your Messenger inbox from your hub computer, so the setup below is what makes it work.",
+    what: "Your buyers' messages stay in Messenger — AutoLaunch does not pull them in by itself. When you want help with one, copy the buyer's message and paste it into AutoLaunch: Luca drafts the reply in your voice, grounded in that car's real listing, and you copy it back and send it yourself.",
     steps: [
-      "Leave your hub computer AWAKE (a locked screen is fine), with Chrome open and the helper extension installed and current.",
-      "Keep a tab open on the FULL Messenger page — facebook.com/messages — signed in to Facebook. The small chat pane on the regular Facebook page is not enough: the helper reads your inbox from the full page.",
-      "In Chrome settings, exempt facebook.com from Memory Saver, so that tab never gets frozen.",
-      "For a chat that did NOT start on Marketplace, open it on Facebook and click the floating '🌙 Capture chat for Luca' button — the helper puts it on the Messenger page (and on the small chat popup on listing pages) while a chat is open. One click pulls that chat into Prospects.",
-      "Read and reply right from the prospect's card in AutoLaunch — the helper delivers your reply into the Facebook thread for you."
+      "Open the buyer's message in Messenger and copy the part you want help with.",
+      "In AutoLaunch, open Prospects (or the Luca page) and tap \"Paste or type a message\". Paste the message, pick the car if Luca doesn't spot it, and tap \"Draft a reply with Luca\".",
+      "Read the draft, edit anything you like, copy it, and paste it back into the Messenger chat. You always press send — a paste never sends anything by itself.",
+      "If this buyer matters beyond one reply, tap \"Save as prospect\" before you close, and jot your notes about them — one note per line, and each line becomes a bullet on their card."
     ],
     notes: [
-      "Only Marketplace chats flow in by themselves. Plain Messenger chats are never auto-imported — that's what the Capture button is for.",
-      "The Capture button lives on Facebook, added by the helper — it is not inside AutoLaunch, so don't hunt for it here.",
-      "Messages not showing up? First check the helper: open chrome://extensions, find AutoLaunch Vehicle Assistant, and make sure it's installed and current.",
-      "Still nothing? Refresh the Facebook tab — a tab that was open before the helper was installed or updated can't hear it.",
-      "Only the little chat pane open? Open facebook.com/messages in its own tab and leave it there.",
-      "If the PC was asleep or off, nothing is lost: messages sync in on their own once it's awake again.",
-      "Signed out of Facebook? Sign back in — the helper can't read an inbox it can't see.",
-      "Luca drafts replies on the prospect card, in your voice: you read every draft, edit if you like, and you press send. The only message that can ever send itself is the availability auto-reply, if you've switched it on in Settings — one fixed reply to a buyer's first \"Is this available?\", sent only after the car is verified still in stock."
+      "Automatic inbox importing is switched off: nothing is read from Messenger by itself, and no buyer is added unless you paste their message or save them yourself.",
+      "A draft is only ever a draft. From a paste, Luca cannot send anything — sending happens where it always did, in Messenger, by you.",
+      "Luca grounds every draft in your live inventory, so a car that's gone gets a truthful answer, never an invented one."
     ]
   },
   luca: {
@@ -26592,7 +26625,7 @@ const GUIDES = {
     icon: "fa-solid fa-moon",
     iconClasses: "bg-violet-50 text-violet-600 border-violet-200",
     modal: null,
-    what: "Luca drafts your Marketplace replies the way YOU would write them — grounded in your live inventory, your schedule and your rules. He drafts: you review and send — with one optional exception, the availability auto-reply described in the notes, which is off by default. He never invents a price, a payment or a promise, and he hands the chat back the moment it needs a human (haggling, financing specifics, trade values, an upset buyer).",
+    what: "Luca drafts your Marketplace replies the way YOU would write them — grounded in your live inventory, your schedule and your rules. He drafts: you review and send. Nothing ever sends itself. He never invents a price, a payment or a promise, and he hands the chat back the moment it needs a human (haggling, financing specifics, trade values, an upset buyer).",
     steps: [
       "Set up his profile on the Luca · AI Assistant page: your name, your credit-app link, the store hours AND your own hours (he only offers times you'd actually be there).",
       "Set 'Your lot' — the location you sell from. If you combined rooftops in Settings → Location Groups, pick the combined name.",
@@ -26602,8 +26635,8 @@ const GUIDES = {
     notes: [
       "Luca learns your voice from the replies you actually send in chats — the more real conversations get captured, the more he sounds like you. Your voice is never shared with other accounts.",
       "He answers about vehicles ONLY from your live inventory — misspellings and run-together words included — and when he says 'we don't have one', that's a search he just ran and verified, not a guess. Cars at sister lots come with the transfer talk: he'll confirm the buyer's good with the price before anyone moves a car.",
-      "Luca needs the helper hub (PC awake, Chrome open with a Messenger/Facebook tab, signed in) to capture chats and deliver replies. He drafts in AutoLaunch even when the hub is asleep — sending waits for the hub.",
-      "Auto-send has exactly one narrow exception, and it stays off unless you turn it on: the availability auto-reply in Settings. It answers a buyer's very first \"Is this available?\" message — and only that message — with one fixed reply, and only after checking the car is really still in your inventory. An extra question, a second message, or a car that can't be verified means no auto-reply. Everything else is draft-only: a human sends every other message."
+      "Luca drafts from the messages you paste in, so he works even when the helper hub is asleep. The hub is for posting your cars — it does not read your inbox.",
+      "Auto-send is off, completely: Luca never sends a message himself. Every reply is a draft you read first — you edit if you like, and you send it, from Messenger, yourself."
     ]
   },
   channels: {
