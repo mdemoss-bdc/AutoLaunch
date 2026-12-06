@@ -1861,6 +1861,10 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
         <h1 class="text-3xl font-black text-slate-900">Luca <span class="text-slate-400 font-bold text-xl">· AI Assistant</span></h1>
         <p class="text-slate-500 mt-1">Luca answers your buyer chats the way <em>you</em> would. He learns from your corrections, follows the instructions you give him, and hands the chat back the moment it needs a human. Set him up below. <span class="text-blue-600 font-semibold cursor-pointer" onclick="openGuide('luca')">How Luca works →</span> <span class="text-blue-600 font-semibold cursor-pointer" onclick="openGuide('messages')">Get your messages flowing →</span></p>
       </div>
+      <button type="button" onclick="openPasteChatModal()" class="ml-auto shrink-0 px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs flex items-center gap-2 shadow-sm cursor-pointer hover:bg-slate-50">
+        <i class="fa-solid fa-paste text-[10px]"></i>
+        <span>Paste or type a message</span>
+      </button>
     </div>
 
     <div class="p-4 rounded-2xl bg-blue-50 border border-blue-200 text-xs text-blue-900 leading-relaxed">
@@ -2937,26 +2941,59 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
         <i class="fa-solid fa-paste text-blue-600"></i> Paste a chat
       </h3>
-      <button onclick="closeModal('pasteChatModal')" class="text-slate-400 hover:text-slate-700 cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
+      <button onclick="closePasteChatModal()" class="text-slate-400 hover:text-slate-700 cursor-pointer"><i class="fa-solid fa-xmark text-lg"></i></button>
     </div>
 
-    <p class="text-[11px] text-slate-500 leading-relaxed">Copy a Marketplace conversation and paste it here. AutoLaunch pulls out only what the buyer actually typed — name, car, phone, email, where they're from — and shows it to you before anything is saved.</p>
+    <p class="text-[11px] text-slate-500 leading-relaxed">Copy a Marketplace conversation and paste it here — or type the customer's message in yourself. AutoLaunch pulls out only what the buyer actually typed — name, car, phone, email, where they're from — and shows it to you before anything is saved. Then Luca can draft your reply from those same words: you copy the draft and send it from Facebook yourself.</p>
 
-    <textarea id="pasteChatText" rows="7" placeholder="Paste the chat here…" class="w-full p-3 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+    <textarea id="pasteChatText" rows="7" oninput="lucaPasteCountChars()" placeholder="Paste or type the customer's message…" class="w-full p-3 rounded-xl bg-slate-50 border border-slate-300 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+    <div class="flex items-start justify-between gap-3">
+      <p id="pasteTruncNote" class="hidden text-[11px] font-semibold text-amber-700">That paste ran past 4,000 characters, so it was trimmed to the first 4,000 — nothing was cut silently.</p>
+      <p id="pasteCharCount" class="text-[11px] text-slate-400 ml-auto shrink-0">0 / 4,000</p>
+    </div>
+    <p id="pasteEmptyHint" class="hidden text-[11px] font-semibold text-rose-600">Paste or type the customer's message first — Luca needs their words to draft a reply.</p>
 
-    <button onclick="previewPastedChat()" class="w-full py-2.5 rounded-xl btn-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Pull out the details</button>
+        <div class="grid grid-cols-2 gap-3">
+      <div class="col-span-2">
+        <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Name</label>
+        <input type="text" id="pcName" oninput="updatePasteDupeWarning()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+      </div>
+      <div class="col-span-2">
+        <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Pick the car from your inventory (optional)</label>
+        <select id="pcVehiclePick" onchange="pasteVehiclePicked(this)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+          <option value="">No specific car</option>
+        </select>
+        <p class="text-[11px] text-slate-400 mt-1">Picking the exact car lets Luca ground the draft in that car's real row. The parser also fills the line below when it spots the car in the chat.</p>
+      </div>
+      <div class="col-span-2">
+        <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Car they're asking about</label>
+        <input type="text" id="pcVehicle" oninput="updatePasteDupeWarning()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+      </div>
+      <div class="col-span-2">
+        <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Stage</label>
+        <select id="pcStage" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
+          <option value="new">New</option>
+          <option value="talking">Talking</option>
+          <option value="visit_set">Visit set</option>
+          <option value="sold">Sold</option>
+          <option value="not_now">Lost</option>
+        </select>
+      </div>
+    </div>
+
+    <div id="pasteOptOutFlag" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 leading-relaxed"></div>
+
+    <div class="space-y-2">
+      <button id="pasteDraftBtn" onclick="draftPastedChatReply(this)" class="w-full py-2.5 rounded-xl btn-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Draft a reply with Luca</button>
+      <p class="text-[11px] text-slate-400 leading-relaxed">Luca drafts from the pasted words, your profile and your live inventory — and never sends. Copy the draft and send it from Facebook yourself.</p>
+      <div id="pasteLucaDraftPanel" class="hidden"></div>
+    </div>
+
+<button onclick="previewPastedChat()" class="w-full py-2.5 rounded-xl btn-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Pull out the details</button>
 
     <div id="pasteChatPreview" class="hidden space-y-3">
       <div id="pasteChatDupe" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed"></div>
       <div class="grid grid-cols-2 gap-3">
-        <div class="col-span-2">
-          <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Name *</label>
-          <input type="text" id="pcName" oninput="updatePasteDupeWarning()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
-        </div>
-        <div class="col-span-2">
-          <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Car they're asking about</label>
-          <input type="text" id="pcVehicle" oninput="updatePasteDupeWarning()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
-        </div>
         <div class="col-span-2">
           <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Phone</label>
           <input type="tel" id="pcPhone" oninput="updatePasteDupeWarning()" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
@@ -2975,10 +3012,11 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
         </div>
       </div>
       <p id="pasteChatEvidence" class="text-[11px] text-slate-500 leading-relaxed"></p>
-      <div class="flex gap-2.5 pt-1">
-        <button onclick="savePastedChat()" class="flex-1 py-2.5 rounded-xl btn-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Save Prospect</button>
-        <button onclick="closeModal('pasteChatModal')" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs cursor-pointer">Cancel</button>
-      </div>
+    </div>
+
+    <div class="flex gap-2.5 pt-1">
+      <button onclick="savePastedChat()" class="flex-1 py-2.5 rounded-xl btn-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Save Prospect</button>
+      <button onclick="closePasteChatModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs cursor-pointer">Cancel</button>
     </div>
   </div>
 </div>
@@ -22244,12 +22282,30 @@ function copyQuickChip(id, btn) {
 
 // Paste-a-chat import: parse -> editable preview -> confirm save.
 function openPasteChatModal() {
+  lucaPasteResetSession();
   const ta = document.getElementById("pasteChatText");
   if (ta) ta.value = "";
+  ["pcName", "pcVehicle", "pcPhone", "pcEmail", "pcCity", "pcState"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  });
+  const st = document.getElementById("pcStage");
+  if (st) st.value = "new";
   const pv = document.getElementById("pasteChatPreview");
   if (pv) pv.classList.add("hidden");
   const warn = document.getElementById("pasteChatDupe");
   if (warn) { warn.classList.add("hidden"); warn.innerHTML = ""; }
+  const flag = document.getElementById("pasteOptOutFlag");
+  if (flag) { flag.classList.add("hidden"); flag.innerHTML = ""; }
+  const panel = document.getElementById("pasteLucaDraftPanel");
+  if (panel) { panel.classList.add("hidden"); panel.innerHTML = ""; }
+  const hint = document.getElementById("pasteEmptyHint");
+  if (hint) hint.classList.add("hidden");
+  const cc = document.getElementById("pasteCharCount");
+  if (cc) cc.textContent = "0 / 4,000";
+  const tn = document.getElementById("pasteTruncNote");
+  if (tn) tn.classList.add("hidden");
+  fillPasteVehiclePicker();
   const modal = document.getElementById("pasteChatModal");
   if (modal) modal.classList.remove("hidden");
 }
@@ -22267,10 +22323,25 @@ function previewPastedChat() {
   set("pcEmail", parsed.email);
   set("pcCity", parsed.city);
   set("pcState", parsed.state);
+  // PASTE-IN FLOW: when the parser matched the chat to one exact car
+  // in live inventory, preselect it in the picker so a Luca draft
+  // grounds on that car's real row (VIN included).
+  if (parsed.vehicleLabel) {
+    const car = (rawInventory || []).find(c => quickChipVehicleLabel(c) === parsed.vehicleLabel);
+    if (car && car.vin) {
+      lucaPasteSession.pickedVin = String(car.vin);
+      const pick = document.getElementById("pcVehiclePick");
+      if (pick) pick.value = String(car.vin);
+    }
+  }
   const ev = document.getElementById("pasteChatEvidence");
   if (ev) ev.textContent = parsed.evidence.length
     ? "Filled in only from the buyer's own words: " + parsed.evidence.join(" · ") + ". Check it over — you can fix anything before saving."
     : "Nothing could be pulled out for sure — fill in what you know below.";
+  // Consent check (Sal Lopez rule): surface an opt-out the moment
+  // the text is reviewed, not only when a draft is requested.
+  const scan = lucaPasteOptOutScan(text);
+  if (scan.flagged && !lucaPasteSession.optOutConfirmed) lucaPasteShowOptOutFlag(scan);
   updatePasteDupeWarning();
   const pv = document.getElementById("pasteChatPreview");
   if (pv) pv.classList.remove("hidden");
@@ -22293,13 +22364,15 @@ function pasteDupeMatches(fields) {
 
 function readPasteFields() {
   const get = id => { const el = document.getElementById(id); return el ? el.value.trim() : ""; };
-  return { name: get("pcName"), vehicle: get("pcVehicle"), phone: get("pcPhone"), email: get("pcEmail"), city: get("pcCity"), state: get("pcState") };
+  return { name: get("pcName"), vehicle: get("pcVehicle"), phone: get("pcPhone"), email: get("pcEmail"), city: get("pcCity"), state: get("pcState"), stage: get("pcStage") || "new" };
 }
 
 function updatePasteDupeWarning() {
   const warn = document.getElementById("pasteChatDupe");
   if (!warn) return;
-  const dupes = pasteDupeMatches(readPasteFields());
+  // The working prospect a paste draft created is never its own
+  // duplicate warning.
+  const dupes = pasteDupeMatches(readPasteFields()).filter(d => String(d.id) !== String(lucaPasteSession.prospectId));
   if (!dupes.length) { warn.classList.add("hidden"); warn.innerHTML = ""; return; }
   const d = dupes[0];
   warn.innerHTML = "⚠ <strong>You may already have this prospect:</strong> " + escapeHtml(d.name || "Prospect") +
@@ -22311,28 +22384,299 @@ function updatePasteDupeWarning() {
 async function savePastedChat() {
   const f = readPasteFields();
   if (!f.name) { alert("Please add the prospect's name — that's the one required field."); return; }
-  const dupes = pasteDupeMatches(f);
+  // PASTE-IN FLOW: the working prospect a draft created for this
+  // paste is the row being saved — it is never its own duplicate.
+  const dupes = pasteDupeMatches(f).filter(d => String(d.id) !== String(lucaPasteSession.prospectId));
   if (dupes.length && !confirm("You already have a prospect like this (" + (dupes[0].name || "Prospect") + "). Save anyway as a separate prospect?")) return;
-  const payload = {
-    name: f.name,
-    city: f.city || null,
-    state: f.state || null,
-    email: f.email || null,
-    phone: f.phone || null,
-    vehicle_label: f.vehicle || null,
-    stage: "new",
-    notes: "Added by pasting a chat.",
-    source: "manual"
-  };
+  const payload = lucaPasteBuildPayload();
   try {
-    await persistProspect(payload);
+    await persistProspect(payload, lucaPasteSession.prospectId || undefined);
+    lucaPasteSession.saved = true;
     closeModal('pasteChatModal');
+    lucaPasteResetSession();
     await loadProspects();
     renderProspects();
   } catch (err) {
     alert("Could not save that prospect: " + (err.message || err));
   }
 }
+
+// =====================================================================
+// LUCA PASTE-IN FLOW (2026-12-05, Matthew's direction): the rep
+// pastes a customer's message, Luca drafts the reply through the
+// SAME luca-draft path the prospect cards use, and the rep copies
+// the draft and sends it from Facebook themselves. The app never
+// sends, and nothing here calls a messaging API — draft-only is
+// structural. Auto-capture is untouched; this is the manual intake
+// that still works when capture misses a thread.
+// =====================================================================
+// [luca-paste-pure:start]
+// Pure helpers (no DOM, no network) so the harness can pin them.
+const LUCA_PASTE_MAX_CHARS = 4000;
+function lucaPasteTruncate(text) {
+  const s = String(text == null ? "" : text);
+  if (s.length <= LUCA_PASTE_MAX_CHARS) return { text: s, truncated: false };
+  return { text: s.slice(0, LUCA_PASTE_MAX_CHARS), truncated: true };
+}
+// Consent scan (Sal Lopez rule): phrase-based opt-out signals in
+// the customer's own words. Deliberately phrase-shaped, never bare
+// words — "can I stop by Saturday?" must not trip it, while a real
+// "stop texting me" / "not interested" / "don't contact me" always
+// does. A hit never hard-blocks the rep: it flags plainly, and
+// drafting waits for an explicit in-modal confirmation.
+const LUCA_PASTE_OPTOUT_PATTERNS = [
+  /\bstop\s+(texting|messaging|contacting|calling|emailing)\b/i,
+  /\bplease\s+stop\b/i,
+  /^\s*stop\s*[.!]?\s*$/im,
+  /\bnot\s+interested\b/i,
+  /\bno\s+longer\s+interested\b/i,
+  /\bdon'?t\s+(contact|text|message|msg|call|email)\b/i,
+  /\bdo\s+not\s+(contact|text|message|msg|call|email)\b/i,
+  /\bnever\s+(contact|text|message|call)\s+me\b/i,
+  /\bleave\s+me\s+alone\b/i,
+  /\bremove\s+me\s+from\b/i,
+  /\bunsubscribe\b/i
+];
+function lucaPasteOptOutScan(text) {
+  const s = String(text || "");
+  const hits = [];
+  for (const re of LUCA_PASTE_OPTOUT_PATTERNS) {
+    const m = s.match(re);
+    if (m && !hits.includes(m[0])) hits.push(m[0]);
+    if (hits.length >= 3) break;
+  }
+  return { flagged: hits.length > 0, hits };
+}
+// [luca-paste-pure:end]
+
+// One paste session: the working prospect a draft creates (the
+// luca-draft path drafts from a prospect + its messages, so the
+// pasted words land as one inbound buyer message on a working
+// row), whether the rep kept it via Save, and the picker choice.
+// Closing the modal without saving deletes the working row again —
+// an unsaved draft never joins the pipeline silently.
+let lucaPasteSession = { prospectId: null, saved: false, optOutConfirmed: false, pickedVin: "", insertedText: "", draft: "" };
+function lucaPasteResetSession() {
+  lucaPasteSession = { prospectId: null, saved: false, optOutConfirmed: false, pickedVin: "", insertedText: "", draft: "" };
+}
+
+function lucaPasteCountChars() {
+  const ta = document.getElementById("pasteChatText");
+  if (!ta) return;
+  const t = lucaPasteTruncate(ta.value);
+  if (t.truncated) ta.value = t.text;
+  const cc = document.getElementById("pasteCharCount");
+  if (cc) cc.textContent = t.text.length.toLocaleString("en-US") + " / 4,000";
+  const note = document.getElementById("pasteTruncNote");
+  if (note) note.classList.toggle("hidden", !t.truncated);
+  if (t.text.trim()) {
+    const hint = document.getElementById("pasteEmptyHint");
+    if (hint) hint.classList.add("hidden");
+  }
+}
+
+function lucaPasteShowOptOutFlag(scan) {
+  const el = document.getElementById("pasteOptOutFlag");
+  if (!el) return;
+  const hits = (scan.hits || []).map(h => "“" + escapeHtml(h) + "”").join(", ");
+  el.innerHTML = "⚠ <strong>Possible opt-out.</strong> The pasted message includes " + hits +
+    ". Luca doesn't draft replies to a customer who has opted out. If you're sure this conversation is OK to answer, confirm and the draft will run." +
+    `<div class="mt-2"><button onclick="lucaPasteConfirmOptOut()" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer">This channel is OK — draft anyway</button></div>`;
+  el.classList.remove("hidden");
+}
+
+function lucaPasteConfirmOptOut() {
+  lucaPasteSession.optOutConfirmed = true;
+  const el = document.getElementById("pasteOptOutFlag");
+  if (el) { el.classList.add("hidden"); el.innerHTML = ""; }
+  const btn = document.getElementById("pasteDraftBtn");
+  if (btn) draftPastedChatReply(btn);
+}
+
+function fillPasteVehiclePicker() {
+  const sel = document.getElementById("pcVehiclePick");
+  if (!sel) return;
+  const opts = [`<option value="">No specific car</option>`];
+  (rawInventory || []).forEach(car => {
+    if (!car || !car.vin) return;
+    opts.push(`<option value="${escapeHtml(String(car.vin))}">${escapeHtml(quickChipVehicleLabel(car))}</option>`);
+  });
+  sel.innerHTML = opts.join("");
+  sel.value = lucaPasteSession.pickedVin || "";
+}
+
+function pasteVehiclePicked(sel) {
+  const vin = sel ? String(sel.value || "") : "";
+  lucaPasteSession.pickedVin = vin;
+  if (!vin) return;
+  const car = (rawInventory || []).find(c => String(c.vin || "") === vin);
+  if (car) {
+    const v = document.getElementById("pcVehicle");
+    if (v) v.value = quickChipVehicleLabel(car);
+  }
+}
+
+// The prospect payload both Save and the draft setup write: the
+// modal fields, the chosen stage, the pasted words as the note
+// (the note IS the paste, so the pipeline keeps the context), and
+// the picked car's VIN when the rep pinned one (luca-draft grounds
+// on vehicle_label + vehicle_id). Source stays "manual": the live
+// prospects_source_check allows only manual / marketplace /
+// tiktok / instagram, and a rep-pasted chat is a manual prospect —
+// the paste shows in the notes and in its thread-less buyer
+// message rows, which is the marking the existing schema offers.
+function lucaPasteBuildPayload() {
+  const f = readPasteFields();
+  const ta = document.getElementById("pasteChatText");
+  const text = lucaPasteTruncate(ta ? ta.value : "").text;
+  const payload = {
+    name: f.name || "Pasted lead",
+    city: f.city || null,
+    state: f.state || null,
+    email: f.email || null,
+    phone: f.phone || null,
+    vehicle_label: f.vehicle || null,
+    stage: f.stage || "new",
+    notes: text || "Added by pasting a chat.",
+    source: "manual"
+  };
+  if (lucaPasteSession.pickedVin) payload.vehicle_id = lucaPasteSession.pickedVin;
+  return payload;
+}
+
+// Set up (or refresh) the working prospect the draft runs against,
+// and land the pasted words on it as one inbound buyer message —
+// the exact shape capture writes (direction "in", origin "buyer",
+// no thread_ref: a pasted chat is never a captured thread). If the
+// rep edits the paste and drafts again, the new text lands as a
+// newer buyer message, the way a real thread grows.
+async function lucaPasteEnsureProspect(text) {
+  const payload = lucaPasteBuildPayload();
+  if (lucaPasteSession.prospectId) {
+    try { await persistProspect(payload, lucaPasteSession.prospectId); }
+    catch (e) { /* field refresh is a grounding nicety; the draft still runs */ }
+  } else {
+    const { data, error } = await supabaseClient.from(PROSPECTS_TABLE)
+      .insert({ ...payload, user_id: currentUser.id })
+      .select("id").single();
+    if (error) {
+      if (isMissingTableError(error)) { prospectsStorageMode = "local"; return null; }
+      throw error;
+    }
+    lucaPasteSession.prospectId = data.id;
+  }
+  const id = lucaPasteSession.prospectId;
+  if (lucaPasteSession.insertedText !== text) {
+    const { error: mErr } = await supabaseClient.from("closer_messages").insert({
+      user_id: currentUser.id,
+      prospect_id: id,
+      thread_ref: null,
+      direction: "in",
+      origin: "buyer",
+      body: text
+    });
+    if (mErr) throw mErr;
+    lucaPasteSession.insertedText = text;
+  }
+  return id;
+}
+
+async function draftPastedChatReply(btn) {
+  const panel = document.getElementById("pasteLucaDraftPanel");
+  const ta = document.getElementById("pasteChatText");
+  const hint = document.getElementById("pasteEmptyHint");
+  const t = lucaPasteTruncate(ta ? ta.value : "");
+  if (!t.text.trim()) {
+    if (hint) hint.classList.remove("hidden");
+    if (ta) ta.focus();
+    return;
+  }
+  if (hint) hint.classList.add("hidden");
+  // Consent first (Sal Lopez rule): no draft for an opted-out
+  // customer until the rep explicitly confirms the channel is OK.
+  const scan = lucaPasteOptOutScan(t.text);
+  if (scan.flagged && !lucaPasteSession.optOutConfirmed) {
+    lucaPasteShowOptOutFlag(scan);
+    const flag = document.getElementById("pasteOptOutFlag");
+    if (flag) flag.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    return;
+  }
+  if (!panel) return;
+  panel.classList.remove("hidden");
+  if (!currentUser) { panel.innerHTML = `<p class="text-xs text-rose-600 font-semibold">Sign in to AutoLaunch first.</p>`; return; }
+  if (prospectsStorageMode === "local") {
+    panel.innerHTML = `<p class="text-xs text-amber-700 font-semibold">Luca can't draft while your prospects are stored on this device only — drafting runs against your saved account. You can still save this prospect below.</p>`;
+    return;
+  }
+  const original = btn ? btn.innerHTML : "";
+  if (btn) { btn.disabled = true; btn.innerHTML = "Luca is thinking…"; }
+  try {
+    const id = await lucaPasteEnsureProspect(t.text);
+    if (!id) {
+      panel.innerHTML = `<p class="text-xs text-amber-700 font-semibold">Luca can't draft while your prospects are stored on this device only — drafting runs against your saved account. You can still save this prospect below.</p>`;
+      return;
+    }
+    const headers = await tiktokFunctionHeaders();
+    if (!headers) throw new Error("Sign in to AutoLaunch first.");
+    const res = await fetch(SUPABASE_URL + "/functions/v1/luca-draft", {
+      method: "POST", headers, body: JSON.stringify({ prospect_id: id }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.error || ("HTTP " + res.status));
+    lucaPasteSession.draft = data.draft;
+    panel.innerHTML = `
+      ${data.needs_human ? `<p class="mt-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">⚠ Luca flagged this one for you personally${data.reason ? " — " + escapeHtml(data.reason) : ""}. The draft below is just a safe holding reply.</p>` : ""}
+      <textarea id="pasteLucaDraftText" rows="4" class="mt-2 w-full p-3 rounded-xl bg-blue-50 border border-blue-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600">${escapeHtml(data.draft)}</textarea>
+      <div class="mt-2 flex items-center gap-2 flex-wrap">
+        <button onclick="copyPastedLucaDraft(this)" class="px-3 py-1.5 rounded-lg btn-gradient text-white text-[11px] font-bold cursor-pointer">Copy draft</button>
+        <button onclick="draftPastedChatReply(this)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer">Regenerate</button>
+        <span class="text-[11px] text-slate-400">Paste it into the Facebook chat — Luca never sends for you. Hit Save Prospect and this lead joins your pipeline; close without saving and nothing is kept.</span>
+      </div>`;
+  } catch (err) {
+    panel.innerHTML = `<p class="mt-2 text-xs text-rose-600 font-semibold">Luca couldn't draft: ${escapeHtml(err.message)}</p>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = original; }
+  }
+}
+
+// Copy for the paste draft: clipboard API first, and on any
+// refusal (iOS Safari especially) select the draft text so the
+// rep can copy it by hand — the same fallback shape copyLucaDraft
+// uses. No correction is recorded here: a paste draft has no
+// in-app send to pair against, so there is no lesson to bank.
+function copyPastedLucaDraft(btn) {
+  const ta = document.getElementById("pasteLucaDraftText");
+  const text = (ta ? ta.value : "").trim();
+  if (!text) return;
+  const done = () => { const o = btn.innerHTML; btn.innerHTML = "Copied ✓"; setTimeout(() => { btn.innerHTML = o; }, 2000); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => {
+      if (ta) { ta.focus(); ta.select(); }
+      try { document.execCommand("copy"); } catch (e) { /* the selection stays for a manual copy */ }
+      done();
+    });
+  } else if (ta) {
+    ta.focus();
+    ta.select();
+    try { document.execCommand("copy"); } catch (e) { /* the selection stays for a manual copy */ }
+    done();
+  }
+}
+
+// Closing without saving discards the working prospect a draft
+// created (best effort — the row and its messages go together, so
+// the pipeline only ever holds leads the rep chose to keep).
+async function closePasteChatModal() {
+  const s = lucaPasteSession;
+  if (s.prospectId && !s.saved && currentUser && prospectsStorageMode !== "local") {
+    const pid = s.prospectId;
+    try { await supabaseClient.from("closer_messages").delete().eq("prospect_id", pid).eq("user_id", currentUser.id); } catch (e) { /* best effort */ }
+    try { await supabaseClient.from(PROSPECTS_TABLE).delete().eq("id", pid).eq("user_id", currentUser.id); } catch (e) { /* best effort */ }
+  }
+  lucaPasteResetSession();
+  closeModal('pasteChatModal');
+}
+
 
 
 // REAL-MESSAGE RULE (Matthew's ask, 2026-10-26): Luca's drafts are
