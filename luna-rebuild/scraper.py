@@ -1748,6 +1748,7 @@ def _extract_vdp_features(html: str) -> dict:
         "engine_detail": None,
         "transmission_detail": None,
         "fuel_detail": None,
+        "drivetrain_detail": None,
     }
     try:
         if not html:
@@ -1769,6 +1770,7 @@ def _extract_vdp_features(html: str) -> dict:
         _pane_engine = None
         _pane_transmission = None
         _pane_fuel = None
+        _pane_drivetrain = None
 
         # ---- highlights: the labelled shortlist.
         seen_h = set()
@@ -1911,6 +1913,18 @@ def _extract_vdp_features(html: str) -> dict:
                 )
                 if _ful and _ful.group(1).strip() and not _pane_fuel:
                     _pane_fuel = _ful.group(1).strip()
+                # Drivetrain facts ride the same panes
+                # ("Drivetrain: Electronic On-Demand All-Wheel
+                # Drive (AWD)"). Harvested like the fuel item;
+                # the facts-skip below already keeps them out of
+                # all_features. Stored RAW as drivetrain_detail;
+                # the specs build normalizes it to the short
+                # listing label (FWD / RWD / AWD / 4WD).
+                _drv = re.match(
+                    r"(?i)^drivetrain\s*:\s*(.+)$", item
+                )
+                if _drv and _drv.group(1).strip() and not _pane_drivetrain:
+                    _pane_drivetrain = _drv.group(1).strip()
                 if re.match(
                     r"(?i)^(engine|transmission|exterior color|"
                     r"interior color|body style|bed length|"
@@ -1975,6 +1989,25 @@ def _extract_vdp_features(html: str) -> dict:
             payload["fuel_detail"] = info["Fuel Type"]
         if payload["fuel_detail"] is None and info.get("Fuel"):
             payload["fuel_detail"] = info["Fuel"]
+        # Drivetrain (2026-12-06): the same precedence as fuel —
+        # a pane header line, then a pane item, then the Vehicle
+        # Information pair. Stored RAW as drivetrain_detail,
+        # parallel to fuel_detail; the specs build (below)
+        # normalizes it and falls back to vPIC when the page
+        # never states it.
+        dvm = re.search(
+            r"<strong>\s*DRIVETRAIN\s*:\s*([^<]{3,80})</strong>",
+            own,
+            re.I,
+        )
+        if dvm and dvm.group(1).strip():
+            payload["drivetrain_detail"] = dvm.group(1).strip()
+        if payload["drivetrain_detail"] is None and _pane_drivetrain:
+            payload["drivetrain_detail"] = _pane_drivetrain
+        if payload["drivetrain_detail"] is None and info.get("Drivetrain"):
+            payload["drivetrain_detail"] = info["Drivetrain"]
+        if payload["drivetrain_detail"] is None and info.get("Drive Type"):
+            payload["drivetrain_detail"] = info["Drive Type"]
 
         # ---- claims + packages: the JSON-LD description prose of
         # the subject car's own Product/Vehicle item — the same
@@ -2114,6 +2147,18 @@ def _extract_vdp_features(html: str) -> dict:
 #   marketed combined figure (200); printing it unlabelled
 #   would mislead, and the "Hybrid" fuel label carries that
 #   story honestly.
+# * drivetrain (2026-12-06, Jourdan via Matthew: listings
+#   must say FWD / 4WD / AWD) — vdp_features.drivetrain, the
+#   short label the rich renderer's spec line already reads.
+#   The page's own words first (drivetrain_detail, harvested
+#   from the VDP panes / Vehicle Information pair exactly
+#   like fuel_detail), then a previously stored label, then
+#   the same vPIC decode's DriveType. vPIC lumps car-based
+#   AWD into its 4WD bucket, which is why the dealer's word
+#   wins wherever it speaks; a bare vPIC "4x2" is resolved
+#   from the car's platform or left unset (see
+#   _drivetrain_from_vpic). Never guessed: no source word,
+#   no label — the renderer omits it.
 # Fail-open throughout: any decode/network error leaves the
 # page-parsed specs (plus any previously stored values) in
 # place, and nothing here may fail a car's sync. Each VIN is
@@ -2192,6 +2237,83 @@ def _normalize_fuel_label(raw):
     return None
 
 
+def _normalize_drivetrain(raw):
+    """Listing label (FWD / RWD / AWD / 4WD) for a drivetrain
+    string — the car's own page words (drivetrain_detail, or an
+    explicit token in its trim) or a vPIC DriveType value. AWD
+    words win first: car-based systems are marketed as AWD
+    even where vPIC lumps them under its 4WD bucket ("Electronic
+    On-Demand All-Wheel Drive (AWD)" must never come out 4WD,
+    and "4WDemand part-time 4-Wheel Drive" carries no AWD word
+    and still lands on 4WD). Ambiguous strings — "4WD/AWD",
+    "2WD/4WD", a bare "4x2" — return None rather than a guess;
+    the caller may still resolve a bare vPIC 4x2 from the car's
+    platform (see _drivetrain_from_vpic)."""
+    s = str(raw or "").lower()
+    if not s:
+        return None
+    # A string naming BOTH systems ("2WD/4WD", "4WD/AWD") is a
+    # category label or a varies-by-config decode, not this
+    # car's configuration — it resolves nothing.
+    _has_awd = re.search(
+        r"\bawd\b|all[- ]wheel|4matic|quattro|xdrive|sh[- ]awd", s
+    )
+    _has_4wd = re.search(
+        r"\b4wd\b|\b4x4\b|four[- ]wheel|\b4[- ]wheel", s
+    )
+    _has_2wd = re.search(r"\b2wd\b", s)
+    if _has_awd and _has_4wd:
+        return None
+    if _has_2wd and _has_4wd:
+        return None
+    if _has_awd:
+        return "AWD"
+    if _has_4wd:
+        return "4WD"
+    if re.search(r"\bfwd\b|front[- ]wheel", s):
+        return "FWD"
+    if re.search(r"\brwd\b|rear[- ]wheel", s):
+        return "RWD"
+    return None
+
+
+# The only unibody pickups sold in the US: their 2WD form is
+# front-wheel drive, where a body-on-frame truck's is rear.
+_UNIBODY_PICKUP_MODELS = ("santa cruz", "maverick", "ridgeline")
+
+
+def _drivetrain_from_vpic(raw, car):
+    """vPIC DriveType -> listing label, with the car's own data
+    as the tiebreak. vPIC's precise values (AWD / FWD / RWD)
+    stand as decoded. Its 4WD value is a BUCKET that also
+    holds car-based AWD (a Lexus NX hybrid decodes "4WD"),
+    so an explicit driven-end token in the car's own trim —
+    the dealer's word for this car — refines a 4WD decode
+    whenever it names something else. A bare "4x2" names an
+    axle count, not a driven end: a trim token wins, then the
+    unibody-pickup rule, then a truck body reads RWD; anything
+    else stays unresolved (None) rather than guessed."""
+    label = _normalize_drivetrain(raw)
+    if label == "4WD":
+        trim_label = _normalize_drivetrain((car or {}).get("trim"))
+        if trim_label and trim_label != "4WD":
+            return trim_label
+    if label:
+        return label
+    if str(raw or "").strip().lower() != "4x2":
+        return None
+    label = _normalize_drivetrain((car or {}).get("trim"))
+    if label:
+        return label
+    model = str((car or {}).get("model") or "").lower()
+    if any(u in model for u in _UNIBODY_PICKUP_MODELS):
+        return "FWD"
+    body = str((car or {}).get("body_type") or "").lower()
+    if "truck" in body or "pickup" in body:
+        return "RWD"
+    return None
+
+
 def _specs_is_hybrid(car, engine_detail, fuel_label, electrification):
     """Hybrid for the HP-skip rule: the resolved fuel label,
     the vPIC electrification level, or the word "hybrid" in
@@ -2222,8 +2344,9 @@ def _vpic_num(raw):
 def _vpic_decode_batch(vins):
     """Decode VINs against NHTSA vPIC (manufacturer Part 565
     submissions; free, no key), up to 50 VINs per POST. Returns
-    {VIN: {"disp_l", "hp", "cyl", "fuel", "electrification"}}
-    with None for every blank the decoder leaves. NEVER raises:
+    {VIN: {"disp_l", "hp", "cyl", "fuel", "electrification",
+    "drive_raw"}} with None for every blank the decoder
+    leaves. NEVER raises:
     a transport or payload error yields {} for that chunk, and
     the caller falls back to page-parsed specs (fail-open)."""
     from urllib import request as _urlrequest
@@ -2280,6 +2403,7 @@ def _vpic_decode_batch(vins):
                     "cyl": cyl,
                     "fuel": fuel,
                     "electrification": elec or None,
+                    "drive_raw": str(row.get("DriveType") or "") or None,
                 }
         except Exception as e:
             print(f"[!] vPIC decode warning (non-fatal): {e}")
@@ -2334,6 +2458,13 @@ async def _attach_engine_specs(cars) -> int:
             hybrid_pre = _specs_is_hybrid(
                 car, vf.get("engine_detail"), fuel, None
             )
+            # Drivetrain (2026-12-06): the page's own words
+            # first (drivetrain_detail), then a label a previous
+            # sync already stored; vPIC fills only what both
+            # lack (in the build loop below).
+            drive = _normalize_drivetrain(vf.get("drivetrain_detail"))
+            if drive is None:
+                drive = _normalize_drivetrain(vf.get("drivetrain"))
             complete = (
                 disp is not None and cyl is not None
                 and fuel is not None
@@ -2342,9 +2473,10 @@ async def _attach_engine_specs(cars) -> int:
             plan = {
                 "car": car, "vf": vf, "disp": disp, "cyl": cyl,
                 "fuel": fuel, "hp": hp, "hybrid_pre": hybrid_pre,
+                "drive": drive,
             }
             plans.append(plan)
-            if not complete:
+            if not complete or drive is None:
                 vin = str(car.get("vin") or "").strip().upper()
                 plan["vin"] = vin
                 if vin and vin not in _VPIC_CACHE:
@@ -2397,6 +2529,18 @@ async def _attach_engine_specs(cars) -> int:
             if any(v is not None for v in specs.values()):
                 plan["vf"]["engine_specs"] = specs
                 built += 1
+            # Drivetrain lands independently of the engine
+            # specs (an EV has a drivetrain and no displacement
+            # at all). Written only when resolved — an
+            # unresolved car keeps whatever it had, never a
+            # placeholder.
+            drive = plan.get("drive")
+            if drive is None:
+                drive = _drivetrain_from_vpic(
+                    rec.get("drive_raw"), plan["car"]
+                )
+            if drive:
+                plan["vf"]["drivetrain"] = drive
         return built
     except Exception as e:
         print(f"[!] Engine-specs build warning (non-fatal): {e}")
