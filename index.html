@@ -2175,7 +2175,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.193 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.194 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -12160,6 +12160,7 @@ updateLastSyncDisplay();
       brandingState.name = data.dealership_name || brandingState.name || "";
       brandingState.repName = data.rep_display_name || "";
       brandingState.repPhone = data.rep_phone || "";
+      brandingState.whyBuyBullets = Array.isArray(data.why_buy_bullets) ? data.why_buy_bullets : [];
       brandingState.logoUrl = data.dealer_logo_url || "";
       brandingState.enabled = !!data.branding_frame_enabled;
       syncBrandingPanelFromState();
@@ -14746,44 +14747,61 @@ async function queueListingRemoval(car) {
 // the test harness; keep free of DOM/chrome references.
 // Rich listing descriptions (REBUILD, 2026-11-10 —
 // Matthew's build; header note 46 in the content
-// script and the worker). LAYOUT (v2.1.182,
-// 2026-12-01): the
-// Shane Cook structure Matthew picked 2026-11-18 —
-// hook line, price / miles / city line, ✅ bullets,
-// one human sentence, financing / trades lines, the
-// "message me" CTA + rep contact block, Stock # +
-// VIN — superseding the emoji-section layout. Fed
+// script and the worker). LAYOUT (JT format,
+// 2026-12-06): the emoji-section structure Matthew
+// picked from Jeffery Turley's listings — a 🔥 title
+// line, the sourced spec header (color / interior /
+// miles / engine | transmission), the per-body-type
+// hook sentence, ✨ VEHICLE HIGHLIGHTS ✨ (sourced
+// CARFAX claim findings, the drivetrain fact, then
+// any feature that fits no section), the feature
+// sections (👑 COMFORT & CONVENIENCE, 📶 TECH &
+// SAFETY, ⚡ CAPABILITY — each printing only when
+// the car carries a feature for it), the account's
+// own 🤝 WHY BUY block (per-account configured
+// bullets only; unconfigured accounts omit it), and
+// the 📍 LOCATION & CONTACT block, closing with
+// Stock # + VIN exactly as before. Supersedes the
+// Shane Cook layout (v2.1.182, 2026-12-01). Fed
 // ONLY by the car's scraped VDP payload
 // (scraped_inventory.vdp_features — highlights,
 // factory packages, exact-phrase claims, engine
 // specs / strings, drivetrain — captured by the
-// scraper from the dealer's own vehicle page).
+// scraper from the dealer's own vehicle page) plus
+// the account's configured identity strings.
 // GROUNDING RULE: nothing renders that is not in
-// the payload — no invented features, no inferred
-// claims, no fact-asserting blurbs; the feature
-// names print plain. When the account's
-// rich_descriptions setting is off the composers
-// never call this; when it is on but the car
-// carries no usable payload, buildRichDescription
-// returns "" and every composer falls back to the
-// plain template BYTE-IDENTICAL to before this
-// feature existed. CARFAX RULE: the payload's
-// claims are exact-phrase flags (one_owner,
-// no_accidents) — a sourced claim prints as a ✅
-// finding; no sourced claim, no CARFAX bullet.
-// The raw CARFAX URL never prints: links in
-// Facebook post text are not clickable (dead
-// weight). No "$ below CARFAX Value" badge exists
-// in the payload — none is invented. PRICE RULE:
-// package dollar values are factory OPTION prices,
-// not the car's price — a package prints as its
-// name only (richPackageName strips the value
-// tail), and a final guard refuses the rich text
-// outright when any $ figure other than the
-// advertised price itself survives. The city in
-// the price line is tail-parsed from the
-// dealership address (richCityState) and omitted
-// when the parse fails — never guessed.
+// the payload or the account's own configuration —
+// no invented features, no inferred claims, no
+// fact-asserting blurbs; a missing field drops its
+// line cleanly. Section bucketing only REORDERS
+// the sourced feature set the composer has always
+// printed (same caps, same dedupe, same polish):
+// every feature in that set lands in a section or
+// in HIGHLIGHTS — bucketing itself drops nothing.
+// When the account's rich_descriptions setting is
+// off the composers never call this; when it is on
+// but the car carries no usable payload,
+// buildRichDescription returns "" and every composer
+// falls back to the plain template BYTE-IDENTICAL
+// to before this feature existed. CARFAX RULE: the
+// payload's claims are exact-phrase flags
+// (one_owner, no_accidents) — a sourced claim
+// prints as a ✅ finding; no sourced claim, no
+// CARFAX bullet. The raw CARFAX URL never prints:
+// links in Facebook post text are not clickable
+// (dead weight). No "$ below CARFAX Value" badge
+// exists in the payload — none is invented. PRICE
+// RULE: the format carries no price line (the price
+// lives in Facebook's own field); package dollar
+// values are factory OPTION prices, not the car's
+// price — a package prints as its name only
+// (richPackageName strips the value tail), and a
+// final guard refuses the rich text outright when
+// any $ figure other than the advertised price
+// itself survives. The city in the contact line is
+// tail-parsed from the dealership address
+// (richCityState) and omitted when the parse fails
+// — never guessed.
 function richPackageName(pkg) {
   // "Spray-In Bed Liner ($595 value)" → "Spray-In Bed
   // Liner": only a parenthetical carrying a $ figure is
@@ -14866,7 +14884,7 @@ function richEngineSpecsLine(vf) {
 }
 function richCityState(addr) {
   // "3315 US Route 60, Huntington, WV 25705" →
-  // "Huntington, WV": the price line's city segment,
+  // "Huntington, WV": the contact line's city segment,
   // tail-parsed from the account's dealership
   // address. Conservative — it needs the full
   // ", City, ST" tail (ZIP optional); anything else
@@ -14875,6 +14893,111 @@ function richCityState(addr) {
   const m = /,\s*([^,]{2,}),\s*([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?\s*$/
     .exec(String(addr || "").trim());
   return m ? `${m[1].trim()}, ${m[2]}` : "";
+}
+// JT format (2026-12-06): the feature-section
+// bucketer. Keyword buckets over the polished
+// feature name, first match wins, in the order
+// capability → comfort → tech & safety; a name
+// matching nothing returns "" and the caller files
+// it under ✨ VEHICLE HIGHLIGHTS — never dropped.
+// The lists are deliberately plain substrings of
+// the dealer feed's own vocabulary.
+const RICH_JT_CAPABILITY = ["tow", "trailer",
+  "hitch", "off-road", "off road", "skid", "locking",
+  "limited slip", "differential", "axle", "crawl",
+  "terrain", "hill descent", "roof rack",
+  "running board", "exhaust", "winch", "lift kit",
+  "bed liner", "payload"];
+const RICH_JT_COMFORT = ["leather", "heated",
+  "ventilated", "cooled", "remote start", "cruise",
+  "seat", "liftgate", "tailgate", "keyless",
+  "sunroof", "moonroof", "climate",
+  "air conditioning", "memory", "lumbar", "power",
+  "armrest"];
+const RICH_JT_TECHSAFETY = ["bluetooth", "carplay",
+  "android auto", "navigation", "wi-fi", "wifi",
+  "hotspot", "wireless", "charging", "aux", "radio",
+  "sound", "audio", "speaker", "camera",
+  "blind spot", "lane", "brake", "collision",
+  "high beam", "parking", "sensor", "monitor",
+  "alert", "warning", "display", "screen", "usb",
+  "airbag", "stability", "traction control",
+  "safety", "assist"];
+function richJtBucket(name) {
+  const n = String(name || "").toLowerCase();
+  if (!n) return "";
+  for (const k of RICH_JT_CAPABILITY) {
+    if (n.includes(k)) return "capability";
+  }
+  for (const k of RICH_JT_COMFORT) {
+    if (n.includes(k)) return "comfort";
+  }
+  for (const k of RICH_JT_TECHSAFETY) {
+    if (n.includes(k)) return "techsafety";
+  }
+  return "";
+}
+// The per-feature emoji: first keyword match wins;
+// the default is the ✅ the highlights have always
+// carried. Presentation only — the feature name
+// itself prints exactly as stored (polished).
+const RICH_JT_EMOJI = [
+  ["remote start", "🔑"], ["keyless", "🔓"],
+  ["leather", "💺"], ["heated", "🔥"],
+  ["cruise", "🚗"], ["bluetooth", "📲"],
+  ["carplay", "📲"], ["android auto", "📲"],
+  ["navigation", "🗺️"], ["wi-fi", "🌐"],
+  ["wifi", "🌐"], ["hotspot", "🌐"],
+  ["camera", "📷"], ["high beam", "💡"],
+  ["brake", "🛡️"], ["blind spot", "🛡️"],
+  ["lane", "🛡️"], ["collision", "🛡️"],
+  ["parking", "🅿️"], ["monitor", "🛡️"],
+  ["warning", "🛡️"], ["assist", "🛡️"],
+  ["sunroof", "☀️"], ["moonroof", "☀️"],
+  ["climate", "❄️"], ["charging", "🔋"],
+  ["seat", "💺"], ["radio", "🎶"], ["sound", "🎶"],
+  ["audio", "🎶"], ["aux", "🎶"], ["tow", "🚛"],
+  ["trailer", "🚛"], ["display", "🖥️"],
+  ["screen", "🖥️"]];
+function richJtEmoji(name) {
+  const n = String(name || "").toLowerCase();
+  for (const pair of RICH_JT_EMOJI) {
+    if (n.includes(pair[0])) return pair[1];
+  }
+  return "✅";
+}
+// A highlight that IS a drivetrain fact (the dealer
+// feed lists "4WD/AWD" as a feature string): it is
+// consumed as the HIGHLIGHTS drivetrain line rather
+// than filed in a section, so the fact prints once.
+function richJtDriveToken(name) {
+  const n = String(name || "").trim().toLowerCase();
+  return /^(4wd|awd|fwd|rwd|4x4)(\s*\/\s*(4wd|awd))?$/.test(n) ||
+    /^(four|all|front|rear)-wheel drive$/.test(n);
+}
+// The HIGHLIGHTS drivetrain line: the resolved
+// drivetrain (vf.drivetrain — the scraper stores it
+// dealer-first) wins; a consumed feature token is
+// the fallback source. 4WD / AWD earn the traction
+// line Matthew approved in the mock; FWD / RWD
+// print as plain expanded facts; any other sourced
+// string prints as stored. No drivetrain sourced,
+// no line.
+function richJtDriveLine(driveVal, tokenText) {
+  const src = String(driveVal || tokenText || "").trim();
+  if (!src) return "";
+  const u = src.toUpperCase();
+  if (/\b(4WD|AWD|4X4)\b/.test(u) ||
+      /ALL-WHEEL|FOUR-WHEEL/.test(u)) {
+    return `✅ ${src}, traction for our hills and winter roads`;
+  }
+  if (u === "FWD" || /FRONT-WHEEL/.test(u)) {
+    return "✅ Front-Wheel Drive";
+  }
+  if (u === "RWD" || /REAR-WHEEL/.test(u)) {
+    return "✅ Rear-Wheel Drive";
+  }
+  return `✅ ${src}`;
 }
 function buildRichDescription(car, settings) {
   const vf = (car && typeof car.vdp_features === "object" &&
@@ -14917,75 +15040,39 @@ function buildRichDescription(car, settings) {
   const priceNum = car.price != null ? Number(car.price) : 0;
   const hasPrice = priceStatus !== "call" &&
     priceStatus !== "none" && priceNum > 0;
-  // 1) Hook line: the title plus ONE sourced suffix —
-  // low real miles first, else a sourced one-owner
-  // claim. A defaulted mileage never earns the miles
-  // suffix.
-  let hook = title;
-  if (!lm.defaulted && lm.miles <= 10000) {
-    hook += ` — only ${lm.miles.toLocaleString()} miles!`;
-  } else if (claims.one_owner === true) {
-    hook += " — one owner!";
+  // 1) Header block: the 🔥 title, then the sourced
+  // spec lines — color / interior (the "standard"
+  // placeholder never prints, as before), miles, and
+  // engine | transmission. A field the record does
+  // not carry drops its line; the engine line is the
+  // structured specs line, else the polished feed
+  // string (an EV prints its sourced electric line
+  // the same way — no specs, no line).
+  const out = [`🔥 ${title} 🔥`];
+  if (car.color &&
+      String(car.color).trim().toLowerCase() !== "standard") {
+    out.push(`🎨 Color: ${String(car.color).trim()}`);
   }
-  const out = [hook, ""];
-  // 2) Price / miles / city line: a segment prints
-  // only when sourced — no usable price, no $
-  // segment (price-less cars degrade gracefully; the
-  // queue's no-price posting block is untouched).
-  const seg = [];
-  if (hasPrice) seg.push(`$${priceNum.toLocaleString()}`);
-  seg.push(`${lm.miles.toLocaleString()} miles`);
-  const cs = richCityState(s.dealershipAddress);
-  if (cs) seg.push(cs);
-  out.push(seg.join(" | "), "");
-  // 3) ✅ bullets: the sourced CARFAX findings first
-  // (exact-phrase claim flags only — never inferred),
-  // then the spec line (structured engine specs,
-  // else the polished feed strings, plus drivetrain),
-  // colors, factory packages by NAME, and the
-  // highlights shortlist flat — deduped, polish
-  // applied, capped like the packages. The CARFAX
-  // link never prints.
-  const b = [];
-  if (claims.one_owner === true) b.push("✅ 1-Owner");
-  if (claims.no_accidents === true) {
-    b.push("✅ No accidents reported");
+  if (car.interior_color &&
+      String(car.interior_color).trim().toLowerCase() !== "standard") {
+    out.push(`💺 Interior: ${String(car.interior_color).trim()}`);
   }
+  out.push(`🛣️ Miles: ${lm.miles.toLocaleString()}`);
   const eng = richEngineSpecsLine(vf) ||
     richCleanFeedString(typeof vf.engine_detail === "string"
       ? vf.engine_detail.trim() : "");
   const trans = richCleanFeedString(
     typeof vf.transmission_detail === "string"
       ? vf.transmission_detail.trim() : "");
-  const drive = typeof vf.drivetrain === "string"
-    ? vf.drivetrain.trim() : "";
-  const specLine = [eng, trans, drive]
-    .filter(x => x).join(" · ");
-  if (specLine) b.push(`✅ ${specLine}`);
-  if (car.color &&
-      String(car.color).trim().toLowerCase() !== "standard") {
-    b.push(`✅ ${String(car.color).trim()}`);
+  if (eng && trans) {
+    out.push(`⚙️ Engine: ${eng} | ⚙️ Transmission: ${trans}`);
+  } else if (eng) {
+    out.push(`⚙️ Engine: ${eng}`);
+  } else if (trans) {
+    out.push(`⚙️ Transmission: ${trans}`);
   }
-  if (car.interior_color &&
-      String(car.interior_color).trim().toLowerCase() !== "standard") {
-    b.push(`✅ Interior: ${String(car.interior_color).trim()}`);
-  }
-  for (const p of packages.slice(0, 8)) b.push(`✅ ${p}`);
-  const seen = new Set();
-  let feat = 0;
-  for (const h of highlights) {
-    const k = h.toLowerCase();
-    if (seen.has(k) || feat >= 8) continue;
-    seen.add(k); feat++;
-    b.push(`✅ ${richCleanFeedString(h)}`);
-  }
-  out.push(...b, "");
-  if (lm.defaulted) {
-    out.push(isNew
-      ? "Brand new vehicle — the mileage shown is a listing default; actual miles may be less."
-      : "Mileage shown is a listing default — exact miles were not published for this vehicle; ask us for the current odometer reading.", "");
-  }
-  // 4) One human sentence: real attributes only — the
+  out.push("");
+  // 2) One human sentence: real attributes only — the
   // body word comes from the car's own scraped
   // body_type, the rest is generic connective
   // phrasing that asserts nothing.
@@ -14998,30 +15085,99 @@ function buildRichDescription(car, settings) {
     : bt.includes("hatchback") ? "hatchback"
     : bt.includes("sedan") ? "sedan" : "vehicle";
   out.push(`Looking for your next ${bodyWord}? This ${title} is on the lot and ready to go.`, "");
-  // 5) Financing / trades: the template's fixed lines
-  // (the reference render's wording — no per-rep
-  // source exists). The pre-approval link itself is
-  // sent by message: a raw URL in Facebook text is
-  // dead weight, the same reason the CARFAX link
-  // never prints.
-  out.push("Financing available — message me and I'll send you the pre-approval link");
-  out.push("Trades welcome — we'll value yours while you look", "");
-  // 6) CTA + contact block: the rep pair through the
-  // same both-required rule the mirrors have always
-  // held; without the pair, the dealership identity
-  // lines stand in.
-  const rn = typeof s.repName === "string" ? s.repName.trim() : "";
-  const rp = typeof s.repPhone === "string" ? s.repPhone.trim() : "";
+  if (lm.defaulted) {
+    out.push(isNew
+      ? "Brand new vehicle — the mileage shown is a listing default; actual miles may be less."
+      : "Mileage shown is a listing default — exact miles were not published for this vehicle; ask us for the current odometer reading.", "");
+  }
+  // 3) The sourced feature set, exactly the set the
+  // composer has always printed: factory packages by
+  // NAME (capped at 8, as before), then the highlights
+  // shortlist — deduped case-insensitively, polish
+  // applied, capped at 8, as before. One highlight
+  // may be consumed as the drivetrain fact (step 4).
+  const feats = [];
+  for (const p of packages.slice(0, 8)) feats.push(p);
+  const seen = new Set();
+  let feat = 0;
+  let driveToken = "";
+  for (const h of highlights) {
+    const k = h.toLowerCase();
+    if (seen.has(k) || feat >= 8) continue;
+    seen.add(k); feat++;
+    const clean = richCleanFeedString(h);
+    if (!driveToken && richJtDriveToken(clean)) {
+      driveToken = clean;
+      continue;
+    }
+    feats.push(clean);
+  }
+  // 4) ✨ VEHICLE HIGHLIGHTS ✨: the sourced CARFAX
+  // findings first (exact-phrase claim flags only —
+  // never inferred), then the drivetrain fact, then
+  // every feature that fit no section. The CARFAX
+  // link never prints.
+  const hl = [];
+  if (claims.one_owner === true) hl.push("✅ 1-Owner");
+  if (claims.no_accidents === true) {
+    hl.push("✅ No accidents reported");
+  }
+  const drive = typeof vf.drivetrain === "string"
+    ? vf.drivetrain.trim() : "";
+  const driveLine = richJtDriveLine(drive, driveToken);
+  if (driveLine) hl.push(driveLine);
+  const sections = { comfort: [], techsafety: [], capability: [] };
+  for (const f of feats) {
+    const bk = richJtBucket(f);
+    if (bk) sections[bk].push(`${richJtEmoji(f)} ${f}`);
+    else hl.push(`✅ ${f}`);
+  }
+  if (hl.length) out.push("✨ VEHICLE HIGHLIGHTS ✨", ...hl, "");
+  if (sections.comfort.length) {
+    out.push("👑 COMFORT & CONVENIENCE 👑", ...sections.comfort, "");
+  }
+  if (sections.techsafety.length) {
+    out.push("📶 TECH & SAFETY 📶", ...sections.techsafety, "");
+  }
+  if (sections.capability.length) {
+    out.push("⚡ CAPABILITY ⚡", ...sections.capability, "");
+  }
+  // 5) 🤝 WHY BUY: the account's OWN configured
+  // bullets (settings.whyBuyBullets — user_settings
+  // .why_buy_bullets), headed by the account's
+  // dealership name. Unconfigured (no bullets, or
+  // no dealership name to head the block) → the
+  // block is omitted entirely; nothing is invented
+  // for an account that has not written its own.
   const dn = typeof s.dealershipName === "string"
     ? s.dealershipName.trim() : "";
-  if (rn && rp) {
-    out.push("Message me here to set up a time, or call/text me:");
-    out.push(dn ? `${rn} · ${dn}` : rn);
-    out.push(rp, "");
-  } else {
-    const dl = [dn, typeof s.dealershipAddress === "string"
-      ? s.dealershipAddress.trim() : ""].filter(x => x);
-    if (dl.length) out.push(...dl, "");
+  const bullets = (Array.isArray(s.whyBuyBullets)
+    ? s.whyBuyBullets : [])
+    .map(x => String(x == null ? "" : x).trim())
+    .filter(x => x)
+    .slice(0, 6);
+  if (bullets.length && dn) {
+    out.push(`🤝 WHY BUY FROM ${dn.toUpperCase()}?`);
+    for (const b of bullets) out.push(`🔹 ${b}`);
+    out.push("");
+  }
+  // 6) 📍 LOCATION & CONTACT: each line prints only
+  // when its value is configured — the dealership +
+  // tail-parsed city, the rep name, the rep phone —
+  // and the 💥 close rides any contact block that
+  // prints at all.
+  const rn = typeof s.repName === "string" ? s.repName.trim() : "";
+  const rp = typeof s.repPhone === "string" ? s.repPhone.trim() : "";
+  const cs = richCityState(s.dealershipAddress);
+  const contact = [];
+  if (dn && cs) contact.push(`📍 ${dn}, ${cs}`);
+  else if (dn) contact.push(`📍 ${dn}`);
+  else if (cs) contact.push(`📍 ${cs}`);
+  if (rn) contact.push(`👤 Sales Representative: ${rn}`);
+  if (rp) contact.push(`📞 Call or Text Me Directly: ${rp}`);
+  if (contact.length) {
+    out.push("📍 LOCATION & CONTACT", ...contact,
+      "💥 Message, call, or text me today to schedule your test drive before this one sells!", "");
   }
   // 7) Stock # — mandatory, unchanged: the helper's
   // delete / price / verify locator reads it from
@@ -15078,7 +15234,8 @@ function buildShareDetailsText(car) {
       dealershipName: typeof brandingState.name === "string" ? brandingState.name : "",
       dealershipAddress: typeof brandingState.address === "string" ? brandingState.address : "",
       repName: typeof brandingState.repName === "string" ? brandingState.repName : "",
-      repPhone: typeof brandingState.repPhone === "string" ? brandingState.repPhone : ""
+      repPhone: typeof brandingState.repPhone === "string" ? brandingState.repPhone : "",
+      whyBuyBullets: Array.isArray(brandingState.whyBuyBullets) ? brandingState.whyBuyBullets : []
     });
     if (rich) return rich;
   }
@@ -27438,7 +27595,7 @@ function toggleSelectAllCars(master) {
 
 // Branding frame state (logo + contact strip): restores from user_settings
 // in loadUserStoreSettings and persists via best-effort upserts.
-const brandingState = { enabled: false, logoUrl: "", name: "", address: "", repName: "", repPhone: "" };
+const brandingState = { enabled: false, logoUrl: "", name: "", address: "", repName: "", repPhone: "", whyBuyBullets: [] };
 
 // ---------- Branding frame ----------
 // The logo lives in the public "branding" Storage bucket under the user's
