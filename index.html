@@ -3490,6 +3490,24 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
               </p>
 
             </div>
+
+            <div>
+
+              <label class="block text-xs font-bold text-slate-500 uppercase mb-2">
+                Website for your reels
+              </label>
+
+              <input
+                type="text"
+                id="settingsReelWebsite"
+                placeholder="e.g. yourdealership.com"
+                class="w-full border border-slate-300 rounded-xl px-4 py-3">
+
+              <p class="text-xs text-slate-400 mt-2">
+                Shown as a website line at the end of your vehicle videos (reels). Display only, it is never used to pull inventory. Leave blank to keep it off.
+              </p>
+
+            </div>
 <div>
 
     <label class="block text-xs font-bold text-slate-500 uppercase mb-2">
@@ -11965,6 +11983,8 @@ async function loadUserStoreSettings() {
       if (repNameField) repNameField.value = data.rep_display_name || "";
       const repPhoneField = document.getElementById("settingsRepPhone");
       if (repPhoneField) repPhoneField.value = data.rep_phone || "";
+      const reelWebsiteField = document.getElementById("settingsReelWebsite");
+      if (reelWebsiteField) reelWebsiteField.value = data.reel_website_url || "";
       document.getElementById("settingsUsedUrl").value = currentStore.usedUrl;
       renderUsedExtras("settingsUsedExtras", currentStore.usedExtras);
       document.getElementById("settingsNewUrl").value = currentStore.newUrl;
@@ -12534,6 +12554,8 @@ function openSyncSummaryDetails() {
   const repName = repNameEl ? repNameEl.value.trim() : "";
   const repPhoneEl = document.getElementById("settingsRepPhone");
   const repPhone = repPhoneEl ? repPhoneEl.value.trim() : "";
+  const reelWebsiteEl = document.getElementById("settingsReelWebsite");
+  const reelWebsite = reelWebsiteEl ? reelWebsiteEl.value.trim() : "";
   const usedUrl = document.getElementById("settingsUsedUrl").value.trim();
   const usedExtras = cleanUsedExtras(usedUrl, collectUsedExtras("settingsUsedExtras"));
   const newUrl = document.getElementById("settingsNewUrl").value.trim();
@@ -12547,6 +12569,7 @@ const certifiedUrl =
   dealership_address: storeAddress,
   rep_display_name: repName,
   rep_phone: repPhone,
+  reel_website_url: reelWebsite || null,
   used_url: usedUrl,
   extra_used_urls: usedExtras,
   new_url: newUrl,

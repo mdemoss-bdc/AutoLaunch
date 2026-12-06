@@ -325,6 +325,40 @@ def fetch_contact(user_id):
             return f"Call or text {name} · {phone}"
     return ""
 
+def bare_domain(raw):
+    """Normalize a user-typed website to the bare domain the end
+    card shows: lowercase host only — scheme, 'www.', port, path,
+    query and fragment all stripped ('https://www.Example.com/used/'
+    -> 'example.com'). Empty/unusable input -> '' (no line)."""
+    s = (raw or "").strip().lower()
+    if not s:
+        return ""
+    if "://" in s:
+        s = s.split("://", 1)[1]
+    s = s.split("@")[-1]
+    for sep in ("/", "?", "#"):
+        s = s.split(sep)[0]
+    s = s.split(":")[0].strip().strip(".")
+    if s.startswith("www."):
+        s = s[4:]
+    return s if "." in s else ""
+
+def fetch_website(user_id):
+    """The display-website line for the end card (Matthew,
+    2026-12-06): the bare domain from user_settings.
+    reel_website_url — a DISPLAY-ONLY field the user types in
+    Settings for their reels; it is never a scrape source (the
+    scraper reads its own per-category URLs, never this column).
+    Returns '' when unset, so the card renders exactly as before
+    (the dealership-name rule). Text only: build_script never
+    reads this, so the domain is never spoken."""
+    rows = sql_query(
+        "SELECT reel_website_url FROM public.user_settings "
+        f"WHERE user_id={_sql_str(user_id)}")
+    if rows:
+        return bare_domain(rows[0].get("reel_website_url"))
+    return ""
+
 def photo_list(car):
     """Mirror the app's vehiclePhotoList: cover first, then gallery,
     then user-added photos; dedupe by path; skip placeholders."""
@@ -593,6 +627,19 @@ def make_end_card(car):
                           weight=600, floor=24)
         cw = d.textlength(contact, font=c_f)
         d.text((cx - cw / 2, y), contact, font=c_f, fill=WHITE)
+        y += c_f.size
+    website = (car.get("_website") or "").strip()
+    if website:
+        # Display-website line (Matthew, 2026-12-06): the bare
+        # domain (fetch_website already normalized it), in the
+        # contact block under the call/text line, above the fixed
+        # 0 TO POSTED foot. Unset -> no line at all; nothing else
+        # moves and the card is byte-identical to before.
+        y += _px(28)
+        w_f, _ = fit_font(d, "inter", website, 36, W - _px(120),
+                          weight=600, floor=24)
+        ww = d.textlength(website, font=w_f)
+        d.text((cx - ww / 2, y), website, font=w_f, fill=BLUE)
     tag = "0 TO POSTED"
     tag_f = font("mont", _px(25), 600)
     tag_w = text_w(d, tag, tag_f, tracking=8)
@@ -1198,6 +1245,7 @@ def generate(row, keep_work=False):
     car["user_key"] = user_id
     car["_dealership"] = fetch_dealership(user_id)
     car["_contact"] = fetch_contact(user_id)
+    car["_website"] = fetch_website(user_id)
     urls = photo_list(car)
     if len(urls) < MIN_PHOTOS:
         raise RuntimeError(
