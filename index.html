@@ -2960,6 +2960,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       </div>
       <div class="col-span-2">
         <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Pick the car from your inventory (optional)</label>
+        <input type="text" id="pcVehicleFilter" oninput="lucaPasteVehicleFilterChanged()" placeholder="Filter by car, stock #, or VIN…" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 mb-2">
         <select id="pcVehiclePick" onchange="pasteVehiclePicked(this)" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
           <option value="">No specific car</option>
         </select>
@@ -22285,7 +22286,7 @@ function openPasteChatModal() {
   lucaPasteResetSession();
   const ta = document.getElementById("pasteChatText");
   if (ta) ta.value = "";
-  ["pcName", "pcVehicle", "pcPhone", "pcEmail", "pcCity", "pcState"].forEach(id => {
+  ["pcName", "pcVehicle", "pcPhone", "pcEmail", "pcCity", "pcState", "pcVehicleFilter"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = "";
   });
@@ -22330,8 +22331,7 @@ function previewPastedChat() {
     const car = (rawInventory || []).find(c => quickChipVehicleLabel(c) === parsed.vehicleLabel);
     if (car && car.vin) {
       lucaPasteSession.pickedVin = String(car.vin);
-      const pick = document.getElementById("pcVehiclePick");
-      if (pick) pick.value = String(car.vin);
+      fillPasteVehiclePicker();
     }
   }
   const ev = document.getElementById("pasteChatEvidence");
@@ -22447,6 +22447,40 @@ function lucaPasteOptOutScan(text) {
   }
   return { flagged: hits.length > 0, hits };
 }
+// Vehicle picker filter + sort (Matt, 2026-12-06): the picker
+// lists the whole inventory, so it needs a way to FIND a car. The
+// search text is built from the car's own fields — year, make,
+// model, trim, stock number and VIN — and a car matches when every
+// word of the filter text appears in that text (each word a
+// case-insensitive substring, so "cr-v 2022" and "LTTEST04" both
+// work). Sorting is by the label the rep reads — year / make /
+// model / trim, then stock, then VIN — so the order is stable and
+// never depends on scrape order.
+function lucaPasteCarSearchText(car) {
+  if (!car) return "";
+  const stock = car.stock_number || car.stock_num || "";
+  return [car.year, car.make, car.model, car.trim, stock, car.vin]
+    .filter(Boolean).join(" ").toLowerCase();
+}
+function lucaPasteCarSortKey(car) {
+  if (!car) return "";
+  const stock = car.stock_number || car.stock_num || "";
+  return [car.year, car.make, car.model, car.trim, stock, car.vin]
+    .filter(Boolean).join(" ").toLowerCase();
+}
+function lucaPasteCompareCars(a, b) {
+  const ka = lucaPasteCarSortKey(a), kb = lucaPasteCarSortKey(b);
+  return ka < kb ? -1 : ka > kb ? 1 : 0;
+}
+function lucaPasteFilterCars(cars, query) {
+  const tokens = String(query || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const list = (Array.isArray(cars) ? cars : []).filter(c => c && c.vin);
+  const matched = tokens.length
+    ? list.filter(c => { const hay = lucaPasteCarSearchText(c); return tokens.every(t => hay.indexOf(t) >= 0); })
+    : list.slice();
+  matched.sort(lucaPasteCompareCars);
+  return matched;
+}
 // [luca-paste-pure:end]
 
 // One paste session: the working prospect a draft creates (the
@@ -22496,13 +22530,23 @@ function lucaPasteConfirmOptOut() {
 function fillPasteVehiclePicker() {
   const sel = document.getElementById("pcVehiclePick");
   if (!sel) return;
+  const filterEl = document.getElementById("pcVehicleFilter");
+  const cars = lucaPasteFilterCars(rawInventory || [], filterEl ? filterEl.value : "");
+  const picked = lucaPasteSession.pickedVin || "";
+  if (picked && !cars.some(c => String(c.vin || "") === picked)) {
+    const car = (rawInventory || []).find(c => c && String(c.vin || "") === picked);
+    if (car) { cars.push(car); cars.sort(lucaPasteCompareCars); }
+  }
   const opts = [`<option value="">No specific car</option>`];
-  (rawInventory || []).forEach(car => {
-    if (!car || !car.vin) return;
+  cars.forEach(car => {
     opts.push(`<option value="${escapeHtml(String(car.vin))}">${escapeHtml(quickChipVehicleLabel(car))}</option>`);
   });
   sel.innerHTML = opts.join("");
-  sel.value = lucaPasteSession.pickedVin || "";
+  sel.value = picked;
+}
+
+function lucaPasteVehicleFilterChanged() {
+  fillPasteVehiclePicker();
 }
 
 function pasteVehiclePicked(sel) {
