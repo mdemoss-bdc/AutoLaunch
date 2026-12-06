@@ -28,14 +28,28 @@ Ties into the Customer Wishlist matching engine's way of thinking.
 
 ### Play 3 — Pricing, OTD & lowball
 - Price check: the listed price is the price; state it plainly (it comes from
-  the listing, never invented).
+  the listing, never invented). We price cars to the market up front.
 - Best price / OTD: never fire a number into the void. Exact OTD needs the ZIP
   the car will be titled in (taxes/tags). Offer the worksheet in person.
-- Lowball: no flat no, no counter over chat; appreciate, market-priced up
-  front, manager in person, time question. (Rep judgment call — the pack flags
-  needs_human when a number is pushed.)
+- Buyer names a number (revised 2026-12-06, Matt's correction): question the
+  basis first — where did they see it priced that way, what is the number
+  based on? Then surface the taxes: an out-the-door ask has to cover taxes
+  and fees too, so the car itself would have to sell for even less before
+  tax. When the numbers allow, name the implied pre-tax price honestly
+  (their OTD number ÷ ~1.06 for WV's ~6% tax; title and doc fees come on
+  top). Example shape: a $23,000 OTD ask on a $26,454 car means the car
+  itself would have to sell for around $21,700, before taxes and fees are
+  even added. NO hope language, ever: no "we'll do our best", no "I'll see
+  what I can do", no "see how close we can get", nothing that implies the
+  ask might be met. (This came from a real draft that told a buyer "come
+  see it in person and we'll do our best" — Matt flagged it as false hope.)
+- Budget pivot: ask if the number is their budget; if so, offer cars that
+  actually land at that budget with taxes included (real inventory only).
+- Visit close: welcome an in-person visit and offer two times, framed as
+  seeing the car and the real worksheet — never as a path to their number.
 - Another dealer cheaper: ask for a photo of their worksheet; verify
-  apples-to-apples; manager decides. No numbers promised by the draft.
+  apples-to-apples. Never promise to beat or match it.
+(Rep judgment call — the pack flags needs_human when a number is pushed.)
 
 ### Play 4 — REMOVED (Matt, 2026-12-06)
 Financing, credit, down payments: Luca does not draft about them at all.
