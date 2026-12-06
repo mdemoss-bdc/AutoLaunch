@@ -2915,7 +2915,8 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       </div>
       <div class="col-span-2">
         <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Notes</label>
-        <textarea id="prNotes" rows="3" placeholder="e.g. Has a 2014 Civic to trade, wants to come Saturday, asked about the new tires" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+        <textarea id="prNotes" rows="3" placeholder="One note per line — e.g.&#10;Has a 2014 Civic to trade&#10;Wants to come Saturday&#10;Asked about the new tires" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+        <p class="text-[11px] text-slate-400 mt-1">One note per line — each line shows as a bullet on their card.</p>
       </div>
     </div>
 
@@ -2980,6 +2981,11 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           <option value="not_now">Lost</option>
         </select>
       </div>
+      <div class="col-span-2">
+        <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Notes about this customer (optional)</label>
+        <textarea id="pcNotes" rows="3" placeholder="One note per line — each line becomes a bullet on their card" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+        <p class="text-[11px] text-slate-400 mt-1">Your own notes about this customer — what they want, what they said, what to remember. They are kept only when you tap Save as prospect. The pasted chat itself is never saved as notes.</p>
+      </div>
     </div>
 
     <div id="pasteOptOutFlag" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 leading-relaxed"></div>
@@ -3016,7 +3022,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     </div>
 
     <div class="flex gap-2.5 pt-1">
-      <button onclick="savePastedChat()" class="flex-1 py-2.5 rounded-xl btn-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Save Prospect</button>
+      <button onclick="savePastedChat()" class="flex-1 py-2.5 rounded-xl btn-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Save as prospect</button>
       <button onclick="closePasteChatModal()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs cursor-pointer">Cancel</button>
     </div>
   </div>
@@ -21716,6 +21722,26 @@ function updateProspectsSyncStatus() {
   if (dot) dot.className = "w-2 h-2 rounded-full shrink-0 " + (s.tone === "ok" ? "bg-emerald-500" : "bg-amber-500");
 }
 
+// Prospect notes (Matt, 2026-12-06): the rep's own notes about
+// a customer, one note per line in prospects.notes. Each line
+// renders as one bullet on the card; a leading -, • or *
+// marker the rep typed is stripped, since the card supplies the
+// bullet. Blank lines are ignored, so a plain single-line note
+// still renders as a single bullet.
+function prospectNotesLines(notes) {
+  return String(notes == null ? "" : notes)
+    .split(/\r?\n/)
+    .map(line => line.replace(/^\s*[-•*]\s*/, "").trim())
+    .filter(Boolean);
+}
+function prospectNotesListHtml(notes) {
+  const lines = prospectNotesLines(notes);
+  if (!lines.length) return "";
+  const items = lines.map(line =>
+    `<li class="flex gap-1.5"><span class="text-blue-500 shrink-0">•</span><span>${escapeHtml(line)}</span></li>`).join("");
+  return `<ul class="mt-1.5 space-y-0.5 text-xs text-slate-600">${items}</ul>`;
+}
+
 function renderProspects() {
   const list = document.getElementById("prospectsList");
   if (!list) return;
@@ -21839,7 +21865,6 @@ function renderProspects() {
           </h3>
           ${p.vehicle_label ? `<p class="text-xs text-slate-600 mt-1"><span class="font-semibold text-slate-900">${(p.stage || "new") === "sold" ? "Bought" : "Asking about"}:</span> ${escapeHtml(p.vehicle_label)}</p>` : ""}
           ${lastActRel ? `<p class="text-[11px] text-slate-400 mt-0.5">Last activity ${escapeHtml(lastActRel)}</p>` : ""}
-          ${prospectChats[p.id] ? `<p id="lucaChatLine-${escapeHtml(String(p.id))}" class="text-xs text-slate-500 mt-0.5">💬 ${prospectChats[p.id].count} captured · last: “${escapeHtml(String(prospectChats[p.id].latest || "").slice(0, 90))}”</p>` : ""}
         </div>
         <span class="shrink-0 pt-1"><i data-prospect-chevron="${escapeHtml(String(p.id))}" class="fa-solid fa-chevron-down prospect-card-chevron${cardOpen ? " open" : ""} text-slate-400 text-xs"></i></span>
       </div>
@@ -21847,7 +21872,7 @@ function renderProspects() {
       <div data-prospect-body="${escapeHtml(String(p.id))}"${cardOpen ? "" : ` class="hidden"`}>
         <div class="mt-3 pt-3 border-t border-slate-100">
           ${contact ? `<p class="text-xs text-slate-500 mt-0.5">${contact}</p>` : ""}
-          ${p.notes ? `<p class="text-xs text-slate-500 mt-0.5 italic">"${escapeHtml(p.notes)}"</p>` : ""}
+          ${prospectNotesListHtml(p.notes)}
           ${(p.stage || "new") === "sold" ? `<p class="text-xs text-emerald-700 font-semibold mt-0.5">🏆 Sold${soldWhen ? " on " + escapeHtml(soldWhen) : ""}</p>` : ""}
           <div class="flex items-center gap-1.5 flex-wrap mt-2">
             <select data-prospect-stage="${escapeHtml(String(p.id))}" class="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-700 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600">${options}</select>
@@ -21856,40 +21881,9 @@ function renderProspects() {
             <button data-prospect-action="crm" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold cursor-pointer">Send to CRM</button>
           </div>
         </div>
-      ${prospectChats[p.id] ? `<div class="mt-3 pt-3 border-t border-slate-100">
-        <button data-prospect-action="draft" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3.5 py-2 rounded-xl btn-gradient text-white text-[11px] font-bold cursor-pointer shadow-sm">🌙 Draft reply with Luca</button>
-        ${followDue ? `<button data-prospect-action="draft" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold cursor-pointer shadow-sm">⏰ Draft follow-up with Luca</button>` : ""}
-        ${quickChipsHtml(p)}
-        <div id="lucaDraft-${escapeHtml(String(p.id))}"></div>
-        <button data-prospect-action="toggle-thread" data-prospect-id="${escapeHtml(String(p.id))}" class="ml-2 px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer shadow-sm">💬 View conversation (${prospectChats[p.id].count}) ▾</button>
-        <button data-prospect-action="trade-link" data-prospect-id="${escapeHtml(String(p.id))}" class="ml-2 px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer shadow-sm">🔗 Trade appraisal</button>
-        ${p.thread_ref ? `<a href="${escapeHtml(p.thread_ref)}" target="_blank" rel="noopener" class="ml-2 inline-block px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer shadow-sm">↗ Open chat</a>` : ""}
-        <div id="lucaThreadWrap-${escapeHtml(String(p.id))}" class="hidden mt-3 rounded-2xl bg-slate-50 border border-slate-200 overflow-hidden">
-          <div class="flex items-center justify-between gap-2 px-3 py-2 bg-white border-b border-slate-200">
-            <span class="text-[11px] font-black text-slate-500 uppercase tracking-wider">💬 Chat with ${escapeHtml(p.name || "buyer")}</span>
-            <button data-prospect-action="close-thread" data-prospect-id="${escapeHtml(String(p.id))}" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-700 text-white text-[11px] font-bold cursor-pointer">✕ Close chat</button>
-          </div>
-          <div id="lucaThread-${escapeHtml(String(p.id))}" class="p-3 max-h-96 overflow-y-auto">${threadBubblesHtml(p)}</div>
-          <button data-prospect-action="close-thread" data-prospect-id="${escapeHtml(String(p.id))}" class="w-full py-2 bg-white border-t border-slate-200 text-[11px] font-bold text-slate-600 hover:text-slate-900 cursor-pointer">✕ Close chat — back to all prospects</button>
-        </div>
-        ${p.thread_ref ? `<div class="mt-2.5 flex items-start gap-2">
-          <textarea id="lucaReplyText-${escapeHtml(String(p.id))}" rows="2" placeholder="Type your reply — AutoLaunch sends it through Messenger for you…" class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
-          <button data-prospect-action="reply" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3.5 py-2 rounded-xl btn-gradient text-white text-[11px] font-bold cursor-pointer shadow-sm shrink-0">Send reply</button>
-        </div>
-        <div id="lucaReplyStatus-${escapeHtml(String(p.id))}">${outboundPillHtml(prospectOutbound[p.id])}</div>
-        <p class="mt-1 text-[11px] text-slate-400">Delivery needs the helper running with a Messenger tab open — same hub rule as posting.</p>` : ""}
-      </div>` : ""}
-      ${prospectIntelHtml(p)}
-      ${!prospectChats[p.id] && p.thread_ref ? `<div class="mt-3 pt-3 border-t border-slate-100 flex items-center gap-3 flex-wrap">
-        <a href="${escapeHtml(p.thread_ref)}" target="_blank" rel="noopener" class="inline-block px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer shadow-sm">↗ Open chat</a>
+      <div class="mt-3 pt-3 border-t border-slate-100">
         <button data-prospect-action="trade-link" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer shadow-sm">🔗 Trade appraisal</button>
-        <p class="text-xs text-slate-500">No messages yet — open the chat and Luca will pull them in.</p>
-      </div>` : ""}
-      ${!prospectChats[p.id] && !p.thread_ref ? `<div class="mt-3 pt-3 border-t border-slate-100">
-        <button data-prospect-action="trade-link" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer shadow-sm">🔗 Trade appraisal</button>
-        ${quickChipsHtml(p)}
-        <div id="lucaDraft-${escapeHtml(String(p.id))}"></div>
-      </div>` : ""}
+      </div>
       </div>
     </div>`;
   }).join("");
@@ -22286,7 +22280,7 @@ function openPasteChatModal() {
   lucaPasteResetSession();
   const ta = document.getElementById("pasteChatText");
   if (ta) ta.value = "";
-  ["pcName", "pcVehicle", "pcPhone", "pcEmail", "pcCity", "pcState", "pcVehicleFilter"].forEach(id => {
+  ["pcName", "pcVehicle", "pcPhone", "pcEmail", "pcCity", "pcState", "pcVehicleFilter", "pcNotes"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = "";
   });
@@ -22364,7 +22358,7 @@ function pasteDupeMatches(fields) {
 
 function readPasteFields() {
   const get = id => { const el = document.getElementById(id); return el ? el.value.trim() : ""; };
-  return { name: get("pcName"), vehicle: get("pcVehicle"), phone: get("pcPhone"), email: get("pcEmail"), city: get("pcCity"), state: get("pcState"), stage: get("pcStage") || "new" };
+  return { name: get("pcName"), vehicle: get("pcVehicle"), phone: get("pcPhone"), email: get("pcEmail"), city: get("pcCity"), state: get("pcState"), stage: get("pcStage") || "new", notes: get("pcNotes") };
 }
 
 function updatePasteDupeWarning() {
@@ -22561,18 +22555,16 @@ function pasteVehiclePicked(sel) {
 }
 
 // The prospect payload both Save and the draft setup write: the
-// modal fields, the chosen stage, the pasted words as the note
-// (the note IS the paste, so the pipeline keeps the context), and
-// the picked car's VIN when the rep pinned one (luca-draft grounds
-// on vehicle_label + vehicle_id). Source stays "manual": the live
+// modal fields, the chosen stage, the rep's own notes about the
+// customer (one note per line from the notes field — the pasted
+// chat itself is NEVER the note; it lives only in the thread-less
+// buyer message row the draft grounds on), and the picked car's
+// VIN when the rep pinned one (luca-draft grounds on
+// vehicle_label + vehicle_id). Source stays "manual": the live
 // prospects_source_check allows only manual / marketplace /
-// tiktok / instagram, and a rep-pasted chat is a manual prospect —
-// the paste shows in the notes and in its thread-less buyer
-// message rows, which is the marking the existing schema offers.
+// tiktok / instagram, and a rep-pasted chat is a manual prospect.
 function lucaPasteBuildPayload() {
   const f = readPasteFields();
-  const ta = document.getElementById("pasteChatText");
-  const text = lucaPasteTruncate(ta ? ta.value : "").text;
   const payload = {
     name: f.name || "Pasted lead",
     city: f.city || null,
@@ -22581,7 +22573,7 @@ function lucaPasteBuildPayload() {
     phone: f.phone || null,
     vehicle_label: f.vehicle || null,
     stage: f.stage || "new",
-    notes: text || "Added by pasting a chat.",
+    notes: f.notes || null,
     source: "manual"
   };
   if (lucaPasteSession.pickedVin) payload.vehicle_id = lucaPasteSession.pickedVin;
@@ -22674,7 +22666,7 @@ async function draftPastedChatReply(btn) {
       <div class="mt-2 flex items-center gap-2 flex-wrap">
         <button onclick="copyPastedLucaDraft(this)" class="px-3 py-1.5 rounded-lg btn-gradient text-white text-[11px] font-bold cursor-pointer">Copy draft</button>
         <button onclick="draftPastedChatReply(this)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer">Regenerate</button>
-        <span class="text-[11px] text-slate-400">Paste it into the Facebook chat — Luca never sends for you. Hit Save Prospect and this lead joins your pipeline; close without saving and nothing is kept.</span>
+        <span class="text-[11px] text-slate-400">Paste it into the Facebook chat — Luca never sends for you. Hit Save as prospect and this lead joins your pipeline; close without saving and nothing is kept.</span>
       </div>`;
   } catch (err) {
     panel.innerHTML = `<p class="mt-2 text-xs text-rose-600 font-semibold">Luca couldn't draft: ${escapeHtml(err.message)}</p>`;
