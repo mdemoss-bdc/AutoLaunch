@@ -2146,6 +2146,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <!-- ONE ACTIVE HELPER (lease, helper v2.1.60): rendered by refreshHelperLease; stays hidden until the lease row reads -->
       <div id="helperLeaseRow" class="hidden border-t border-slate-100 pt-3">
         <p id="helperLeaseText" class="text-sm text-slate-600 leading-relaxed"></p>
+        <p id="helperActiveText" class="hidden text-sm text-slate-600 leading-relaxed"></p>
         <button id="btnTakeOverHelper" onclick="takeOverHelperLease()" class="hidden mt-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white font-bold text-xs shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">Use this computer instead</button>
       </div>
     </div>
@@ -2175,7 +2176,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.195 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.196 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -11760,6 +11761,7 @@ async function initAppSession(user) {
   await loadPostingQueue();
   syncQueuePoller();
   probeHelperVersionOnce();
+  claimActiveMachine396();
 }
 
 // ==============================================================================
@@ -19883,6 +19885,19 @@ function checkExtensionStatus() {
    -> AUTOLAUNCH_EXT_INSTANCE_ID). If the helper in this tab does
    not answer, the takeover button stays disabled: a computer
    whose helper isn't running can't take the lease.
+
+   ONE-MACHINE RULE (helper v2.1.196): the account also has
+   an ACTIVE instance (helper_active_instance on the same
+   row), and only it may claim: the database refuses lease
+   writes and queue claims from any other instance, old
+   helpers included. Active status follows the user, not
+   the poller: claimActiveMachine396 below writes THIS
+   tab's instance as active on genuine user presence only
+   (the app loading for the signed-in user, a click or a
+   keypress in the app), and only when it changes (plus a
+   timestamp refresh at most once an hour). The takeover
+   button stays as the explicit override and now stamps
+   the active columns in the same write.
    ===================================================================== */
 function helperLeaseState(row, localInstanceId, nowMs) {
     const id = row && typeof row.helper_lease_id === "string" ? row.helper_lease_id : "";
@@ -19945,11 +19960,12 @@ async function refreshHelperLease() {
         const localId = await requestLocalInstanceId();
         const { data, error } = await supabaseClient
             .from("user_settings")
-            .select("helper_lease_id, helper_lease_expires_at")
+            .select("helper_lease_id, helper_lease_expires_at, helper_active_instance, helper_active_at, helper_active_version")
             .eq("user_id", currentUser.id)
             .maybeSingle();
         if (error || !data) return; // lease unreadable: the lease line stays hidden
         renderHelperLease(helperLeaseState(data, localId, Date.now()), localId);
+        renderHelperActive396(data, localId);
     } catch (e) { /* best-effort — the lease line must never break the page */ }
 }
 
@@ -19962,7 +19978,14 @@ async function takeOverHelperLease() {
     try {
         const patch = {
             helper_lease_id: localId,
-            helper_lease_expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString()
+            helper_lease_expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+            // One-machine rule (helper v2.1.196): a takeover
+            // also makes this computer the ACTIVE one, in
+            // the same write: the database guard accepts a
+            // lease write only when it matches the active
+            // instance in the same row.
+            helper_active_instance: localId,
+            helper_active_at: new Date().toISOString()
         };
         const { data: upd, error } = await supabaseClient
             .from("user_settings")
@@ -19979,6 +20002,116 @@ async function takeOverHelperLease() {
     } catch (e) { /* the refresh below renders whatever the row really holds */ }
     await refreshHelperLease();
 }
+
+// One-machine rule display (helper v2.1.196): which
+// computer is the account's active one, in plain
+// terms. Display only — activation happens in
+// claimActiveMachine396 and the takeover above.
+function renderHelperActive396(row, localInstanceId) {
+    const el = document.getElementById("helperActiveText");
+    if (!el) return;
+    const wrap = document.getElementById("helperLeaseRow");
+    if (wrap) wrap.classList.remove("hidden");
+    el.classList.remove("hidden");
+    const id = row && typeof row.helper_active_instance === "string" ? row.helper_active_instance : "";
+    if (!id) {
+        el.innerText = "Active computer: not set yet. It is set automatically by whichever computer you use AutoLaunch on, and only that computer's helper can claim your queued posts.";
+        return;
+    }
+    const ver = row && typeof row.helper_active_version === "string" && row.helper_active_version
+        ? "helper " + row.helper_active_version : "helper version not recorded";
+    const atMs = row ? Date.parse(row.helper_active_at || "") : NaN;
+    const when = isFinite(atMs) ? new Date(atMs).toLocaleString() : "an unknown time";
+    let text = "Active computer: instance " + id.slice(0, 8) + ", " + ver + ", active since " + when + ". Only this computer can claim your queued posts; using AutoLaunch on another computer makes that one active instead.";
+    if (localInstanceId && id === localInstanceId) text += " This is this computer.";
+    el.innerText = text;
+}
+
+function requestLocalHelperVersion396(timeoutMs) {
+    return new Promise(function (resolve) {
+        let settled = false;
+        const finish = function (value) {
+            if (settled) return;
+            settled = true;
+            try { window.removeEventListener("message", onMsg); } catch (e) { /* ignore */ }
+            resolve(value);
+        };
+        const onMsg = function (event) {
+            if (event.source !== window) return;
+            if (event.origin !== window.location.origin) return;
+            const data = event.data;
+            if (!data || data.type !== "AUTOLAUNCH_EXT_PONG") return;
+            finish(typeof data.version === "string" && data.version ? data.version : null);
+        };
+        window.addEventListener("message", onMsg);
+        setTimeout(function () { finish(null); }, timeoutMs || 1200);
+        try {
+            window.postMessage({ type: "AUTOLAUNCH_EXT_PING" }, "*");
+        } catch (e) {
+            finish(null);
+        }
+    });
+}
+
+// One-machine rule activation (helper v2.1.196): last
+// USER activity wins. Called when the app loads for
+// the signed-in user and on clicks / keypresses in
+// the app (throttled to one attempt a minute); never
+// on a timer of its own and never by the helper's
+// background polling. Writes only when the active
+// instance changes (plus a stamp refresh at most
+// once an hour): steady state is free. If no helper
+// answers in this tab, nothing is written: a
+// computer whose helper is not running cannot
+// become the work computer.
+let activeMachine396LastTry = 0;
+async function claimActiveMachine396() {
+    if (!currentUser || typeof supabaseClient === "undefined") return;
+    const now = Date.now();
+    if (now - activeMachine396LastTry < 60 * 1000) return;
+    activeMachine396LastTry = now;
+    try {
+        const localId = await requestLocalInstanceId();
+        if (!localId) return;
+        const { data, error } = await supabaseClient
+            .from("user_settings")
+            .select("helper_active_instance, helper_active_at")
+            .eq("user_id", currentUser.id)
+            .maybeSingle();
+        if (error) return;
+        const stampMs = data ? Date.parse(data.helper_active_at || "") : NaN;
+        const mine = !!data && data.helper_active_instance === localId;
+        if (mine && isFinite(stampMs) && (now - stampMs) < 60 * 60 * 1000) return;
+        const version = await requestLocalHelperVersion396();
+        const patch = {
+            helper_active_instance: localId,
+            helper_active_at: new Date(now).toISOString()
+        };
+        if (version) patch.helper_active_version = version;
+        if (!mine) {
+            // Taking active status takes the lease in
+            // the same write, so the handover is
+            // atomic: the old holder's next cycle sees
+            // a foreign lease AND a foreign active
+            // instance, and stands down on both.
+            patch.helper_lease_id = localId;
+            patch.helper_lease_expires_at = new Date(now + 10 * 60 * 1000).toISOString();
+        }
+        const { data: upd, error: updErr } = await supabaseClient
+            .from("user_settings")
+            .update(patch)
+            .eq("user_id", currentUser.id)
+            .select("user_id");
+        if (updErr) return;
+        if (!upd || upd.length === 0) {
+            await supabaseClient
+                .from("user_settings")
+                .upsert(Object.assign({ user_id: currentUser.id }, patch), { onConflict: "user_id" });
+        }
+    } catch (e) { /* best-effort: activation must never break the page */ }
+}
+window.addEventListener("pointerdown", function () { claimActiveMachine396(); }, true);
+window.addEventListener("keydown", function () { claimActiveMachine396(); }, true);
 
 function showExtensionPage() {
   if (leaderGuard()) return;
