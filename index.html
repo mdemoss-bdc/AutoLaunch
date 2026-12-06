@@ -2175,7 +2175,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.192 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.193 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -15575,6 +15575,7 @@ function setAddVehicleStatus(msg) {
 // decode. A position-9 check-digit mismatch only warns — it never
 // blocks saving. vPIC failure is silent: the form stays manual.
 let addVehDecodedVin = "";
+let addVehDecodedSpecs = null;
 let addVehUserEdited = {};
 let addVehVinWired = false;
 
@@ -15613,6 +15614,7 @@ function addVehVinChanged(onBlur) {
   if (!vinEl) return;
   const v = vinEl.value.toUpperCase().replace(/\s+/g, "");
   if (v !== addVehDecodedVin) addVehUserEdited = {};
+  if (addVehDecodedSpecs && addVehDecodedSpecs.vin !== v) addVehDecodedSpecs = null;
   if (!/^[A-Z0-9]{11,17}$/.test(v) || v === addVehDecodedVin) return;
   if (!onBlur && v.length !== 17) return;
   if (v.length === 17) {
@@ -15644,6 +15646,17 @@ async function decodeAddVehVin(v) {
     const vinEl = document.getElementById("addVehVin");
     if (!vinEl || vinEl.value.toUpperCase().replace(/\s+/g, "") !== v) return;
     const row = (j && j.Results && j.Results[0]) || {};
+    // Stash the spec half of the decode for the save path
+    // (saveManualVehicle): engine size, fuel, drivetrain —
+    // the fields Jourdan's 2026-12-06 ask adds to listings.
+    addVehDecodedSpecs = {
+      vin: v,
+      driveRaw: row.DriveType || "",
+      fuelPrimary: row.FuelTypePrimary || "",
+      electrification: row.ElectrificationLevel || "",
+      dispL: row.DisplacementL || "",
+      cyl: row.EngineCylinders || ""
+    };
     const map = {
       addVehYear: row.ModelYear,
       addVehMake: row.Make,
@@ -15684,6 +15697,59 @@ function openAddVehicleModal() {
   setAddVehVinStatus("", "");
   wireAddVehVinDecode();
   document.getElementById("addVehicleModal").classList.remove("hidden");
+}
+
+// MANUAL-ADD SPEC LABELS (2026-12-06): the same
+// normalizations the scraper applies (luna-rebuild
+// /scraper.py: _normalize_fuel_label, _normalize_drivetrain,
+// _drivetrain_from_vpic), so a hand-added car carries the
+// same engine_specs + drivetrain payload a scraped car does
+// and posts identically. vPIC words only — nothing here
+// invents a value the decode did not state.
+function manualVinFuelLabel(fuelPrimary, electrification) {
+  const elec = String(electrification || "").toLowerCase();
+  if (elec.includes("plug-in") || elec.includes("phev")) return "Plug-in Hybrid";
+  if (elec.includes("hybrid")) return "Hybrid";
+  const s = String(fuelPrimary || "").toLowerCase();
+  if (!s) return null;
+  if (s.includes("plug-in") || s.includes("phev")) return "Plug-in Hybrid";
+  if (s.includes("hybrid")) return "Hybrid";
+  if (s.includes("diesel")) return "Diesel";
+  if (s.includes("flex") || s.includes("e85")) return "Flex Fuel";
+  if (s.includes("electric")) return "Electric";
+  if (s.includes("gasoline") || /\bgas\b/.test(s)) return "Gas";
+  return null;
+}
+
+function manualVinDrivetrainLabel(driveRaw, trimText, modelText) {
+  const norm = (raw) => {
+    const s = String(raw || "").toLowerCase();
+    if (!s) return null;
+    const awd = /\bawd\b|all[- ]wheel|4matic|quattro|xdrive|sh[- ]awd/.test(s);
+    const four = /\b4wd\b|\b4x4\b|four[- ]wheel|\b4[- ]wheel/.test(s);
+    const two = /\b2wd\b/.test(s);
+    if (awd && four) return null;
+    if (two && four) return null;
+    if (awd) return "AWD";
+    if (four) return "4WD";
+    if (/\bfwd\b|front[- ]wheel/.test(s)) return "FWD";
+    if (/\brwd\b|rear[- ]wheel/.test(s)) return "RWD";
+    return null;
+  };
+  const label = norm(driveRaw);
+  if (label === "4WD") {
+    // vPIC's 4WD is a bucket that also holds car-based AWD;
+    // an explicit token in the car's own trim refines it.
+    const t = norm(trimText);
+    if (t && t !== "4WD") return t;
+  }
+  if (label) return label;
+  if (String(driveRaw || "").trim().toLowerCase() !== "4x2") return null;
+  const t = norm(trimText);
+  if (t) return t;
+  const model = String(modelText || "").toLowerCase();
+  if (["santa cruz", "maverick", "ridgeline"].some(u => model.includes(u))) return "FWD";
+  return null;
 }
 
 async function saveManualVehicle() {
@@ -15767,6 +15833,29 @@ async function saveManualVehicle() {
       listing_url: null,
       source_key: null
     };
+    // VIN-DECODE SPECS (2026-12-06): when the form's VIN was
+    // decoded above, the saved car carries the same spec
+    // payload a scraped car does (engine size / fuel /
+    // drivetrain in vdp_features), so its posts print them
+    // identically. No decode for this VIN, no payload — the
+    // row saves exactly as before.
+    if (addVehDecodedSpecs && addVehDecodedSpecs.vin === vin) {
+      const vf = {};
+      const es = {};
+      const disp = parseFloat(addVehDecodedSpecs.dispL);
+      if (Number.isFinite(disp) && disp > 0.5 && disp < 10.5) es.disp_l = Math.round(disp * 10) / 10;
+      const cyl = parseInt(addVehDecodedSpecs.cyl, 10);
+      if (Number.isFinite(cyl) && cyl >= 2 && cyl <= 16) es.cyl = cyl;
+      const fuel = manualVinFuelLabel(addVehDecodedSpecs.fuelPrimary, addVehDecodedSpecs.electrification);
+      if (fuel) es.fuel = fuel;
+      if (Object.keys(es).length) vf.engine_specs = es;
+      const drive = manualVinDrivetrainLabel(addVehDecodedSpecs.driveRaw, get("addVehTrim"), get("addVehModel"));
+      if (drive) {
+        vf.drivetrain = drive;
+        if (addVehDecodedSpecs.driveRaw) vf.drivetrain_detail = addVehDecodedSpecs.driveRaw;
+      }
+      if (Object.keys(vf).length) row.vdp_features = vf;
+    }
     const { error } = await supabaseClient.from("scraped_inventory").insert(row);
     if (error) throw error;
     closeModal("addVehicleModal");
