@@ -2175,7 +2175,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.194 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.195 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -17436,6 +17436,22 @@ async function retryQueueItem(id) {
     // listing removal — an Automate feature, gated like the Remove button.
     const retryItem = postingQueue.find(i => String(i.id) === String(id));
     if (retryItem && retryItem.action === "delete" && !requireTier("auto_repost")) return;
+    // VACATION TEST LANE (Matthew, 2026-12-06): while vacation mode
+    // is on, a retry stamps the row manual_test so the helper may
+    // claim exactly that one job (helper 2.1.195+); every other row
+    // keeps waiting. Only ONE test job may be in line at a time: if
+    // a marked row is already pending or processing, say so and
+    // queue nothing. While vacation is off the stamp is written
+    // false, so it always reflects the latest manual queue action
+    // (and is inert to the helper while vacation stays off).
+    const vacationTestLane = !!vacationModeEnabled;
+    if (vacationTestLane) {
+        const busyTest = postingQueue.find(i => i && i.manual_test === true && String(i.id) !== String(id) && (i.status === "pending" || i.status === "processing"));
+        if (busyTest) {
+            showQueueRetryNote("Vacation test lane is busy: the marked test job has to finish before another retry can run.");
+            return;
+        }
+    }
     retryInFlightIds.add(id);
     hideQueueRetryNote();
     paintQueueRowPending(id);
@@ -17443,7 +17459,7 @@ async function retryQueueItem(id) {
     try {
         const { error } = await supabaseClient
             .from("auto_posting_queue")
-            .update({ status: "pending", error_message: null, executed_at: null })
+            .update({ status: "pending", error_message: null, executed_at: null, manual_test: vacationTestLane })
             .eq("id", id)
             .eq("user_id", currentUser.id)
             .eq("status", "failed");
