@@ -21278,6 +21278,37 @@ async function deleteProspect(id) {
   renderProspects();
 }
 
+// Quick add-a-note from the card (Matt, 2026-12-07): appends the
+// typed line to the prospect's notes (one note per line) and saves
+// through persistProspect, the same write path saveProspectForm
+// uses, with the record's other fields carried over unchanged.
+async function addProspectNote(id) {
+  const p = prospects.find(x => String(x.id) === String(id));
+  if (!p) return;
+  const input = document.querySelector(`[data-prospect-note-input="${String(id)}"]`);
+  const line = input ? input.value.trim() : "";
+  if (!line) { if (input) input.focus(); return; }
+  const existing = String(p.notes == null ? "" : p.notes).trim();
+  const payload = {
+    name: p.name || "",
+    city: p.city || null,
+    state: p.state || null,
+    email: p.email || null,
+    phone: p.phone || null,
+    vehicle_label: p.vehicle_label || null,
+    stage: p.stage || "new",
+    notes: existing ? existing + "\n" + line : line,
+    source: p.source || "manual"
+  };
+  try {
+    await persistProspect(payload, p.id);
+    await loadProspects();
+    renderProspects();
+  } catch (err) {
+    alert("Could not save that note: " + (err.message || err));
+  }
+}
+
 async function setProspectStage(id, stage) {
   const entry = prospects.find(x => String(x.id) === String(id));
   if (!entry || entry.stage === stage) return;
@@ -22216,6 +22247,26 @@ function prospectCardNotesHtml(p) {
   if (kept.length === lines.length) return prospectNotesListHtml(p.notes);
   return prospectNotesListHtml(kept.join("\n"));
 }
+// Card notes section (Matt, 2026-12-07, v2): the Notes structure
+// is ALWAYS on the card, filled or not, so the card reads like a
+// notebook page. The heading and the quick add-a-note row render
+// even when there are no notes yet; the bullets themselves come
+// from prospectCardNotesHtml, so the buyer-chat guard above still
+// decides what prints. Adding a note appends one line to the
+// prospect's notes field through persistProspect, the same save
+// path the Edit form uses.
+function prospectCardNotesSectionHtml(p) {
+  const pid = escapeHtml(String(p.id));
+  const listHtml = prospectCardNotesHtml(p);
+  return `<div class="mt-2">
+    <p class="text-[11px] font-black text-slate-400 uppercase tracking-wider">Notes</p>
+    ${listHtml || `<p class="mt-1 text-xs text-slate-400">No notes yet.</p>`}
+    <div class="mt-1.5 flex items-center gap-1.5">
+      <input data-prospect-note-input="${pid}" type="text" placeholder="Add a note" autocomplete="off" class="flex-1 min-w-0 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-[11px] text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600">
+      <button data-prospect-action="add-note" data-prospect-id="${pid}" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer shrink-0">Add</button>
+    </div>
+  </div>`;
+}
 
 function renderProspects() {
   const list = document.getElementById("prospectsList");
@@ -22344,8 +22395,8 @@ function renderProspects() {
       </div>
       <div data-prospect-body="${escapeHtml(String(p.id))}"${cardOpen ? "" : ` class="hidden"`}>
         <div class="mt-3 pt-3 border-t border-slate-100">
-          ${p.phone ? `<p class="text-xs text-slate-500 mt-0.5"><i class="fa-solid fa-phone text-slate-400 mr-1"></i>${escapeHtml(p.phone)}</p>` : ""}
-          ${prospectCardNotesHtml(p)}
+          ${p.phone ? `<p class="text-xs text-slate-500 mt-0.5"><i class="fa-solid fa-phone text-slate-400 mr-1"></i>${escapeHtml(p.phone)}</p>` : `<button data-prospect-action="edit" data-prospect-id="${escapeHtml(String(p.id))}" class="block text-left text-xs text-slate-400 hover:text-slate-600 mt-0.5 cursor-pointer"><i class="fa-solid fa-phone text-slate-300 mr-1"></i>Phone: tap to add</button>`}
+          ${prospectCardNotesSectionHtml(p)}
           ${(p.stage || "new") === "sold" ? `<p class="text-xs text-emerald-700 font-semibold mt-0.5">🏆 Sold${soldWhen ? " on " + escapeHtml(soldWhen) : ""}</p>` : ""}
           <div class="flex items-center gap-1.5 flex-wrap mt-2">
             <select data-prospect-stage="${escapeHtml(String(p.id))}" class="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-700 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600">${options}</select>
@@ -22384,6 +22435,7 @@ document.addEventListener("click", function (e) {
   const id = el.getAttribute("data-prospect-id");
   const act = el.getAttribute("data-prospect-action");
   if (act === "edit") openProspectForm(id);
+  else if (act === "add-note") addProspectNote(id);
   else if (act === "delete") deleteProspect(id);
   else if (act === "crm") openProspectCrm(id);
   else if (act === "draft") draftLucaReply(id, el);
@@ -24039,6 +24091,16 @@ document.addEventListener("change", function (e) {
   const el = e.target && e.target.closest ? e.target.closest("[data-prospect-stage]") : null;
   if (!el) return;
   setProspectStage(el.getAttribute("data-prospect-stage"), el.value);
+});
+
+// Enter inside a card's quick add-a-note input submits the note,
+// same as clicking its Add button.
+document.addEventListener("keydown", function (e) {
+  if (e.key !== "Enter") return;
+  const el = e.target && e.target.closest ? e.target.closest("[data-prospect-note-input]") : null;
+  if (!el) return;
+  e.preventDefault();
+  addProspectNote(el.getAttribute("data-prospect-note-input"));
 });
 
 function openProspectForm(entryId) {
