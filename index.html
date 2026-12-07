@@ -22190,6 +22190,32 @@ function prospectNotesListHtml(notes) {
     `<li class="flex gap-1.5"><span class="text-blue-500 shrink-0">•</span><span>${escapeHtml(line)}</span></li>`).join("");
   return `<ul class="mt-1.5 space-y-0.5 text-xs text-slate-600">${items}</ul>`;
 }
+// Card notes guard (Matt, 2026-12-07): the card shows the rep's
+// own notes only, never chat. A note line that matches one of the
+// prospect's stored inbound buyer messages is filtered out of the
+// DISPLAY only; stored notes are never altered here. Matching is
+// normalized (lowercase, non-alphanumerics collapsed to single
+// spaces, trimmed) and counts equality or containment either way;
+// lines and message bodies under 12 normalized chars never match.
+// With no stored buyer messages the notes render exactly as before.
+function prospectCardNotesHtml(p) {
+  const lines = prospectNotesLines(p.notes);
+  if (!lines.length) return "";
+  const norm = s => String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const bodies = (prospectMessages[p.id] || [])
+    .filter(m => isRealChatMessage(m) && prospectIntelIsBuyer(m))
+    .map(m => norm(m.body))
+    .filter(b => b.length >= 12);
+  if (!bodies.length) return prospectNotesListHtml(p.notes);
+  const kept = lines.filter(line => {
+    const n = norm(line);
+    if (n.length < 12) return true;
+    return !bodies.some(b => n === b || n.indexOf(b) !== -1 || b.indexOf(n) !== -1);
+  });
+  if (!kept.length) return "";
+  if (kept.length === lines.length) return prospectNotesListHtml(p.notes);
+  return prospectNotesListHtml(kept.join("\n"));
+}
 
 function renderProspects() {
   const list = document.getElementById("prospectsList");
@@ -22293,8 +22319,6 @@ function renderProspects() {
 
   list.innerHTML = visible.map(p => {
     const stage = prospectStage(p.stage || "new");
-    const where = [p.city, p.state].filter(Boolean).map(x => escapeHtml(x)).join(", ");
-    const contact = [where, p.email ? escapeHtml(p.email) : "", p.phone ? escapeHtml(p.phone) : ""].filter(Boolean).join(" • ");
     const options = prospectStageOptions(p.stage || "new").map(s =>
       `<option value="${s.key}" ${s.key === (p.stage || "new") ? "selected" : ""}>${s.label}</option>`).join("");
     const chat = prospectChats[p.id];
@@ -22320,8 +22344,8 @@ function renderProspects() {
       </div>
       <div data-prospect-body="${escapeHtml(String(p.id))}"${cardOpen ? "" : ` class="hidden"`}>
         <div class="mt-3 pt-3 border-t border-slate-100">
-          ${contact ? `<p class="text-xs text-slate-500 mt-0.5">${contact}</p>` : ""}
-          ${prospectNotesListHtml(p.notes)}
+          ${p.phone ? `<p class="text-xs text-slate-500 mt-0.5"><i class="fa-solid fa-phone text-slate-400 mr-1"></i>${escapeHtml(p.phone)}</p>` : ""}
+          ${prospectCardNotesHtml(p)}
           ${(p.stage || "new") === "sold" ? `<p class="text-xs text-emerald-700 font-semibold mt-0.5">🏆 Sold${soldWhen ? " on " + escapeHtml(soldWhen) : ""}</p>` : ""}
           <div class="flex items-center gap-1.5 flex-wrap mt-2">
             <select data-prospect-stage="${escapeHtml(String(p.id))}" class="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-700 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600">${options}</select>
