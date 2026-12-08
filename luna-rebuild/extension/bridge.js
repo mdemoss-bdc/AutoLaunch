@@ -69,7 +69,8 @@
                 {
                   type: "AUTOLAUNCH_EXT_PONG",
                   hasToken: !!(response && response.hasToken),
-                  version: (response && response.version) || null
+                  version: (response && response.version) || null,
+                  sessionExpired: !!(response && response.session_expired)
                 },
                 window.location.origin
               );
@@ -191,4 +192,30 @@
       // The user gets the new bridge on their next page load.
     }
   });
+// [SESS356-BRIDGE-BEGIN] — session self-healing
+  // pull path (v2.1.156, spec A2): the worker asks
+  // an open app tab for a fresh token by messaging
+  // the tab (AUTOLAUNCH_REQUEST_TOKEN). The bridge
+  // re-posts the request into its own window as
+  // AUTOLAUNCH_EXT_TOKEN_REQUEST and nothing else
+  // — it never sees or carries the token; the app
+  // answers through the ordinary AUTOLAUNCH_EXT_LOGIN
+  // handoff above, the one way a token ever enters
+  // the worker.
+  try {
+    chrome.runtime.onMessage.addListener((message) => {
+      if (!message || message.type !== "AUTOLAUNCH_REQUEST_TOKEN") return;
+      try {
+        window.postMessage(
+          { type: "AUTOLAUNCH_EXT_TOKEN_REQUEST", reqId: message.reqId || null },
+          window.location.origin
+        );
+      } catch (e) { /* page is gone — the worker's timeout governs */ }
+    });
+  } catch (e) {
+    // Extension context invalidated — the worker's
+    // request round times out and backs off; the
+    // user gets the new bridge on their next page load.
+  }
+  // [SESS356-BRIDGE-END]
 })();

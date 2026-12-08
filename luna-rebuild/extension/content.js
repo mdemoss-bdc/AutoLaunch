@@ -943,11 +943,128 @@
 //     without it), and never counts toward the Photos
 //     gate — a car with no dealer photos gains nothing
 //     from its card and fails the gate exactly as today.
+// 46. EDITOR ATTACH: INGEST DWELL + WATCHDOG TRUCE
+//     (v2.1.93 — Matthew, 2026-11-09): on 2026-11-08/09
+//     every edit-flow attach failed while listings posted
+//     fine. Two witnesses: one clip read counter 1 through
+//     the whole settle beat, was saved, and the reopened
+//     editor read 0; another sat visibly in the editor
+//     while its verdict timed out. Matthew's hand upload
+//     of the same file through the same editor stuck and
+//     played — the file, the editor, and the save are all
+//     fine; the helper was saving while Facebook was
+//     still ingesting the upload, and a save raced
+//     against ingest drops the clip. And the editor
+//     watchdog (120s) was shorter than the attempt's own
+//     size-scaled budget (151s+), so healthy attempts were
+//     crash-reported mid-poll while their bodies ran on
+//     detached. Three changes, attach flow only: (a) the
+//     watchdog rises to 560s, above the body's worst-case
+//     legitimate wait; (b) the settle beat becomes an
+//     INGEST DWELL — Save requires 20 consecutive ~1s
+//     samples with counter >= 1, the Remove-video control
+//     present, and no loading notice (decideAttachDwell),
+//     bounded at 150s, failing WITHOUT saving when the
+//     clip drops or the dwell never turns clean; (c) the
+//     verify phase gives the reopened editor's counter
+//     30s (was 10s) to read back. The create-flow attach
+//     is byte-untouched.
+// 47. EDITOR ATTACH: THE LONG LEASH (v2.1.94 — Matthew,
+//     2026-11-09): the 2.93 drain proved the dwell right
+//     and the attempt budget wrong. Of 23 re-queued
+//     attaches, the 4 whose ingest finished inside the
+//     budget completed end-to-end (2.6-4.7 MB alike); the
+//     rest — 1.9 MB clips included — all died on the
+//     SAME verdict: timeout, the full 139-172s spent
+//     without Facebook finishing the ingest. Size is
+//     exonerated; Facebook's ingest latency is simply
+//     bursty, and a save (or an exit) before it lands
+//     loses the clip — so the editor attempt now waits
+//     it out: editAttachBudgetMs gives the EDIT flow
+//     300s + 30s/MB capped at 900s (the create flow
+//     keeps reelProcessBudgetMs untouched), the editor
+//     watchdog rises to 1200s to stay above it, and the
+//     attempt poll records its observations (attach_poll)
+//     on change and every 30s, so the next slow ingest
+//     shows exactly which witness lagged instead of
+//     leaving a bare "timeout".
+// 48. THE WATCHDOG TRUCE, CORRECTED (v2.1.95 — Matthew,
+//     2026-11-09): the long leash collided with an older
+//     watchdog. Background slot reconciliation fails a
+//     "processing" row once it passes its stale limit —
+//     and attach_video was classed with price updates at
+//     8 minutes, a limit written when attaches ran ~3.
+//     A 2.1.94 attach running its legitimate ~10 minutes
+//     (PT10582, 2026-11-09) crossed it mid-flight and was
+//     orphan-failed under its own working editor. The
+//     fix is in background.js: attach_video now takes
+//     the generic 45-minute stale limit it shares with
+//     posts (two full editor incarnations worst-case
+//     ~42 min); price updates keep their 8 minutes.
+//     Nothing in the attach flow itself changed.
+// 49. EDITOR ATTACH: THE NO-TAKE WINDOW (v2.1.96 — Matthew,
+//     2026-11-10): the WT70017B proof under 2.95 recorded
+//     its attempt poll every ~30s for the full ~390s run —
+//     count 0, no Remove control, no loading notice, ever.
+//     The injected file never registered in the editor at
+//     all: a silent no-take, and no budget out-waits it.
+//     (TC70045A the same night attached start to finish —
+//     the build works when the injection takes.) The edit
+//     attempt now watches each injection through a 60s
+//     no-take window (decideAttachNoTake): if nothing has
+//     EVER attached when the window closes, the file is
+//     re-injected ONCE through the alternate mechanism
+//     (alternateAttachMech: cdp -> DataTransfer,
+//     DataTransfer -> cdp) inside the same attempt and
+//     the same budget, with attach_no_take /
+//     attach_reinject step notes recording the sequence.
+//     A second silent window ends the attempt on a
+//     distinct "no_take" verdict instead of "timeout" —
+//     fail fast, witness intact; decideReelVerify already
+//     retries only "rejected", so a no-take earns no
+//     third set. The same day's other suspected failure
+//     was re-proven by its own diag: GT26507B's scan FOUND
+//     its card (strict:1 via the title search assist,
+//     hidden tab and all) and died one step later — the
+//     opened menu carried no Edit entry
+//     (attach_edit_item_not_found). The scan is therefore
+//     untouched in this build; the menu step is the open
+//     defect. Dwell, budgets, watchdog, the posting flow,
+//     price updates and background.js are all unchanged.
+// 50. EDITOR ATTACH: THE MENU LADDER (v2.1.97 — Matthew,
+//     2026-11-10): the open defect note 49 named, proven
+//     twice from the jobs' own field_diag — GT26507B and
+//     FT60111A. In both, the scan FOUND the card (strict:1),
+//     the menu click worked, attach_menu_items recorded
+//     "Mark as pending | Mark as sold | See details |
+//     Report buyer" — and findEditMenuItem found no Edit
+//     entry, because the opened menu is a reduced variant
+//     (nothing to edit from that surface). openAttachEditor
+//     no longer fails on the first empty read: the decision
+//     (decideAttachMenuEscalation) walks bounded rungs —
+//     RE-READ the open menu for up to ~12s (menus can
+//     populate in stages), REOPEN ONCE (Escape, then the
+//     same click ladder), then a FALLBACK ENTRY: the
+//     stored listing-ID memory's editor URL when one is
+//     known for this car, else the card's own
+//     /marketplace/item/<id> link — each landing handed to
+//     the editor phase, whose identity gates (the price
+//     field must read back the POSTED price) stay the only
+//     authority; a landing the gate cannot verify fails
+//     attach_editor_fallback_unverified rather than
+//     proceeding on a guess. Only when every rung comes up
+//     empty does the old attach_edit_item_not_found fire,
+//     now carrying every rung's observed item list
+//     (attach_menu_rungs). The price update's identical
+//     first-read fail, the delete flow, the scan, and
+//     background.js are all unchanged.
 
-// 46. RICH DESCRIPTIONS (REBUILD ONLY — Matthew, 2026-11-10;
-//     unreleased: no version bump, no store build, no desk
-//     load — the version is assigned if and when this is
-//     promoted): the plain one-template description gains
+// 51. RICH DESCRIPTIONS (v2.1.98 — Matthew, 2026-11-10;
+//     promoted from the rebuild, commit bde99546, into
+//     this desk build at his direction — the desk
+//     lineage's notes 46-50 are the attach builds, so
+//     the feature takes note 51 in both files): the
+//     plain one-template description gains
 //     the rich emoji format competitor posters use — an
 //     emoji spec header, a one-line intro, a HIGHLIGHTS
 //     block (scraped claims, then factory packages), and
@@ -985,13 +1102,156 @@
 //     byte-for-byte with the worker's share builder and
 //     the app's share text, so the three description
 //     surfaces can never drift.
+// 53. PRICE-UPDATE COMMIT: TRUSTED INPUT (v2.1.100 —
+//     Matthew, 2026-11-12): the price editor set the
+//     field synthetically (native setter + input/change
+//     events) and clicked Save the same way. On the
+//     current editor variant that DISPLAYS the new price
+//     without Facebook's form state ever adopting it —
+//     proven twice on HT70070A (2026-11-11 under 2.98,
+//     2026-11-12 under 2.99, the second run watched):
+//     the post-save settle read showed the TO price both
+//     times while fresh Selling-page loads 25+ minutes
+//     later still showed the FROM price, and a hand edit
+//     of the same listing committed instantly. The whole
+//     price path was audited byte-identical back to
+//     2.1.91 (whose editor committed OW26668 live), so
+//     the variant moved, not the code. The editor now
+//     commits through the trusted CDP pipeline FIRST
+//     when the debugger session attaches: a real click
+//     into the identity-gated field, select-all +
+//     Backspace, Input.insertText of the digits (the
+//     rung-3 sequence, aimed at the already-located
+//     field — the ladder's own locator early-returns on
+//     edit pages), and the save click through the CDP
+//     mouse sequence. Attach refused or a read-back miss
+//     falls back to the EXACT pre-3.00 sequence (native
+//     setter, the escalation ladder, the realistic save
+//     click), so variants that commit synthetically keep
+//     their path. Nothing else moves: the identity gate,
+//     the settle, and the strike-aware grid verify are
+//     byte-identical, and only the verify can ever
+//     declare the edit applied — a commit that does not
+//     land still fails the job, now with a
+//     price_commit_path breadcrumb (cdp+cdp /
+//     synthetic+realistic) naming the path that ran.
+//     The path choice is the pure priceCommitPath in
+//     [PURE-PRICE-COMMIT] below.
+//
+// 54. §4E IDENTITY FOR PRICE + DELETE (v2.1.130 —
+//     Matthew, 2026-11-16; failure-recovery spec §4E,
+//     decided 2026-11-15): identity is the car's VIN
+//     or stock number, never the price it happens to
+//     show. PRICE: the editor gate no longer demands
+//     the field read back the FROM price — that gate
+//     false-failed every listing whose price had
+//     already moved (the Crosstrek, the Sentra,
+//     FT60541A). The editor must now prove it is THIS
+//     car — the VIN or stock number in the listing's
+//     own description text (listingIdentityInText) —
+//     and then takes the TO price whatever the field
+//     currently reads. No readable identity aborts
+//     (price_identity_unreadable) unless the editor
+//     was reached through the VIN's own listing-
+//     address memory; a proven DIFFERENT car aborts
+//     as price_update_wrong_listing, as before. The
+//     listing phase runs the search assist
+//     stock-first (the spec's locator order: memory
+//     → stock → title → settled scan) and narrows
+//     twin ambiguity by the memory ID before
+//     failing. The verify keeps its strict fast path
+//     and gains an identity verdict behind it: this
+//     car's own card (memory ID, or the unique title
+//     card under the stock render) reading the TO
+//     price settles success even when a twin keeps
+//     the FROM count non-zero. DELETE: the strict
+//     title+price match is now a fast path, not the
+//     identity — when it does not return exactly one
+//     card, deleteIdentityResolve aims by the memory
+//     ID or by a unique title card under the stock-
+//     filtered render (the Nautilus case: price
+//     moved, one car, delete it); the goal-achieved
+//     branch is untouched, and a job with no price,
+//     VIN, stock or memory still deletes nothing.
+//     The guardrail survives both flows: identity
+//     unreadable and no saved address means fail
+//     safe, change nothing.
+//
+// 55. CUSTOM PHOTOS LEAD (v2.1.131 — Matthew,
+//     2026-11-16): photoUrls() emits the rep's own
+//     custom_photo_urls FIRST, ahead of the dealer
+//     feed's photos. A dealer's feed often carries
+//     only factory stock art (e.g. /assets/stock/
+//     renders) — usable, but not the actual vehicle.
+//     When the rep has added real photos, the first
+//     one becomes the listing's cover and the real
+//     photos lead; dealer photos follow in their
+//     original order. Dedupe and the 20-photo cap
+//     are unchanged, and cars without custom photos
+//     produce the exact list they did before.
 
 
 (async function () {
   const stored = await chrome.storage.local.get([
-    "current_posting_job", "autolaunch_confirm_mode"
+    "current_posting_job", "autolaunch_confirm_mode", "al_sweep390_job"
   ]);
   const job = stored.current_posting_job;
+  // [RECONCILE-336-HOOK-BEGIN] — reconciliation sweep
+  // (v2.1.136, header note 86): a sweep job carries no
+  // car, so it is routed BEFORE the car guard below and
+  // runs entirely inside runReconcileSweep336 (this
+  // file) — scroll, open, read; never a click on any
+  // control, never a stamp touched.
+  if (job && job.action === "reconcile") {
+    await runReconcileSweep336(job);
+    return;
+  }
+  // [RECONCILE-336-HOOK-END]
+  // [VERIFY-342-HOOK-BEGIN] — verify_listing
+  // (v2.1.142, header note 92): Luna Repairs' read-only
+  // ground-truth job carries a car identity but no
+  // posting intent, so it routes beside reconcile,
+  // before the car guard below, and runs entirely
+  // inside runVerifyListing342 — locate, VIN-confirm,
+  // read; never a click on any control.
+  if (job && job.action === "verify_listing") {
+    await runVerifyListing342(job);
+    return;
+  }
+  // [VERIFY-342-HOOK-END]
+  // [SWEEP-390-HOOK-BEGIN] — Marketplace reconciliation
+  // sweep (v2.1.190, header note 99): the worker arms a
+  // sweep by writing al_sweep390_job — never the job
+  // slot, because a sweep is not a queue job and must
+  // never hold one — and this tab's incarnations run it
+  // phase by phase. Read-only: walk, read, report.
+  if (stored.al_sweep390_job && stored.al_sweep390_job.token) {
+    await runMarketplaceSweep390(stored.al_sweep390_job);
+    return;
+  }
+  // [SWEEP-390-HOOK-END]
+  // [LOCATOR-354-HOOK-BEGIN] — the fallback locator's
+  // read steps (v2.1.154, header note 94): a locator
+  // state in "read" phase owns this incarnation — read
+  // the candidate's VIN, advance, and when the outcome
+  // is filed navigate back to Selling, where the owning
+  // flow's own hook consumes it. A filed outcome caught
+  // off the Selling/edit surfaces (the tab was left on
+  // a candidate page) routes home so the flow's routing
+  // can proceed. Delete and price jobs only; verify
+  // keeps its own runner.
+  if (job && (job.action === "delete" || job.action === "update_price")) {
+    const loc354 = await locator354StateFor(job);
+    if (loc354 && loc354.phase === "read") {
+      if (await runLocator354Read(loc354, job)) return;
+    } else if (loc354 && loc354.phase === "done" &&
+        !/facebook\.com\/marketplace\/you\/(selling|dashboard)/.test(window.location.href) &&
+        !/facebook\.com\/(marketplace\/edit|edit\/listing)/.test(window.location.href)) {
+      try { window.location.href = "https://www.facebook.com/marketplace/you/selling"; } catch (e) {}
+      return;
+    }
+  }
+  // [LOCATOR-354-HOOK-END]
   if (!job || !job.car) return;
 
   const { queueId, car } = job;
@@ -1004,6 +1264,14 @@
   // post on a missing identity.
   const dealershipName = typeof job.dealershipName === "string" ? job.dealershipName.trim() : "";
   const dealershipAddress = typeof job.dealershipAddress === "string" ? job.dealershipAddress.trim() : "";
+  // Listing-ID presence for the menu ladder (v2.1.97,
+  // header note 50): unpacked beside listingMemory (line
+  // ~1119) but consumed up here — const hoisting (TDZ)
+  // would throw if the ladder read listingMemory across
+  // its declaration, so the boolean is bound early from
+  // the job payload directly.
+  const hasListingId = !!(job.listingMemory &&
+    typeof job.listingMemory.listingId === "string" && job.listingMemory.listingId);
 
   // Rep contact pair (v2.1.90, header note 45): the worker
   // reads user_settings.rep_display_name / rep_phone at claim
@@ -1013,6 +1281,10 @@
   // present; blank is the pre-feature behavior.
   const repName = typeof job.repName === "string" ? job.repName.trim() : "";
   const repPhone = typeof job.repPhone === "string" ? job.repPhone.trim() : "";
+  // WHY BUY bullets (v2.1.194, JT format): the worker reads
+  // user_settings.why_buy_bullets at claim time and carries
+  // them on the job payload, exactly like the rep pair above.
+  const whyBuyBullets = Array.isArray(job.whyBuyBullets) ? job.whyBuyBullets : [];
 
   // Stock-number preference (v2.1.43): the worker reads
   // user_settings.include_stock at claim time and carries it on the
@@ -1020,7 +1292,7 @@
   // buildDescription adds a "Stock #:" line under the VIN; off (or
   // absent on an older job), the description is unchanged.
   const includeStock = job.includeStock === true;
-  // Rich descriptions (REBUILD, header note 46): the
+  // Rich descriptions (v2.1.98, header note 51): the
   // account switch, carried exactly like include_stock.
   const richDesc = job.richDesc === true;
 
@@ -1042,6 +1314,26 @@
   // cards existed) the photo set is exactly the dealer set.
   const reelCardUrl = (job.reel && typeof job.reel.cardUrl === "string" &&
     job.reel.cardUrl.trim()) ? job.reel.cardUrl.trim() : "";
+
+  // Ready-only gate (v2.1.118, background note 69): the
+  // worker marks a flagged job whose poster reel rides
+  // with job.reelGate; this fill enforces the same rule —
+  // the clip must verifiably land or the post never
+  // submits. Ungated jobs never read the flag.
+  const reelGate = job.reelGate === true && !!job.reel &&
+    job.reel.source === "poster";
+
+  // Post-with-video (v2.1.148, header note 95): the
+  // worker staged this job's media and suppressed the
+  // introVideo slot — the create flow below feeds the
+  // staged photos + reel through the composer's own
+  // controls and waits out the video gate before the
+  // step walk. Absent = the flow is exactly .147's.
+  // [PWV348-UNPACK-BEGIN]
+  const pwv348 = (job.postWithVideo && job.postWithVideo.staged === true &&
+    job.reel) ? job.postWithVideo : null;
+  let pwv348PhotosDone = false;
+  // [PWV348-UNPACK-END]
 
   // Share details text (v2.1.56, header note 30): the worker
   // carries the queue row's share_text on share jobs, and the
@@ -1065,6 +1357,18 @@
   const attachReel = (job.attachReel && typeof job.attachReel.url === "string" &&
     job.attachReel.url) ? job.attachReel : null;
 
+  // Listing-ID memory (2.91 build, Design A): the worker
+  // resolved the stored Facebook listing ID for this car at
+  // claim time and carried it on update_price / attach_video
+  // jobs. When an editor-URL pattern rides along, the
+  // listing phases may navigate straight to the editor
+  // instead of scanning the Selling list. Absent (never
+  // harvested, or cleared after a failed attempt) the job
+  // runs exactly as before.
+  const listingMemory = (job.listingMemory &&
+    typeof job.listingMemory.listingId === "string" && job.listingMemory.listingId)
+    ? job.listingMemory : null;
+
   // ---- job routing (v2.1.4, header notes 14–15) -----------------------
   // This script is injected on BOTH the create pages and the selling
   // page now. A delete job runs only on the selling page; a post job
@@ -1081,8 +1385,15 @@
   // listing edit page (v2.1.62): the ⋯ menu's Edit entry may
   // navigate, and the stored job's phase marker carries the
   // flow across. Anywhere else is not this job's room.
+  // 3.21 (background note 72): ONE more room — a gate-chain
+  // attach mid-listing-check belongs on the live listing
+  // page (/marketplace/item/<id>), where its verdict is read.
   if ((jobAction === "update_price" || jobAction === "attach_video") &&
-      !/facebook\.com\/marketplace\/(you\/(selling|dashboard)|edit)/.test(pageUrl)) return;
+      !/facebook\.com\/marketplace\/(you\/(selling|dashboard)|edit)/.test(pageUrl) &&
+      !(jobAction === "attach_video" && job.gateChain === true &&
+        job.attachVideo && job.attachVideo.listingCheck === "pending" &&
+        (/facebook\.com\/marketplace\/item\//.test(pageUrl) ||
+         !!job.attachVideo.listingId))) return;
   // A post job normally lives only on the create pages — EXCEPT a
   // job in post-publish verification (v2.1.7, header note 18): its
   // tab was navigated to the Selling page to settle posted-vs-not
@@ -1162,22 +1473,128 @@
   // fail(bannerText) or fail(bannerText, storedReason) — the stored
   // reason defaults to the banner text, but machine-readable reasons
   // (fields_unfilled:…) can differ from the human wording.
-  const fail = async (bannerText, storedReason) => {
+  const fail = async (bannerText, storedReason, failDetail) => {
+    // Listing-memory editor fallback (2.91 build, Design A):
+    // a job that reached the editor via the stored listing
+    // ID and failed THERE is not failed yet — the memory is
+    // cleared and the flow restarts at the listing phase,
+    // once. Scoped to the editor phase exactly (the stage
+    // marker still reads "edit"); listing and verify
+    // failures, and every non-memory job, fall through to
+    // the ordinary failure below, unchanged.
+    if (await tryListingMemoryFallback()) return;
+    // [PRICE-RECOVERY-338-HOOK-BEGIN] — escalation ladder
+    // (v2.1.138, header note 88): a final-attempt price
+    // failure with the old price proven live converts to
+    // the VIN-verified delete + fresh repost instead of
+    // failing. Inert for every other job, every non-final
+    // failure, and every failure without identity-grade
+    // proof of the old price.
+    if (await tryPriceEscalation338(bannerText)) return;
+    // [PRICE-RECOVERY-338-HOOK-END]
     await cdpDetach(); // a trusted-input session never outlives its job
+    // [PWV350-BANNER-BEGIN] — the finish banner follows
+    // the real settle outcome (v2.1.150). A pwv gate
+    // abort's projected settle rides the job record
+    // (gateSettle350, written at claim from the row's
+    // abort count via the worker's own settle rule): a
+    // re-hold says held-and-retry, a final retry says
+    // FAILED. Every other stop keeps its exact sentence.
+    const gateAbort350 = job && job.pwvGate348 === true &&
+      typeof storedReason === "string" &&
+      storedReason.indexOf("reel_gate_abort") === 0;
+    // [DELETE-BANNER-354-BEGIN] — the delete path
+    // joins the banner-truth rule (v2.1.154, header
+    // note 94): a delete whose row the worker will
+    // settle back to pending (env-deferred, or the one
+    // list_never_grew retry) is NOT a failure, and the
+    // banner says so — on 2026-11-18 a delete that had
+    // deferred announced "marked FAILED" and the owner
+    // went hunting for a failure that never happened.
+    // The projection is the pure decider over the facts
+    // held here: a corroborated starvation note in this
+    // run's own diagnostics, the stored reason, and the
+    // worker's retry eligibility projected at claim
+    // time (deleteSettle354). Every other action keeps
+    // its exact sentence.
+    const deleteBanner354 = jobAction === "delete"
+      ? decideDeleteBanner354({
+          starved: jobDiags.some(d => d && d.field === "env_starvation" &&
+            typeof d.note === "string" && d.note.indexOf("env_starved:") === 0),
+          reason: typeof storedReason === "string" ? storedReason : "",
+          neverGrewRetry: !!(job && job.deleteSettle354 === "retry")
+        })
+      : null;
+    // [DELETE-BANNER-354-END]
+    const stopSuffix350 = jobAction === "attach_video"
+      ? " The listing itself is live — only the video attach was marked FAILED in your queue."
+      : deleteBanner354
+        ? deleteBanner354.suffix
+        : gateAbort350
+          ? (job.gateSettle350 === "failed"
+            ? " This car was marked FAILED in your queue, not posted."
+            : " The car stays held and will retry (post-with-video rule).")
+          : " This car was marked FAILED in your queue, not posted.";
     say("Stopped — " + (carBannerLabel ? carBannerLabel + " — " : "") +
-      bannerText + (jobAction === "attach_video"
-        ? " The listing itself is live — only the video attach was marked FAILED in your queue."
-        : " This car was marked FAILED in your queue, not posted."), "#b91c1c");
+      bannerText + stopSuffix350, "#b91c1c");
+    // [PWV350-BANNER-END]
     // The per-field forensic records ride THIS message (v3.1): the
     // worker writes them into the queue row's error_message, where
     // they can be read from the database. jobDiags is declared with
     // the ladder state below and filled by recordFieldDiagnostic —
     // fail() only ever runs after those declarations execute.
+    // Cross-phase records (2.91 build): breadcrumbs an earlier
+    // incarnation of THIS job stashed on the stored job (the
+    // price editor's save evidence) ride in front, de-duplicated
+    // against this incarnation's own array — a failure that
+    // surfaces in the verify phase must not lose what the
+    // editor phase already proved.
+    const crossDiags = Array.isArray(job.crossPhaseDiags) ? job.crossPhaseDiags : [];
+    const ownKeys = new Set(jobDiags.map(d =>
+      [d && d.field, d && d.note, d && d.readBack].join("|")));
+    const mergedDiags = crossDiags.filter(d => d &&
+      !ownKeys.has([d.field, d.note, d.readBack].join("|")))
+      .concat(jobDiags.slice());
+    // [PRICE-DIAG-391-BEGIN] — when a caller supplies
+    // the failure detail (the price/attach editor flows
+    // always do), it rides the diags as its own record —
+    // banner (the specific reason) + stage + detail — so
+    // a price failure whose incarnation recorded no step
+    // notes can no longer land with an EMPTY
+    // error_message (PT10576 / FT70002B, 2026-12-04).
+    const failDiag391 = (typeof failDetail === "string" && failDetail)
+      ? [{ field: typeof storedReason === "string" ? storedReason : "fail",
+           element: null, rungsAttempted: [], readBack: "",
+           expected: null, cdpError: null,
+           note: String(bannerText || "").slice(0, 160),
+           detail: failDetail.slice(0, 200) }]
+      : [];
+    const mergedDiags391 = failDiag391.concat(mergedDiags);
+    // [PRICE-DIAG-391-END]
     await report("AUTOLAUNCH_JOB_FAILED", {
       reason: storedReason || bannerText,
-      diags: jobDiags.slice()
+      diags: mergedDiags391
     });
   };
+  // [PWV380-DEFERFN-BEGIN] — the fronting
+  // deferral's content side (v2.1.180): the idle
+  // gate closed at the video step, so this post
+  // does not run now. This is NOT a failure — no
+  // fail(), no banner of failure, no stored
+  // reason. A calm note on the tab, the CDP
+  // session ends with the job as always, and a
+  // dedicated report lets the worker settle the
+  // row back to pending untouched (status-only:
+  // no abort counter, no hold text, no error).
+  const deferFront380 = async (outcome380) => {
+    await cdpDetach();
+    say("Postponed — " + (carBannerLabel ? carBannerLabel + " — " : "") +
+      "you're working at this desk, so the video post waits. It runs on its own when the desk is idle or you're on Facebook.", "#b45309");
+    await report("AUTOLAUNCH_JOB_DEFERRED380", {
+      policy: (outcome380 && outcome380.frontPolicy380) || null
+    });
+  };
+  // [PWV380-DEFERFN-END]
   const failUnfilled = async names => {
     await fail(
       "could not fill: " + names.join(", ") + ".",
@@ -1659,6 +2076,92 @@
     return { live, shells };
   }
   // [PURE-DELETE-END]
+  // [PURE-DELETE-CHAIN-398-BEGIN] — extracted and unit-
+  // exercised by the test harness; keep free of
+  // DOM/chrome references (plain values in, a plain list
+  // out; normText is the one shared helper, as in the
+  // [PURE-DELETE] block above). The delete flows' search
+  // chain (v2.1.198, header note 104): the order the
+  // Selling list's own search is asked to render the
+  // target card — (1) the stock number the listing was
+  // POSTED under (scraped_inventory.marketplace_posted_
+  // stock, stamped at post time), (2) the car's CURRENT
+  // stock number, (3) the VIN (every listing description
+  // carries a "VIN: <vin>" line, and the list search
+  // matches description text), (4) the title, exactly the
+  // fallback the pre-2.1.198 assist ended with. Dealers
+  // renumber cars after posting (2026-12-08: a Grand
+  // Highlander posted as TTP1956, renumbered PFB6044 —
+  // the current-stock search rendered nothing for it).
+  // The posted rung is offered ONLY when it differs from
+  // the current stock: when the two agree, the stock rung
+  // already asks that question, and the scan keeps
+  // reporting via "stock" — the common path (stock never
+  // changed) is the pre-2.1.198 chain, unchanged. Empty
+  // values are skipped and a value already asked (the
+  // title can equal the stock string) is never asked
+  // twice. The chain only decides which searches run;
+  // the identity rules downstream (title match required,
+  // price never compared, ambiguity refuses) are
+  // untouched.
+  function deleteSearchChain398(f) {
+    const o = f || {};
+    const stock = o.stock != null ? String(o.stock).trim() : "";
+    const posted = o.posted != null ? String(o.posted).trim() : "";
+    const out = [];
+    const seen = new Set();
+    const push = (via, q) => {
+      const query = q != null ? String(q).trim() : "";
+      if (!query) return;
+      const key = normText(query);
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ via, query });
+    };
+    if (posted && normText(posted) !== normText(stock)) push("posted", posted);
+    push("stock", o.stock);
+    push("vin", o.vin);
+    push("title", o.title);
+    return out;
+  }
+  // [PURE-DELETE-CHAIN-398-END]
+  // [PURE-DELETE-367-BEGIN] — extracted and unit-exercised by
+  // the test harness; keep free of DOM/chrome references
+  // (plain values in, a plain verdict out). The delayed
+  // delete proof's verdict (v2.1.167): "still present" may
+  // only be declared on an identity-grade match — a strict
+  // (title + exact price) card for THIS car. Title-only
+  // cards prove a SAME-TITLE car is listed, not that this
+  // car is: when a twin is live (same year/make/model, a
+  // different car), the title scan finds the twin forever
+  // and a successful delete could never prove itself —
+  // PT10534, 2026-11-20: the proof read strict:0 title:1
+  // on check 2/2 and failed a delete Facebook's own
+  // Selling page showed complete (only the twin FT60269A
+  // remained). The table:
+  //   strict > 0            -> "present" (the fail-safe is
+  //                            unchanged: identity-grade
+  //                            presence still fails the
+  //                            delete as not removed)
+  //   strict = 0, title > 0 -> "twin" on the final check:
+  //                            the delete succeeded; the
+  //                            title-only card is a twin,
+  //                            noted in the proof's diag
+  //   strict = 0, title = 0 -> "absent": deleted
+  // Before the final check, "present" and "twin" both
+  // read "recheck" — the patient second fresh load still
+  // runs, so a card that merely rendered late gets its
+  // chance to be caught by the identity scan before any
+  // verdict is declared.
+  function delayedProofVerdict367(strictCount, titleCount, tries) {
+    const strict = Number(strictCount) || 0;
+    const title = Number(titleCount) || 0;
+    const check = Number(tries) || 0;
+    if (strict > 0) return check < 2 ? "recheck" : "present";
+    if (title > 0) return check < 2 ? "recheck" : "twin";
+    return "absent";
+  }
+  // [PURE-DELETE-367-END]
 
   // ---- React-safe value setting -----------------------------------------
   function nativeSetValue(el, value) {
@@ -2328,6 +2831,33 @@
     return true;
   }
 
+  // [PRICE-COMMIT-CDP-BEGIN]
+  // Trusted set of the editor's price field (v2.1.100,
+  // header note 53): a CDP click into the field the
+  // identity gate already proved, select-all + Backspace
+  // through the trusted key pipeline, then
+  // Input.insertText with the bare digits — the rung-3
+  // sequence, aimed at an element this flow already
+  // located (escalatedRefill's rungs re-locate through
+  // findAnyField, which early-returns on edit pages, so
+  // the ladder cannot be reused for this field). Resolves
+  // true when the trusted sequence ran end to end; the
+  // caller reads the field back and decides. An attach
+  // refusal resolves false — cdpEnsure has already filed
+  // the reason on the named attempts record.
+  async function cdpPriceFieldType(el, digits) {
+    if (!el || !digits) return false;
+    if (!(await cdpEnsure("Price"))) return false;
+    await cdpClickEl(el);
+    await sleep(250);
+    await cdpRequest(buildCdpKey("a", "KeyA", { modifiers: 2 })); // Ctrl+A
+    await cdpRequest(buildCdpKey("Backspace", "Backspace"));
+    await cdpRequest(buildCdpInsertText(digits));
+    await sleep(400);
+    return true;
+  }
+  // [PRICE-COMMIT-CDP-END]
+
   // ---- ladder driver + diagnostics ---------------------------------------
   function recordFieldDiagnostic(field, readBack, note) {
     if (diagRecorded.has(field.name)) return;
@@ -2393,6 +2923,11 @@
         { type: "AUTOLAUNCH_FIELD_DIAG", queueId, diag: entry },
         () => { void chrome.runtime.lastError; });
     } catch (e) { /* the console + job-payload records above still stand */ }
+    // The entry itself (2.91 build): a caller spanning a page
+    // navigation (the price editor's save breadcrumbs) can
+    // stash the record on the stored job so it survives into
+    // a later incarnation's failure report.
+    return entry;
   }
 
   // ---- informational-modal swatter (v2.1.6, header note 17) ----------
@@ -2919,7 +3454,7 @@
   // Same project URL + publishable key the background worker uses; the
   // photo-proxy is an Edge Function on that project that streams dealer
   // photos back with CORS * (built for the web app, reused here).
-  const PHOTO_PROXY_URL = "https://tdsipiltwajwhzgjsupx.supabase.co/functions/v1/photo-proxy";
+  const PHOTO_PROXY_URL = "https://api.autolaunch.org/functions/v1/photo-proxy";
   const SUPABASE_ANON_KEY = "sb_publishable_hkEU-TniEPk-ShSxBZQ-kQ_zGrDUC8w";
 
   function base64ToBlob(base64, contentType) {
@@ -3014,14 +3549,15 @@
 
   function photoUrls() {
     const urls = [];
+    // 3.31 (header note 55): the rep's own photos lead the listing.
+    if (Array.isArray(car.custom_photo_urls)) {
+      car.custom_photo_urls.forEach(u => { if (typeof u === "string" && u.startsWith("http")) urls.push(u); });
+    }
     if (car.image_url) urls.push(car.image_url);
     for (const key of ["photos", "images", "image_urls", "photo_urls"]) {
       if (Array.isArray(car[key])) {
         car[key].forEach(u => { if (typeof u === "string" && u.startsWith("http")) urls.push(u); });
       }
-    }
-    if (Array.isArray(car.custom_photo_urls)) {
-      car.custom_photo_urls.forEach(u => { if (typeof u === "string" && u.startsWith("http")) urls.push(u); });
     }
     // Matthew's target: up to 20 photos per listing — Facebook's
     // ceiling, and what the scraper already stores (raised from 12
@@ -3071,6 +3607,20 @@
   }
 
   async function attachPhotos(urls) {
+    // [PWV348-PHOTOS] (v2.1.148, note 95): the staged
+    // batch, when this call is the job's dealer set.
+    const pwvRes348 = await tryAttachPhotosStaged348(urls);
+    if (pwvRes348) return pwvRes348;
+    // [PWV351-CLASSIC-HANDOFF-BEGIN] — the staged
+    // fallback cleared the grid and handed the photo
+    // step to the classic path: mark the stage on the
+    // diag so the handoff is observable (v2.1.151).
+    if (pwv351FallbackStage === "classic-pending") {
+      pwv351FallbackStage = "classic-running";
+      recordStepNote("pwv348_photos",
+        "pwv351 fallback stage 3/classic-start: the classic photo path is running");
+    }
+    // [PWV351-CLASSIC-HANDOFF-END]
     const input = document.querySelector('input[type="file"][accept*="image"], input[type="file"]');
     if (!input) return { ok: false, reason: "photo_input_not_found" };
     const before = photoPreviewCount();
@@ -3246,6 +3796,48 @@
     return parts.join(" ");
   }
   // [PURE-INTRO-VIDEO-END]
+
+  // [GATE318-PURE-BEGIN]
+  // [PURE-REEL-GATE-C-BEGIN] — extracted and unit-exercised
+  // by the test harness; keep these free of DOM/chrome
+  // references.
+  // decideReelGateContinue (v2.1.118, background note 69):
+  // the ready-only gate's read of the UNCHANGED create-flow
+  // attach outcome, for a gated poster job. verified
+  // proceeds. A named skip (download failed / empty / too
+  // long / input not found) aborts — for a flagged car a
+  // clip that cannot be included is never a bare post. An
+  // attempt history whose LAST verdict is "timeout" with
+  // the clip demonstrably registered (everAttached)
+  // proceeds on deferral: the form itself refuses to
+  // advance while the loading notice is up, and the
+  // binding pre-Publish verdict decides. A last verdict of
+  // "rejected", a no-input attempt, or an outcome in which
+  // nothing ever registered aborts as no_register.
+  function decideReelGateContinue(outcome) {
+    const o = outcome || {};
+    if (o.verified === true) return { proceed: true, stage: "verified" };
+    if (typeof o.skip === "string" && o.skip) {
+      return { proceed: false, stage: o.skip };
+    }
+    const log = Array.isArray(o.attemptLog) ? o.attemptLog : [];
+    const last = log.length ? log[log.length - 1] : null;
+    if (last && last.verdict === "timeout" && o.everAttached === true) {
+      return { proceed: true, stage: "ingest_deferred" };
+    }
+    if (last && last.verdict === "rejected") {
+      return { proceed: false, stage: "rejected" };
+    }
+    if (last && last.verdict === "no_input") {
+      return { proceed: false, stage: "reel_input_not_found" };
+    }
+    if (o.attempted !== true) {
+      return { proceed: false, stage: "not_attempted" };
+    }
+    return { proceed: false, stage: "no_register" };
+  }
+  // [PURE-REEL-GATE-C-END]
+  // [GATE318-PURE-END]
 
   // [PURE-LIVENESS-BEGIN] — extracted and unit-exercised by
   // the test harness; keep these free of DOM/chrome references.
@@ -3439,6 +4031,1760 @@
     recordStepNote("ReelTrace", name, `videos:${count}`, String(count));
   }
 
+  // [REEL320-BEGIN]
+  // Create-flow attach cascade (v2.1.120, background
+  // note 71): the diagnosis + live census of Nov 14 —
+  // in-page DataTransfer injection for VIDEO went
+  // 0-for-3 on real composers while native-pipeline
+  // delivery went 2-for-2 on two accounts, flipping
+  // the Videos counter instantly. The create attempt
+  // is now a cascade over every plausible video
+  // input: per candidate, one QUICK DataTransfer set
+  // (tile-armed, input + change events), then the
+  // trusted CDP set on the same candidate; anything
+  // that registers hands over to the classic
+  // processing poll. The gate's no_register is only
+  // earned when the whole cascade runs silent.
+
+  // [PURE-REEL-CASCADE-BEGIN] — extracted and
+  // unit-exercised by the test harness; keep these
+  // free of DOM/chrome references (values in,
+  // values out).
+  // Candidate strength, strongest first: the accept
+  // names video; the input is tied to an "Add video"
+  // tile (the census's dedicated slot: "Add video or
+  // drag and drop", its own hidden input beside the
+  // Photos input); the accept names a video codec
+  // extension; a video-labelled ancestor. 0 = not a
+  // video candidate at all.
+  function videoCandidateTier(accept, labels) {
+    const a = String(accept || "").toLowerCase();
+    if (a.includes("video")) return 1;
+    const labs = Array.isArray(labels) ? labels : [];
+    for (const lab of labs) {
+      if (/add video/i.test(String(lab || ""))) return 2;
+    }
+    if (a.includes("mp4") || a.includes("quicktime") ||
+        a.includes("webm")) return 3;
+    for (const lab of labs) {
+      if (/video/i.test(String(lab || ""))) return 4;
+    }
+    return 0;
+  }
+  // The cascade conductor: steps is the ordered
+  // record of what has been tried ({mech, cand,
+  // result}); the answer is the next step, "poll"
+  // once anything has registered, or "exhausted"
+  // when every candidate has seen both mechanisms.
+  // Per candidate the order is DataTransfer first
+  // (one quick set), then CDP on the SAME candidate
+  // — the mechanism is the prime suspect, so it is
+  // spent before the candidate is.
+  function decideReelCascadeStep(state) {
+    const s = state || {};
+    const steps = Array.isArray(s.steps) ? s.steps : [];
+    const n = (typeof s.candidates === "number" &&
+      isFinite(s.candidates) && s.candidates > 0)
+      ? Math.floor(s.candidates) : 0;
+    if (steps.some(x => x && x.result === "registered")) {
+      return { action: "poll" };
+    }
+    if (n === 0) return { action: "exhausted" };
+    const tried = (mech, cand) => steps.some(x => x &&
+      x.mech === mech && x.cand === cand);
+    for (let i = 0; i < n; i++) {
+      if (!tried("dt", i)) return { action: "dt", cand: i };
+      if (!tried("cdp", i)) return { action: "cdp", cand: i };
+    }
+    return { action: "exhausted" };
+  }
+  // How many cascade steps remain (both mechanisms
+  // on every untried candidate).
+  function reelCascadeStepsLeft(candidates, steps) {
+    const n = (typeof candidates === "number" &&
+      isFinite(candidates) && candidates > 0)
+      ? Math.floor(candidates) : 0;
+    const st = Array.isArray(steps) ? steps : [];
+    let left = 0;
+    for (let i = 0; i < n; i++) {
+      if (!st.some(x => x && x.mech === "dt" &&
+          x.cand === i)) left += 1;
+      if (!st.some(x => x && x.mech === "cdp" &&
+          x.cand === i)) left += 1;
+    }
+    return left;
+  }
+  // One step's registration window: the attempt's
+  // remaining budget divided over the steps left,
+  // capped per mechanism — DataTransfer gets a QUICK
+  // window (a live input flips its witnesses
+  // immediately; a silent one has never once
+  // answered late), CDP gets more room (its set
+  // lands through the worker's download + protocol
+  // round-trip). Floored so every step gets real
+  // polls; 0 when no time or no steps remain.
+  function reelCascadeWindowMs(remainingMs, stepsLeft, mech) {
+    if (!(typeof remainingMs === "number" &&
+          isFinite(remainingMs) && remainingMs > 0) ||
+        !(typeof stepsLeft === "number" &&
+          isFinite(stepsLeft) && stepsLeft > 0)) return 0;
+    const cap = mech === "cdp" ? 20000 : 8000;
+    const raw = Math.floor(remainingMs / stepsLeft);
+    return Math.max(4000, Math.min(cap, raw));
+  }
+  // [PURE-REEL-CASCADE-END]
+
+  // Every plausible video input in the composer,
+  // ordered by candidate strength (videoCandidateTier),
+  // document order inside a tier. A decoy now costs
+  // one quick window instead of the whole attempt.
+  // Capped at four: a composer with more plausible
+  // video inputs than that is a page we do not
+  // understand, and the budget matters more.
+  const REEL_CASCADE_MAX_CANDIDATES = 4;
+  function findVideoInputCandidates() {
+    const inputs = Array.from(
+      document.querySelectorAll('input[type="file"]'));
+    const scored = [];
+    inputs.forEach((el, idx) => {
+      const labels = [];
+      let node = el;
+      for (let d = 0; d < 4 && node; d++) {
+        node = node.parentElement;
+        const lab = (node && node.getAttribute &&
+          node.getAttribute("aria-label")) || "";
+        if (lab) labels.push(lab);
+      }
+      const found = findVideoTileFor(el);
+      if (found && (found.contains || found.depth <= 3)) {
+        const t = ((found.tile.getAttribute &&
+          found.tile.getAttribute("aria-label") || "") +
+          " " + (found.tile.textContent || "")).trim();
+        if (t) labels.push(t);
+      }
+      const tier = videoCandidateTier(
+        el.getAttribute("accept") || "", labels);
+      if (tier > 0) scored.push({ el, tier, idx });
+    });
+    scored.sort((x, y) => (x.tier - y.tier) || (x.idx - y.idx));
+    return scored.slice(0, REEL_CASCADE_MAX_CANDIDATES)
+      .map(s => s.el);
+  }
+
+  // The "Add video" tile a candidate belongs to: the
+  // nearest clickable in its ancestor chain whose
+  // label or text says add-video (the census's "Add
+  // video or drag and drop"). Answers {tile, depth,
+  // contains} or null; the hunt never throws.
+  function findVideoTileFor(input) {
+    try {
+      let node = input;
+      for (let d = 1; d <= 6 && node; d++) {
+        node = node.parentElement;
+        if (!node) break;
+        if (node.querySelectorAll) {
+          const clickables = node.querySelectorAll(
+            'button, [role="button"], label, a');
+          for (const c of clickables) {
+            const lab = ((c.getAttribute &&
+              c.getAttribute("aria-label") || "") + " " +
+              (c.textContent || "")).toLowerCase();
+            if (lab.includes("add video")) {
+              return { tile: c, depth: d,
+                contains: !!(c.contains && c.contains(input)) };
+            }
+          }
+        }
+        const ownTag = node.tagName === "BUTTON" ||
+          node.tagName === "LABEL" ||
+          (node.getAttribute &&
+            node.getAttribute("role") === "button");
+        const own = ((node.getAttribute &&
+          node.getAttribute("aria-label") || "") + " " +
+          (node.textContent || "")).toLowerCase();
+        if (ownTag && own.includes("add video")) {
+          return { tile: node, depth: d,
+            contains: !!(node.contains &&
+              node.contains(input)) };
+        }
+      }
+    } catch (e) { /* the tile hunt never breaks the attempt */ }
+    return null;
+  }
+
+  // Arm a candidate through its tile: some composer
+  // variants wire the uploader only when the tile is
+  // used. The click is picker-safe — the input's own
+  // click() is stubbed for this one interaction, so
+  // the tile's handler can arm/mount whatever it
+  // arms, but no OS file dialog can open and stall
+  // the tab; if the stub cannot be installed, the
+  // click is skipped entirely. After a click the
+  // candidate list is re-read: an armed composer may
+  // have mounted a FRESH input at the same rank, and
+  // that fresh element is the one to set.
+  async function activateVideoTile(input, candIndex) {
+    const out = { clicked: false, input: null };
+    try {
+      const found = findVideoTileFor(input);
+      if (!found || !found.tile) return out;
+      let stubbed = false;
+      const origClick = input.click;
+      try { input.click = function () {}; stubbed = true; }
+      catch (e) { stubbed = false; }
+      if (!stubbed) return out;
+      try { found.tile.click(); out.clicked = true; }
+      catch (e) { /* arming is best-effort */ }
+      try { input.click = origClick; } catch (e) {}
+      if (out.clicked) {
+        await sleep(700);
+        const fresh = findVideoInputCandidates();
+        if (fresh[candIndex] && fresh[candIndex] !== input) {
+          out.input = fresh[candIndex];
+        }
+      }
+    } catch (e) { /* activation never breaks the attempt */ }
+    return out;
+  }
+
+  // The census's loading phase, both texts: the
+  // classic "must finish loading" and "Loading
+  // video...". Either means the clip is still being
+  // ingested and the flow may not proceed.
+  function videoLoadingPhase() {
+    const t = (document.body.innerText || "").toLowerCase();
+    return t.includes("must finish loading") ||
+      t.includes("loading video");
+  }
+
+  // Attached-evidence the text witnesses can miss:
+  // a blob/data media element the composer minted
+  // for the clip — a <video> preview anywhere (a
+  // composer page has no other blob video), or a
+  // blob image tile in the media area (the primary
+  // input's own neighbourhood, six ancestors up).
+  function videoMediaSignal() {
+    try {
+      const vids = document.querySelectorAll("video");
+      for (const v of vids) {
+        const s = v.currentSrc || v.src || "";
+        if (s.indexOf("blob:") === 0 ||
+            s.indexOf("data:") === 0) return true;
+      }
+      let node = findVideoInput();
+      for (let d = 0; d < 6 && node; d++) {
+        node = node.parentElement;
+      }
+      if (node && node.querySelector &&
+          node.querySelector(
+            'img[src^="blob:"], img[src^="data:"]')) {
+        return true;
+      }
+    } catch (e) { /* witness reads never break the attempt */ }
+    return false;
+  }
+
+  // The census's file-name witness: after a native
+  // set the composer renders the clip's own file
+  // name beside the input; a page that never took
+  // the file never shows its name.
+  function videoFilenameShown(name) {
+    try {
+      if (!name) return false;
+      return (document.body.innerText || "").includes(name);
+    } catch (e) { return false; }
+  }
+
+  // The DataTransfer set: BOTH the input and change
+  // events fire, in the native order — some composer
+  // variants key on input, and 3.19's change-only
+  // set is one of the shapes that went silent.
+  function setVideoFileViaDataTransfer(input, blob, name) {
+    const file = new File([blob], name,
+      { type: blob.type || "video/mp4" });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    input.files = dt.files;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  // Watch for ANY registration witness for up to
+  // windowMs: the Videos counter, the Remove
+  // control, the loading phase, the rendered file
+  // name, a blob media element. The first witness
+  // wins and is named; filename/media answers are
+  // flagged media (attached-evidence, not the
+  // processed signature). Silence is a real answer
+  // too — it is what moves the cascade on.
+  async function watchReelRegistration(windowMs, name) {
+    const startedAt = Date.now();
+    for (;;) {
+      let count = 0;
+      try { count = videoAttachedCount(); } catch (e) { count = 0; }
+      if (count >= 1) {
+        return { seen: true, witness: "counter", media: false };
+      }
+      if (removeVideoButton()) {
+        return { seen: true, witness: "remove", media: false };
+      }
+      if (videoLoadingPhase()) {
+        return { seen: true, witness: "loading", media: false };
+      }
+      if (videoFilenameShown(name)) {
+        return { seen: true, witness: "filename", media: true };
+      }
+      if (videoMediaSignal()) {
+        return { seen: true, witness: "media", media: true };
+      }
+      if (Date.now() - startedAt >= windowMs) {
+        return { seen: false, witness: null, media: false };
+      }
+      await sleep(1500);
+    }
+  }
+  // [REEL320-END]
+
+  // [PURE-PWV-348-C-BEGIN] — extracted and
+  // unit-exercised by harness_helper_348.js; keep pure.
+  //
+  // Post-with-video gate-wait (v2.1.148, header note
+  // 95): after the staged reel is set on the "Add
+  // video" input, the composer shows Facebook's own
+  // gate — "Your video must finish loading before
+  // proceeding." + "Loading video..." + "Videos · 1/1"
+  // (Nov 18 walkthrough). The post may proceed only
+  // when the gate has CLEARED: no loading phase, no
+  // gate text, the Videos counter reading 1, and the
+  // video sitting in grid slot #1. A clip that
+  // registered and then vanished (counter back to 0
+  // with the gate gone, past a grace window) is a
+  // rejection; the size-scaled budget expiring is a
+  // timeout. Both abort — never a bare publish.
+  function decidePwvGate348(obs) {
+    const o = obs || {};
+    const counter = typeof o.counter === "number" ? o.counter : 0;
+    if (!o.loading && !o.gateText && counter >= 1 && o.firstTileVideo) {
+      return { state: "cleared" };
+    }
+    if (o.everRegistered && !o.loading && !o.gateText &&
+        counter === 0 && o.elapsedMs >= 10000) {
+      return { state: "rejected" };
+    }
+    if (o.elapsedMs >= o.budgetMs) return { state: "timeout" };
+    return { state: "wait" };
+  }
+  // [PURE-PWV-348-C-END]
+
+// [PURE-PWV-350-C-BEGIN] — progress-aware staged-photo settle
+// (v2.1.150, pure: no DOM/chrome references). The .148/.149
+// settle loop broke after two equal reads (~1.6s flat) and
+// called a still-climbing batch partial — the live RAV4 and
+// Tacoma runs showed previews arriving for many seconds
+// after the staged set. The decider runs on each poll: it
+// completes only on a confirmed full count, and names a
+// partial only after a true stall (no progress for the
+// stall window) or a blown overall budget (scaled to the
+// batch size). Zero previews at the decision point is
+// "none" — the classic path's business, as before.
+const PWV350_PHOTO_STALL_MS = 20000;
+function pwv350PhotoBudgetMs(expected) {
+  const n = Math.max(1, expected || 1);
+  return 60000 + 15000 * n; // 15 photos -> 285s of patience
+}
+function decidePwvPhotoSettle350(obs) {
+  const o = obs || {};
+  const attached = o.attached || 0;
+  const expected = o.expected || 0;
+  if (expected > 0 && attached >= expected && (o.fullReads || 0) >= 2) {
+    return { state: "complete" };
+  }
+  const stalled = (o.sinceProgressMs || 0) >=
+    (o.stallMs || PWV350_PHOTO_STALL_MS);
+  const expired = (o.elapsedMs || 0) >=
+    (o.budgetMs || pwv350PhotoBudgetMs(expected));
+  if (!stalled && !expired) return { state: "wait" };
+  if (attached <= 0) return { state: "none" };
+  return { state: "partial" };
+}
+// [PURE-PWV-350-C-END]
+
+// [PURE-PWV-351-C-BEGIN] — the staged-photo settle's
+// signal selection (v2.1.151, pure: no DOM/chrome
+// references). .150 fed its (sound) settle decider the
+// WRONG count: photoPreviewCount() tallies distinct
+// blob:/data: <img> srcs document-wide, and in the
+// current create composer that set holds exactly ONE
+// member — the big Preview's selected-photo image —
+// while the media grid carries every tile (proven
+// live twice: the counter pinned at 1 through the
+// full patient wait while Facebook's own header read
+// "Photos · 8 / 20" and "Photos · 15 / 20" over full
+// grids, and the recordings show the grid full with
+// the header at the full count). The classic path
+// never exposed the divergence: it accepts any
+// preview count above zero and never asked the
+// counter for the full batch, so a count of 1 sailed
+// through it for years. The staged settle was the
+// first consumer to demand equality with the batch
+// size — the first code the counter could veto.
+// This selector takes the attached count from the
+// composer's own authoritative state: its header
+// counter first ("Photos · N / 20", the same page-
+// text family the proven Videos-counter read-back
+// uses), the grid's tile count second, and the
+// legacy blob delta only as a last resort for a
+// composer variant that exposes neither. When an
+// authoritative signal is readable the blob count is
+// never consulted, so it cannot veto a complete
+// grid.
+function pwv351EffectiveAttached(now, base) {
+  const n = now || {}, b = base || {};
+  if (n.header != null) {
+    return { attached: Math.max(0,
+      n.header - (b.header != null ? b.header : 0)), signal: "header" };
+  }
+  if (n.tiles != null) {
+    return { attached: Math.max(0,
+      n.tiles - (b.tiles != null ? b.tiles : 0)), signal: "tiles" };
+  }
+  return { attached: Math.max(0, (n.blob || 0) - (b.blob || 0)),
+           signal: "legacy" };
+}
+// [PURE-PWV-351-C-END]
+
+// [PURE-PWV-353-C-BEGIN] — the video gate names its
+// failing condition, and its patience runs on
+// gate-local clocks (v2.1.153, pure: no DOM or
+// chrome references). The .148-.152 gate loop fed
+// the 348 decider an elapsedMs measured from the
+// top of the attach: candidate arming plus the 20s
+// registration watch had already spent the
+// decider's 10s "vanished" grace before the gate's
+// first poll, so a single counter-0 read — the
+// Videos header renders seconds after the loading
+// text clears — convicted a healthy upload. Four
+// Nov 18 runs died there (Frontier, Tacoma,
+// Bronco, 4Runner), interleaved with three clean
+// passes under identical code, and every one wore
+// the same generic stage, so the row could not say
+// WHICH condition failed. This decider takes the
+// gate's own tracked state: vanishMs is the
+// CONTINUOUS stretch the gate itself has watched
+// the counter read 0 with no loading phase and no
+// gate text (any movement resets it), everCounter
+// remembers the counter ever reading 1 inside the
+// gate, and totalElapsedMs is still bounded by
+// the size-scaled budget. A rejection returns the
+// condition token that names it; the caller shapes
+// the terminal stage pwv348_gate_rejected:<token>.
+// Cleared is the 348 condition verbatim — quiet,
+// counter at 1, video in the lead tile — and an
+// unverified video still aborts before Publish:
+// patience never becomes a pass.
+// [PWV355-NOTE-BEGIN] — the vanish line widens
+// (v2.1.155, header note 96): on the evening of
+// 2026-11-18 seven posts aborted
+// pwv348_gate_rejected:counter_vanished with the
+// counter-0 stretch tripping at 16-17s against
+// the 15s line, inside a ~154s budget, while
+// interleaved attempts under identical code
+// posted fine — the video signal was registering
+// just after the line. The conviction threshold
+// is now 60 continuous gate-observed seconds at
+// zero, still well inside the size-scaled budget
+// (120s base + 10s per MB, unchanged); if a
+// budget ever expires first the decider still
+// aborts with a named condition — patience never
+// becomes a pass, and a video that registers at
+// any point still clears the gate on that very
+// poll. The gate's step note renders this
+// constant, so the row now names the 60s line
+// it was judged against.
+// [PWV355-NOTE-END]
+const PWV353_VANISH_MS = 60000;
+function decidePwvGate353(obs) {
+  const o = obs || {};
+  const counter = typeof o.counter === "number" ? o.counter : 0;
+  if (!o.loading && !o.gateText && counter >= 1 && o.firstTileVideo) {
+    return { state: "cleared", condition: null };
+  }
+  if (o.everRegistered && counter === 0 && !o.loading &&
+      !o.gateText && (o.vanishMs || 0) >= PWV353_VANISH_MS) {
+    return { state: "reject", condition: "counter_vanished" };
+  }
+  const budget353 = (typeof o.budgetMs === "number" &&
+    isFinite(o.budgetMs) && o.budgetMs > 0) ? o.budgetMs : Infinity;
+  if ((o.totalElapsedMs || 0) >= budget353) {
+    if (o.loading || o.gateText) {
+      return { state: "reject", condition: "loading_stuck" };
+    }
+    if (counter < 1) {
+      return { state: "reject",
+        condition: o.everCounter ? "counter_vanished"
+                                 : "counter_unconfirmed" };
+    }
+    if (!o.firstTileVideo) {
+      return { state: "reject", condition: "not_first_slot" };
+    }
+    return { state: "reject", condition: "gate_unsettled" };
+  }
+  return { state: "wait", condition: null };
+}
+// pwv353SetFailureCondition: the candidate loop's
+// failure, named. A set that landed but never
+// registered is never_registered; a set that never
+// landed names why, off the last set error, in the
+// worker's own vocabulary (the 348 staging record,
+// the 349 on-disk existence proof, the 350 size
+// proof). Anything else a set can die of is
+// set_failed, with the error itself riding the
+// step note.
+function pwv353SetFailureCondition(lastError, anySetOk) {
+  if (anySetOk) return "never_registered";
+  const err = String(lastError || "");
+  if (err.indexOf("pwv350_staged_size_mismatch") === 0) {
+    return "size_mismatch";
+  }
+  if (err.indexOf("pwv348_no_stage_record") === 0 ||
+      err.indexOf("pwv348_no_staged_files") === 0 ||
+      err.indexOf("pwv349_staged_file_missing") === 0) {
+    return "stage_missing";
+  }
+  return "set_failed";
+}
+// [PURE-PWV-353-C-END]
+  // [PWV348-CONTENT-BEGIN] — post-with-video create
+  // flow (v2.1.148, header note 95): the staged-media
+  // counterpart of the cascade. The worker staged this
+  // car's photos + reel under Downloads/AutoLaunch/
+  // <stock_number>/; here the files are set on the
+  // composer's own controls through the CDP file-input
+  // machinery (note 44's picker-equivalent — the
+  // walkthrough's Windows file pickers were never
+  // observed, and a page-level DataTransfer set of a
+  // video does not become a durable upload, note 44).
+
+  // Is the composer's first media tile the video? The
+  // walkthrough: the clip takes grid slot #1 on its
+  // own. The media container is found from the photos
+  // input; the first media element in document order
+  // decides — a <video>, or a tile carrying a duration
+  // badge (the 0:36-style overlay).
+  function pwv348FirstTileIsVideo() {
+    try {
+      const input = document.querySelector(
+        'input[type="file"][accept*="image"], input[type="file"]');
+      let container = input;
+      for (let d = 0; d < 6 && container; d++) {
+        container = container.parentElement;
+        if (container && container.querySelector &&
+            container.querySelectorAll("video, img").length >= 2) break;
+      }
+      if (!container) container = document.body;
+      const media = container.querySelectorAll(
+        'video, img[src^="blob:"], img[src^="data:"]');
+      if (!media.length) return false;
+      const first = media[0];
+      if (first.tagName === "VIDEO") return true;
+      let node = first;
+      for (let d = 0; d < 3 && node; d++) {
+        node = node.parentElement;
+        if (node && /\b\d{1,2}:\d{2}\b/.test(node.textContent || "")) {
+          return true;
+        }
+      }
+      return false;
+    } catch (e) { return false; }
+  }
+
+  // Set staged files on one composer input through
+  // the worker (the paths never cross to the page —
+  // the worker reads its own staging record).
+  async function pwv348SetStaged(input, kind) {
+    if (!input) return { ok: false, error: "pwv348_input_missing" };
+    // [PWV349-FIX-BEGIN] — cdpEnsure returns a BOOLEAN
+    // (its definition, and the proven editor path
+    // cdpSetReelFile, both treat it as one). The .148
+    // guard read it as an object: true.ok is undefined,
+    // so the guard always fired, this function returned
+    // the boolean itself, and the setStaged348 request
+    // below was NEVER SENT — for photos or video. The
+    // callers then read .ok off the boolean (undefined)
+    // and reported a refusal with no error to name:
+    // the Nov 18 live signature, "staged set refused
+    // (unknown)" + pwv348_never_registered, with the
+    // debugger attached the whole time. Read the
+    // boolean as a boolean; a real attach failure
+    // surfaces its recorded reason, exactly as the
+    // editor path surfaces it.
+    const ensured349 = await cdpEnsure(
+      kind === "video" ? "reel" : "photos");
+    if (!ensured349) {
+      return { ok: false,
+        error: attemptsFor(kind === "video" ? "reel" : "photos")
+          .cdpError || "cdp_attach_failed" };
+    }
+    if (input.isConnected === false) {
+      return { ok: false, error: "pwv349_input_detached" };
+    }
+    // [PWV349-FIX-END]
+    input.setAttribute("data-autolaunch-cdp-target", "1");
+    try {
+      const res = await cdpRequest({
+        action: "setStaged348", kind,
+        queueId: (job && job.queueId) || null,
+        selector: 'input[type="file"][data-autolaunch-cdp-target="1"]'
+      });
+      // [PWV349-DIAG-BEGIN] — a refused set records its
+      // real error on the step's diag slot before the
+      // reply travels (the .148 run's cdpError read null
+      // and its notes could only say "unknown").
+      const out349 = res && res.ok ? { ok: true }
+        : (res || { ok: false, error: "pwv348_no_response" });
+      if (!out349.ok) {
+        try {
+          attemptsFor(kind === "video"
+            ? "pwv348_video" : "pwv348_photos").cdpError =
+            out349.error || "pwv348_set_failed";
+        } catch (e) {}
+      }
+      return out349;
+      // [PWV349-DIAG-END]
+    } finally {
+      try { input.removeAttribute("data-autolaunch-cdp-target"); } catch (e) {}
+    }
+  }
+
+  // [PWV351-HELPERS-BEGIN] — the staged photo step's
+  // authoritative signals (v2.1.151). The header
+  // reader mirrors videoAttachedCount (v2.1.86):
+  // Facebook's own "Photos · N / 20" caption IS the
+  // composer's state, read off the page text — the
+  // recordings show it at the true count in every
+  // run, including both runs where the blob counter
+  // sat at 1. The tile count is the media grid's own
+  // remove buttons — one per tile (visible in the
+  // walkthrough frames) — counted inside the media
+  // container climbed from the photos input, WITHOUT
+  // the blob-img ancestor condition
+  // lastPhotoRemoveButton carries: that condition
+  // keys on the same broken signal as the old
+  // counter, and it is why .150's fallback trim could
+  // never find a tile to remove (its re-read also
+  // used the blob count, so the grid could never
+  // read as cleared either).
+  let pwv351FallbackStage = null;
+  function pwv351PhotoHeaderCount() {
+    try {
+      const t = (document.body && document.body.innerText) || "";
+      const m = t.match(/photos?\s*[·•]\s*(\d+)\s*\/\s*(\d+)/i);
+      return m ? parseInt(m[1], 10) : null;
+    } catch (e) { return null; }
+  }
+  function pwv351MediaContainer() {
+    try {
+      const input = document.querySelector(
+        'input[type="file"][accept*="image"], input[type="file"]');
+      if (!input) return null;
+      let node = input, firstMedia = null, last = null;
+      for (let d = 0; d < 6 && node; d++) {
+        node = node.parentElement;
+        if (!node || !node.querySelectorAll) break;
+        last = node;
+        const btns = node.querySelectorAll('button, [role="button"]');
+        for (const b of btns) {
+          if (((b.getAttribute && b.getAttribute("aria-label")) || "")
+              .toLowerCase().includes("remove")) return node;
+        }
+        if (!firstMedia &&
+            node.querySelectorAll("video, img").length >= 2) {
+          firstMedia = node;
+        }
+      }
+      return firstMedia || last;
+    } catch (e) { return null; }
+  }
+  // The grid's tile remove buttons, or null when the
+  // media container cannot be found at all (the tile
+  // signal is then unreadable, not zero).
+  function pwv351TileRemoveButtons() {
+    const container = pwv351MediaContainer();
+    if (!container || !container.querySelectorAll) return null;
+    return Array.from(container.querySelectorAll('button, [role="button"]'))
+      .filter(b => (((b.getAttribute && b.getAttribute("aria-label")) || "")
+        .toLowerCase().includes("remove")));
+  }
+  function pwv351PhotoSignals() {
+    let tiles = null;
+    try {
+      const btns = pwv351TileRemoveButtons();
+      tiles = btns ? btns.length : null;
+    } catch (e) { tiles = null; }
+    let blob = 0;
+    try { blob = photoPreviewCount(); } catch (e) { blob = 0; }
+    return { header: pwv351PhotoHeaderCount(), tiles, blob };
+  }
+  // Remove ONE staged tile (the grid's last) through
+  // its own × button; false when no tile button can
+  // be found.
+  function pwv351RemoveLastTile() {
+    try {
+      const btns = pwv351TileRemoveButtons();
+      if (!btns || !btns.length) return false;
+      realisticClick(btns[btns.length - 1]);
+      return true;
+    } catch (e) { return false; }
+  }
+  // [PWV351-HELPERS-END]
+  // The staged photo batch: one CDP set of every
+  // staged photo on the photos input, verified by the
+  // same preview count the classic path trusts.
+  // Returns null when the set plainly never landed
+  // (zero previews, or the worker refused) — the
+  // caller then runs the classic fetch-and-set path
+  // unchanged. A partial landing is an honest failure:
+  // the listing must carry the full set.
+  async function tryAttachPhotosStaged348(urls) {
+    if (!pwv348 || pwv348PhotosDone) return null;
+    if (!Array.isArray(urls) || urls.length !== pwv348.photoCount) {
+      return null;
+    }
+    pwv348PhotosDone = true;
+    const input = document.querySelector(
+      'input[type="file"][accept*="image"], input[type="file"]');
+    if (!input) return null;
+    const before = photoPreviewCount();
+    // [PWV351-BASELINE] — the authoritative
+    // signals' pre-set baseline (v2.1.151),
+    // read before the set is sent, exactly
+    // as `before` is for the legacy counter.
+    const sigBefore351 = pwv351PhotoSignals();
+    const res = await pwv348SetStaged(input, "photos");
+    if (!res.ok) {
+      recordStepNote("pwv348_photos", "staged set refused (" + (res.error || "unknown") + ") — classic photo path runs");
+      return null;
+    }
+    // [PWV351-SETTLE-BEGIN] — the settle now reads
+    // the composer's own state (v2.1.151): .150's
+    // decider and its patient-wait semantics are
+    // unchanged, but the count fed to it comes from
+    // pwv351EffectiveAttached over the header / tile
+    // / legacy signals instead of the blob counter
+    // alone (see [PURE-PWV-351-C]). The header is
+    // latched once seen, so a transient unreadable
+    // poll cannot switch the yardstick mid-wait. The
+    // decision note records all three raw signals,
+    // so a future divergence is visible on the row
+    // instead of inferred from a bare partial code.
+    let lastCount351 = 0;
+    let lastProgressAt351 = Date.now();
+    let fullReads351 = 0;
+    const settleStart351 = Date.now();
+    const settleBudget351 = pwv350PhotoBudgetMs(urls.length);
+    let verdict351 = { state: "wait" };
+    let sigNow351 = sigBefore351;
+    let latchHeader351 = sigBefore351.header;
+    let eff351 = pwv351EffectiveAttached(sigBefore351, sigBefore351);
+    let count = before;
+    for (;;) {
+      await sleep(1000);
+      sigNow351 = pwv351PhotoSignals();
+      if (sigNow351.header != null) latchHeader351 = sigNow351.header;
+      eff351 = pwv351EffectiveAttached(
+        { header: latchHeader351, tiles: sigNow351.tiles,
+          blob: sigNow351.blob }, sigBefore351);
+      if (eff351.attached !== lastCount351) {
+        lastProgressAt351 = Date.now();
+        lastCount351 = eff351.attached;
+      }
+      count = before + eff351.attached;
+      if (eff351.attached >= urls.length) fullReads351++;
+      else fullReads351 = 0;
+      verdict351 = decidePwvPhotoSettle350({
+        attached: eff351.attached, expected: urls.length,
+        fullReads: fullReads351,
+        elapsedMs: Date.now() - settleStart351,
+        sinceProgressMs: Date.now() - lastProgressAt351,
+        budgetMs: settleBudget351
+      });
+      if (verdict351.state !== "wait") break;
+    }
+    const attached = eff351.attached;
+    recordStepNote("pwv348_photos", "pwv351 settle decision (" +
+      verdict351.state + "): header=" +
+      (latchHeader351 == null ? "unreadable" : latchHeader351) +
+      " tiles=" + (sigNow351.tiles == null ? "unreadable" : sigNow351.tiles) +
+      " blob=" + sigNow351.blob + " — decided by " + eff351.signal);
+    if (verdict351.state === "complete") {
+      recordStepNote("pwv348_photos", "staged photos set via CDP (" + attached + ")");
+      return { ok: true, count };
+    }
+    if (verdict351.state === "none") {
+      recordStepNote("pwv348_photos", "staged set showed no previews — classic photo path runs");
+      return null;
+    }
+    // [PWV351-SETTLE-END]
+    // [PWV351-FALLBACK-BEGIN] — a partial staged set
+    // clears the grid and hands the step to the
+    // classic path, as in .150 — but every stage now
+    // records its own diag entry, the clear is
+    // measured by the authoritative signals (the
+    // blob count could never read a full grid as
+    // cleared, and its remove-button finder could
+    // never find a tile: .150's fallback was
+    // unreachable in this composer and its outcome
+    // was unrecorded), and a fallback that dies
+    // names ITSELF in the terminal reason instead of
+    // re-issuing the partial code. The VIDEO step
+    // still has no fallback — an unverified video
+    // aborts before Publish.
+    recordStepNote("pwv348_photos", "pwv351 fallback stage 1/trim: staged set partial (" +
+      attached + " of " + urls.length + " by " + eff351.signal +
+      ") — clearing the grid for the classic path");
+    try { dismissInfoModals(); } catch (e) {}
+    let cleared351 = false;
+    let lastAtt351 = attached;
+    for (let attempt351 = 0; attempt351 < 2 && !cleared351; attempt351++) {
+      let clicks351 = 0;
+      for (let c351 = 0; c351 < urls.length + 2; c351++) {
+        const sigC351 = pwv351PhotoSignals();
+        if (pwv351EffectiveAttached(sigC351, sigBefore351).attached <= 0) break;
+        if (!pwv351RemoveLastTile()) break;
+        clicks351++;
+        await sleep(700);
+      }
+      await sleep(1500);
+      const sigR351 = pwv351PhotoSignals();
+      lastAtt351 = pwv351EffectiveAttached(sigR351, sigBefore351).attached;
+      cleared351 = lastAtt351 <= 0;
+      recordStepNote("pwv348_photos", "pwv351 fallback stage 2/re-read: attempt " +
+        (attempt351 + 1) + " removed " + clicks351 + " tile(s); the grid reads " +
+        lastAtt351 + " over the pre-set count — " +
+        (cleared351 ? "cleared" : "NOT cleared"));
+    }
+    if (cleared351) {
+      pwv351FallbackStage = "classic-pending";
+      return null;
+    }
+    return { ok: false,
+      reason: "pwv351_fallback_grid_not_cleared:" + lastAtt351 + "_of_" + urls.length };
+    // [PWV351-FALLBACK-END]
+  }
+
+  // [GATEDIAG368-BEGIN] — video-gate diagnostics
+  // (v2.1.168, DIAGNOSTICS ONLY). This build changes
+  // NOTHING about posting: same staging, same waits,
+  // same thresholds, same verdicts, same pacing. It
+  // only OBSERVES the pwv348 video gate while the gate
+  // decides and records what the composer actually
+  // showed, into public.helper_trace under the stage
+  // prefix "gate_diag:" (via the AUTOLAUNCH_TRACE
+  // route; the worker passes gate_diag stages through
+  // verbatim and flushes the batch on the verdict
+  // row). Why: on 2026-11-21 the gate rejected 18 of
+  // 18 attempts counter_vanished under code
+  // byte-identical to the build that went 6-for-6 on
+  // Nov 19 — the suspicion is a Facebook-side composer
+  // change the gate's text witnesses no longer see,
+  // and the gate's own notes cannot say which DOM
+  // signals were present. Every read here is passive:
+  // no clicks, no inserted waits (the +2s read-back
+  // rides a fire-and-forget timer inside the
+  // registration watch the flow already waits out),
+  // and every helper is fail-silent — a diagnostic
+  // error can never reach the flow.
+  // [PURE-GATEDIAG368-BEGIN] — values in, values out;
+  // exercised by the harness. gateDiagBranch368 names
+  // WHICH decision path produced a gate verdict, from
+  // the same tracked state the decider consumed:
+  // counter_vanished off the 60s vanish line is a
+  // different animal from counter_vanished named at
+  // budget expiry, and the row could not tell them
+  // apart before.
+  function gateDiagBranch368(state, condition, vanishMs,
+      vanishLineMs, everRegistered) {
+    if (state === "cleared") return "cleared";
+    if (condition === "counter_vanished") {
+      return (everRegistered && (vanishMs || 0) >= (vanishLineMs || 0))
+        ? "reject:vanish_line" : "reject:budget_expiry";
+    }
+    if (condition === "loading_stuck") return "reject:budget_loading";
+    if (condition === "counter_unconfirmed") return "reject:budget_no_counter";
+    if (condition === "not_first_slot") return "reject:budget_not_first";
+    if (condition === "gate_unsettled") return "reject:budget_unsettled";
+    return "reject:" + (condition || "unknown");
+  }
+  function gateDiagSnapText368(s) {
+    const o = s || {};
+    const yn = b => b ? "y" : "n";
+    return "t" + (o.tGateS || 0) + "s" +
+      " ctr:" + (o.counter == null ? "?" : o.counter) +
+      " ctrTxt:" + (o.counterText
+        ? "\"" + String(o.counterText).slice(0, 24) + "\"" : "none") +
+      " vidTxt:" + yn(o.videosText) +
+      " vidEl:" + yn(o.videoEl) +
+      " load:" + yn(o.loading) +
+      " gateTxt:" + yn(o.gateText) +
+      " vanish:" + (o.vanishS || 0) + "s" +
+      " file0:" + (o.file0 || "none");
+  }
+  // [PURE-GATEDIAG368-END]
+  function gateDiagTrace368(kind, detail) {
+    try {
+      // [GATEDIAG376-FUNNEL-BEGIN] — round-2
+      // enrichment (v2.1.176): the new witnesses
+      // ride the SAME rows, merged here at the
+      // funnel so every record kind carries them.
+      // The enrichment guards itself; a failure
+      // leaves the row exactly as .175 wrote it.
+      const d376 = detail || {};
+      try { gateDiagEnrich376(kind, d376); } catch (e) {}
+      chrome.runtime.sendMessage(
+        { type: "AUTOLAUNCH_TRACE", stage: "gate_diag:" + kind,
+          threadRef: null, detail: d376 },
+        () => { void chrome.runtime.lastError; });
+      // [GATEDIAG376-FUNNEL-END]
+    } catch (e) { /* diagnostics never break the flow */ }
+  }
+  function gateDiagFile0368(input) {
+    try {
+      if (!input || !input.files || !input.files.length) return "none";
+      const f = input.files[0];
+      return String(f.name || "?").slice(0, 40) + ":" + (f.size || 0);
+    } catch (e) { return "unreadable"; }
+  }
+  function gateDiagSnapshot368(input) {
+    const snap = { counter: null, counterText: null,
+      videosText: false, videoEl: false, loading: false,
+      gateText: false, file0: "none" };
+    try { snap.counter = videoAttachedCount(); } catch (e) {}
+    try {
+      const t = document.body.innerText || "";
+      const m = t.match(/videos?\s*[·•]\s*\d+\s*\/\s*1/i);
+      snap.counterText = m ? m[0] : null;
+      snap.videosText = /videos?\s*[·•]/i.test(t);
+    } catch (e) {}
+    try { snap.videoEl = !!document.querySelector("video"); } catch (e) {}
+    try { snap.loading = !!videoLoadingPhase(); } catch (e) {}
+    try { snap.gateText = !!videoLoadingNotice(); } catch (e) {}
+    snap.file0 = gateDiagFile0368(input);
+    return snap;
+  }
+  // [GATEDIAG368-END]
+  // [GATEDIAG376-BEGIN] — video-gate diagnostics,
+  // round 2 (v2.1.176, DIAGNOSTICS ONLY — the 368
+  // discipline, unchanged: nothing here can alter
+  // a verdict, a wait, a threshold, or a byte of
+  // the post). Why: the 2026-11-30 forensics
+  // (gate-forensics-2026-11-30.md) compared the
+  // day's 2 cleared gates against 11
+  // counter_vanished rejects and found the
+  // helper's procedure byte-identical in both
+  // groups. The one delivery witness, the set
+  // readback's file0, reads "none" even on the
+  // runs that CLEARED — a trusted drag never parks
+  // the file in the candidate input that readback
+  // inspects, so the instrumentation was blind at
+  // exactly the point that mattered. This round
+  // records the witnesses that split the two
+  // surviving theories — "the drop never landed"
+  // vs "it landed and the page discarded it" —
+  // on the SAME gate_diag rows, merged at the
+  // trace funnel just before the send:
+  //  - every file input's real files.length
+  //    (inN / inTot / inList) at set, at the +2s
+  //    read-back, at each snap and at verdict;
+  //  - the media tray's census (trayN / trayV /
+  //    trayI / trayO / traySeq) at the same
+  //    points — the tray at t0 vs at verdict says
+  //    whether anything ever appeared in it;
+  //  - the tab's visibility and focus at the
+  //    moment of the set (vis / foc): synthetic
+  //    drags are known to fail on backgrounded or
+  //    occluded tabs, and nothing recorded it;
+  //  - at verdict only, the upload-ish resource
+  //    traffic since the set (upN / upPats),
+  //    sampled passively from the performance
+  //    timeline. No request is intercepted,
+  //    patched, wrapped, or delayed.
+  // Every read sits behind its own guard: a
+  // witness that cannot be read is absent from
+  // the row — never a null dressed as a
+  // measurement, never an exception that reaches
+  // the funnel.
+  // [PURE-GATEDIAG376-BEGIN] — values in, values
+  // out; exercised by the harness.
+  // Per-input file counts -> the compact census:
+  // how many file inputs the page holds, how many
+  // files they hold between them, and the counts
+  // themselves (first 12 ride the row — a page
+  // with more file inputs than that is a page we
+  // do not understand, and the row stays small).
+  function gateDiagInputsSummary376(counts) {
+    const list = (Array.isArray(counts) ? counts : [])
+      .map(c => (typeof c === "number" && isFinite(c) && c > 0)
+        ? Math.floor(c) : 0);
+    let tot = 0;
+    for (const c of list) tot += c;
+    return { inN: list.length, inTot: tot,
+      inList: list.slice(0, 12) };
+  }
+  // Media-tray child kinds ("v" video-ish, "i"
+  // image-ish, "o" other, in document order) ->
+  // the census: totals by kind plus the kind
+  // sequence itself (capped at 40), so a t0 vs
+  // verdict pair shows not just THAT the tray
+  // changed but HOW.
+  function gateDiagTraySummary376(kinds) {
+    const ks = (Array.isArray(kinds) ? kinds : [])
+      .map(k => (k === "v" || k === "i" || k === "o")
+        ? k : "o");
+    let v = 0, im = 0, o = 0;
+    for (const k of ks) {
+      if (k === "v") v++;
+      else if (k === "i") im++;
+      else o++;
+    }
+    return { trayN: ks.length, trayV: v, trayI: im,
+      trayO: o, traySeq: ks.join("").slice(0, 40) };
+  }
+  // One resource entry's endpoint pattern: host
+  // plus the first two path segments, query
+  // stripped — enough to recognise an upload
+  // endpoint's shape, never a full URL (query
+  // strings can carry signatures).
+  function gateDiagUpPattern376(name) {
+    let s = String(name || "");
+    const q = s.indexOf("?");
+    if (q >= 0) s = s.slice(0, q);
+    const proto = s.indexOf("://");
+    if (proto >= 0) s = s.slice(proto + 3);
+    const parts = s.split("/").filter(x => x);
+    return parts.slice(0, 3).join("/").slice(0, 48);
+  }
+  // Resource entries since the set -> the upload
+  // census: how many upload-ish requests fired
+  // (upload / graphql / media / video in the URL)
+  // and up to four distinct endpoint patterns.
+  function gateDiagUploadSummary376(entries, sinceMs) {
+    const since = (typeof sinceMs === "number" &&
+      isFinite(sinceMs)) ? sinceMs : 0;
+    const pats = [];
+    let n = 0;
+    const list = Array.isArray(entries) ? entries : [];
+    for (const e of list) {
+      if (!e || typeof e.startTime !== "number" ||
+          e.startTime < since) continue;
+      const name = String(e.name || "");
+      if (!/upload|graphql|media|video/i.test(name)) {
+        continue;
+      }
+      n++;
+      const p = gateDiagUpPattern376(name);
+      if (p && pats.indexOf(p) === -1 && pats.length < 4) {
+        pats.push(p);
+      }
+    }
+    return { upN: n, upPats: pats };
+  }
+  // [PURE-GATEDIAG376-END]
+  // The set clock for the upload census: the
+  // performance-timeline position of the most
+  // recent set record. A verdict with no set
+  // behind it (no_video_input) carries no census.
+  let gateDiagSetPerf376 = null;
+  function gateDiagReadInputs376() {
+    try {
+      const counts = [];
+      const inputs = document.querySelectorAll(
+        'input[type="file"]');
+      for (const el of inputs) {
+        let n = 0;
+        try { n = (el.files && el.files.length) || 0; }
+        catch (e) { n = 0; }
+        counts.push(n);
+      }
+      return gateDiagInputsSummary376(counts);
+    } catch (e) { return null; }
+  }
+  // One tray child's kind, by the same witnesses
+  // the gate itself trusts: a video element (the
+  // child or inside it), else a duration badge
+  // (the 0:36-style overlay a video tile carries),
+  // else an image, else other.
+  function gateDiagClassifyTrayChild376(child) {
+    try {
+      if (!child) return "o";
+      if (child.tagName === "VIDEO") return "v";
+      if (child.querySelector &&
+          child.querySelector("video")) return "v";
+      if (/\b\d{1,2}:\d{2}\b/.test(child.textContent || "")) {
+        return "v";
+      }
+      if (child.tagName === "IMG") return "i";
+      if (child.querySelector &&
+          child.querySelector("img")) return "i";
+      return "o";
+    } catch (e) { return "o"; }
+  }
+  function gateDiagReadTray376() {
+    try {
+      const container = pwv351MediaContainer();
+      if (!container || !container.children) return null;
+      const kinds = [];
+      const kids = container.children;
+      const cap = Math.min(kids.length, 40);
+      for (let i = 0; i < cap; i++) {
+        kinds.push(gateDiagClassifyTrayChild376(kids[i]));
+      }
+      return gateDiagTraySummary376(kinds);
+    } catch (e) { return null; }
+  }
+  function gateDiagReadUploads376() {
+    try {
+      if (gateDiagSetPerf376 == null) return null;
+      if (typeof performance === "undefined" ||
+          !performance.getEntriesByType) return null;
+      const raw = performance.getEntriesByType("resource") || [];
+      const entries = [];
+      for (const e of raw) {
+        entries.push({ name: e && e.name,
+          startTime: e && e.startTime });
+      }
+      return gateDiagUploadSummary376(entries,
+        gateDiagSetPerf376);
+    } catch (e) { return null; }
+  }
+  // Merge the round-2 witnesses into one gate_diag
+  // detail, in place, by record kind. Called from
+  // the trace funnel behind its own guard; the
+  // outer guard here is the second fence — a
+  // diagnostic that throws is a diagnostic that
+  // never happened.
+  function gateDiagEnrich376(kind, detail) {
+    try {
+      if (!detail || typeof detail !== "object") return;
+      if (kind === "set") {
+        try {
+          gateDiagSetPerf376 =
+            (typeof performance !== "undefined" &&
+             performance.now) ? performance.now() : null;
+        } catch (e) { gateDiagSetPerf376 = null; }
+        try {
+          detail.vis = String(document.visibilityState || "");
+        } catch (e) {}
+        try {
+          detail.foc = document.hasFocus
+            ? !!document.hasFocus() : null;
+        } catch (e) {}
+      }
+      const ins = gateDiagReadInputs376();
+      if (ins) {
+        detail.inN = ins.inN;
+        detail.inTot = ins.inTot;
+        detail.inList = ins.inList;
+      }
+      const tray = gateDiagReadTray376();
+      if (tray) {
+        detail.trayN = tray.trayN;
+        detail.trayV = tray.trayV;
+        detail.trayI = tray.trayI;
+        detail.trayO = tray.trayO;
+        detail.traySeq = tray.traySeq;
+      }
+      if (kind === "verdict") {
+        const up = gateDiagReadUploads376();
+        if (up) {
+          detail.upN = up.upN;
+          detail.upPats = up.upPats;
+        }
+      }
+    } catch (e) { /* diagnostics never break the flow */ }
+  }
+  // [GATEDIAG376-END]
+  // The staged video: candidates in the cascade's own
+  // tier order; per candidate, arm the "Add video"
+  // tile and set the staged reel; then wait out
+  // Facebook's loading gate under the pure decider.
+  // The outcome mirrors attachIntroVideo's shape so
+  // the finish bookkeeping is the existing one.
+  // [PWV369-BEGIN] — the drag-and-drop attach rung
+  // (v2.1.169). Why: the .168 gate_diag trace of the
+  // Nov 21 Prelude run is decisive — the CDP staged
+  // set lands (the +2s read-back proves the input
+  // holds HC70005-reel.mp4, byte-exact), the composer
+  // shows "Videos · 0 / 1" from the first snapshot,
+  // and then NOTHING ever happens: no loading phase,
+  // no <video> preview, the counter never moves, for
+  // the whole gate window. Facebook takes the file
+  // into the input and never starts its uploader.
+  // The same CDP set registers PHOTOS fine in the
+  // same run (header=13 tiles=13) — the photo pipeline
+  // answers an input set; the current composer's
+  // VIDEO uploader does not. Its own tile advertises
+  // the gesture it is built for: "Add video or drag
+  // and drop". So rung 1 for each candidate is now a
+  // TRUSTED drag-and-drop: the worker dispatches CDP
+  // Input.dispatchDragEvent with the staged file's
+  // real path over the composer's drop zone, so the
+  // file arrives exactly the way a user's own drag
+  // delivers it and the composer's drop handler —
+  // the uploader's front door — does the rest. The
+  // paths never cross to the page (the pwv348
+  // discipline): the page names a marked target, the
+  // worker reads its own staging record. Rung 2 is
+  // the .148-.168 CDP set, byte-unchanged, spent only
+  // when the drop was refused or stayed silent. The
+  // pwv348 gate behind the ladder is untouched: same
+  // decider, same 60s vanish line, same budgets, same
+  // abort accounting — an unverified video still
+  // aborts before Publish.
+  // [PURE-PWV369-BEGIN] — values in, values out;
+  // exercised by the harness.
+  // The drag rung's registration watch: long enough
+  // for a taken drop to show its first witness (a
+  // live drop flips the counter / loading phase at
+  // once), short enough that a silent drop cannot
+  // starve the proven rung or the gate. 0 = do not
+  // spend a drag on this candidate at all: with less
+  // than 40s of attach budget left, the CDP rung and
+  // the gate need the room more than the experiment
+  // does.
+  function pwv369DragWatchMs(remainingMs) {
+    if (!(typeof remainingMs === "number" &&
+        isFinite(remainingMs) && remainingMs >= 40000)) return 0;
+    return Math.min(12000, Math.floor(remainingMs / 4));
+  }
+  // Which element the drop lands on: the candidate's
+  // own "Add video" tile when the tile hunt finds one
+  // (the advertised drop zone), else the input itself
+  // (the worker names a boxless target and the ladder
+  // moves on — the CDP rung does not need the tile).
+  function pwv369DragTargetKind(hasTile) {
+    return hasTile ? "tile" : "input";
+  }
+  // [PURE-PWV369-END]
+  // One trusted drag of the staged reel onto the
+  // marked target, through the worker (mirrors
+  // pwv348SetStaged's shape and its PWV349 lessons:
+  // cdpEnsure returns a BOOLEAN — read it as one —
+  // and a refused drag records its real error on the
+  // step's diag slot before the reply travels).
+  async function pwv369DragStaged(input) {
+    if (!input) return { ok: false, error: "pwv369_input_missing" };
+    const ensured369 = await cdpEnsure("reel");
+    if (!ensured369) {
+      return { ok: false,
+        error: attemptsFor("reel").cdpError || "cdp_attach_failed" };
+    }
+    let target = input;
+    try {
+      const found369 = findVideoTileFor(input);
+      if (found369 && found369.tile) target = found369.tile;
+    } catch (e) { /* the input itself is the fallback target */ }
+    const targetKind369 = pwv369DragTargetKind(target !== input);
+    try { target.scrollIntoView({ block: "center" }); } catch (e) {}
+    await sleep(150);
+    target.setAttribute("data-autolaunch-cdp-target", "1");
+    try {
+      const res = await cdpRequest({
+        action: "dragStaged369", kind: "video",
+        queueId: (job && job.queueId) || null,
+        selector: '[data-autolaunch-cdp-target="1"]'
+      });
+      const out369 = res && res.ok ? { ok: true, target: targetKind369 }
+        : (res || { ok: false, error: "pwv369_no_response" });
+      if (!out369.ok) {
+        try {
+          attemptsFor("pwv348_video").cdpError =
+            out369.error || "pwv369_drag_failed";
+        } catch (e) {}
+      }
+      return out369;
+    } finally {
+      try { target.removeAttribute("data-autolaunch-cdp-target"); } catch (e) {}
+    }
+  }
+  // [PWV369-END]
+  async function attachVideoStaged348() {
+    const budgetMs = reelProcessBudgetMs(pwv348.reelBytes || 0);
+    const outcome = {
+      attempted: true, verified: false, attempts: 0,
+      downloaded: true, blobSize: pwv348.reelBytes || 0,
+      readBack: null, skip: null, everAttached: false,
+      attemptLog: [], finalStage: null, budgetMs,
+      trace: [], cascadeLog: []
+    };
+    const startedAt = Date.now();
+    let everRegistered = false;
+    // [GATEDIAG368-CALL] observer state (v2.1.168;
+    // inert — written only by the diagnostics).
+    let diagInput368 = null;
+    let diagLastSnap368 = -10000;
+    const candidates = findVideoInputCandidates();
+    if (!candidates.length) {
+      // [PWV353-NOCAND-BEGIN] — every rejection out
+      // of the video step names its condition in
+      // the terminal stage (v2.1.153):
+      // pwv348_gate_rejected:<condition>.
+      outcome.skip = "pwv348_gate_rejected:no_video_input";
+      outcome.finalStage = outcome.skip;
+      recordStepNote("pwv348_video", "video gate rejected (no_video_input) — no video input candidate on the composer");
+      // [GATEDIAG368-CALL]
+      gateDiagTrace368("verdict", { branch: "reject:no_video_input",
+        folder: String(pwv348.folder || "").slice(0, 40),
+        snap: gateDiagSnapText368(gateDiagSnapshot368(null)) });
+      return outcome;
+      // [PWV353-NOCAND-END]
+    }
+    // [PWV380-FRONT-BEGIN] — front the window
+    // for the video step (v2.1.180). The wake era
+    // is closed, and the record is complete:
+    // .178's CDP visibility override was refused
+    // by Chrome (-32601); .179's main-world spoof
+    // verified live in the page on all 3 desk
+    // attempts (visOvr=true) and registration
+    // still never happened — and neither did it
+    // in a covered-but-active window, whose own
+    // witnesses read hidden / unfocused (Chrome
+    // counts occlusion as hidden). Every success
+    // on record is a watched run: the Facebook
+    // window truly in front, its tab active. The
+    // composer is not checking a flag; a page
+    // that is not genuinely rendered never
+    // processes the video. So .180 supplies the
+    // real thing, briefly: the worker fronts
+    // this tab's window (frontStep380) before
+    // the candidate loop, the step then waits
+    // for the page's own visibility witness to
+    // read "visible" before the set, and focus
+    // is restored after the verdict — on every
+    // exit, the finally at this function's tail
+    // included. fronted is set ONLY when the
+    // fronting calls succeeded AND that witness
+    // read visible; the records carry fronted /
+    // frontErr / frontPolicy so the desk proof
+    // reads which path each attempt took.
+    // Fronting is IDLE-GATED (Matthew's rule): a
+    // window already focused fronts freely
+    // (already_front — no idle check, the user
+    // is on that window anyway); any other
+    // window fronts only when chrome.idle reads
+    // the desk idle (fronted_idle). An active or
+    // locked desk DEFERS the whole job instead:
+    // no front, no set, no abort — the outcome
+    // below returns marked, the caller settles
+    // it back to pending untouched, and a later
+    // claim cycle runs it when the desk idles
+    // or the user is next on Facebook. A
+    // fronting failure that is not a deferral
+    // degrades to exact .179 behavior with the
+    // failure recorded (front_failed).
+    let fronted380 = false;
+    let frontErr380 = null;
+    let frontPolicy380 = null;
+    let frontLive380 = false;
+    // Which window this job's tab was created in
+    // (the worker's alCreateJobTab380 choice,
+    // riding the stored job): "fb_window" when
+    // the tab was deliberately placed in the
+    // window hosting Facebook, "fallback_active"
+    // when no Facebook tab existed and creation
+    // behaved exactly as before. Recorded on the
+    // set record so a desk proof can verify the
+    // tab landed in the intended window — the
+    // fronting above fronts this tab's window,
+    // so this is the window that will surface.
+    const winTarget380 = (job && job.winTarget380) || null;
+    const pwv380Front380 = async (phase380, opts380) => {
+      try {
+        const res380 = await cdpRequest({
+          action: "frontStep380", phase: phase380,
+          dualTried187: !!(opts380 && opts380.dualTried187)
+        });
+        if (res380 && res380.ok) return res380;
+        return { ok: false,
+          error: (res380 && res380.error) ||
+            "pwv380_front_failed" };
+      } catch (e) {
+        return { ok: false, error: "pwv380_front_threw" };
+      }
+    };
+    const restoreFront380 = async () => {
+      if (!frontLive380) return;
+      frontLive380 = false;
+      try { await pwv380Front380("restore"); } catch (e) {}
+    };
+    // [DUAL187-RESOLVE-BEGIN] — the dual-monitor
+    // resolution (v2.1.187). When the worker's front
+    // answer is "dual_check187" (the account's Dual
+    // monitors switch is on and the worker did the
+    // tab half of fronting only — no window was
+    // focused), the page's own visibility witness
+    // decides, polled exactly as the post-front poll
+    // below polls it: visible (the Facebook window
+    // sits uncovered on the second screen) → proceed
+    // in place under the "dual_visible187" policy.
+    // Not visible → the tab-half change is restored
+    // and the front re-runs with dualTried187 set,
+    // so the worker takes the ordinary idle-gated
+    // path — the .186 behavior, untouched. Any other
+    // first answer passes through exactly as .186.
+    // The front_dual187 trace line is the
+    // server-side proof of which way the witness
+    // read; the gate_diag front record carries the
+    // same answer beside the other front records.
+    const dualResolve187 = async (firstFront187) => {
+      if (!firstFront187 || !firstFront187.ok ||
+          firstFront187.policy !== "dual_check187") {
+        return firstFront187;
+      }
+      let dualVisible187 = false;
+      for (let dw187 = 0; dw187 < 10 && !dualVisible187; dw187++) {
+        try {
+          dualVisible187 = document.visibilityState === "visible";
+        } catch (e) { dualVisible187 = false; }
+        if (!dualVisible187) await sleep(250);
+      }
+      try {
+        chrome.runtime.sendMessage(
+          { type: "AUTOLAUNCH_TRACE", stage: "front_dual187",
+            threadRef: null,
+            detail: { witness: dualVisible187 ? "visible" : "hidden",
+              visible: dualVisible187,
+              queueId: (job && job.queueId) || null,
+              vin: (job && job.car && job.car.vin) || null,
+              stock: (job && job.car &&
+                (job.car.stock_num || job.car.stock_number)) || null,
+              winTarget: winTarget380 } },
+          () => { void chrome.runtime.lastError; });
+      } catch (e) { /* tracing never breaks the flow */ }
+      gateDiagTrace368("front", {
+        frontPolicy: dualVisible187
+          ? "dual_visible187" : "dual_hidden187",
+        fronted: dualVisible187, frontErr: null,
+        winTarget: winTarget380,
+        folder: String(pwv348.folder || "").slice(0, 40),
+        queueId: (job && job.queueId) || null
+      });
+      if (dualVisible187) {
+        recordStepNote("pwv348_video", "dual monitors: the Facebook page reads visible on its own screen — posting proceeds there without taking focus");
+        return { ok: true, policy: "dual_visible187",
+          changed: firstFront187.changed === true };
+      }
+      try { await pwv380Front380("restore"); } catch (e) {}
+      return pwv380Front380("front", { dualTried187: true });
+    };
+    // [DUAL187-RESOLVE-END]
+    const front380 = await dualResolve187(await pwv380Front380("front"));
+    if (front380.ok &&
+        (front380.policy === "deferred_active" ||
+         front380.policy === "deferred_locked")) {
+      frontPolicy380 = front380.policy;
+      outcome.frontDeferred380 = true;
+      outcome.frontPolicy380 = front380.policy;
+      outcome.finalStage = "pwv380_" + front380.policy;
+      gateDiagTrace368("front", {
+        frontPolicy: frontPolicy380, fronted: false,
+        frontErr: null, winTarget: winTarget380,
+        folder: String(pwv348.folder || "").slice(0, 40),
+        queueId: (job && job.queueId) || null
+      });
+      recordStepNote("pwv348_video", "pwv380 fronting deferred (" + front380.policy + ") — the desk is in use; the video post waits for an idle moment or a Facebook visit");
+      return outcome;
+    }
+    if (front380.ok) {
+      frontPolicy380 = front380.policy || null;
+      frontLive380 = front380.changed === true;
+      for (let w380 = 0; w380 < 10 && !fronted380; w380++) {
+        try {
+          fronted380 = document.visibilityState === "visible";
+        } catch (e) { fronted380 = false; }
+        if (!fronted380) await sleep(250);
+      }
+      if (!fronted380) frontErr380 = "pwv380_still_hidden";
+    } else {
+      frontPolicy380 = "front_failed";
+      frontErr380 = front380.error || "pwv380_front_failed";
+    }
+    if (fronted380) {
+      recordStepNote("pwv348_video", "pwv380 window fronted (" + (frontPolicy380 || "?") + ") — the page is genuinely rendered for the video step; focus returns after the verdict");
+    } else if (frontPolicy380 === "front_failed") {
+      recordStepNote("pwv348_video", "pwv380 fronting failed (" + (frontErr380 || "unknown") + ") — proceeding exactly as .179");
+    } else {
+      recordStepNote("pwv348_video", "pwv380 fronted (" + (frontPolicy380 || "?") + ") but the page still does not read visible — proceeding; the gate decides");
+    }
+    // [PWV380-FRONT-END]
+    try { // [PWV380-TRY]
+    let setOk = false;
+    // [PWV353-TRACK-BEGIN] — the candidate loop's
+    // failure bookkeeping (v2.1.153): the last set
+    // error and whether any set landed, so a loop
+    // that never registers can name why (the pure
+    // set-failure mapper reads these).
+    let lastSetError353 = null;
+    let anySetOk353 = false;
+    // [PWV353-TRACK-END]
+    for (let ci = 0; ci < candidates.length && !setOk; ci++) {
+      outcome.attempts++;
+      let input = candidates[ci];
+      try {
+        const armed = await activateVideoTile(input, ci);
+        if (armed && armed.input) input = armed.input;
+      } catch (e) { /* arming is best-effort */ }
+      // [PWV349-FRESH-BEGIN] — note 77's lesson in the
+      // create flow: the photo upload re-renders the
+      // media grid continuously (Nov 18 Tundra
+      // recording), so a candidate chosen before it can
+      // be a dead node by set time. A detached candidate
+      // is re-read at the same rank before the set; the
+      // set's own guard names the case if the fresh read
+      // is detached too.
+      if (input && input.isConnected === false) {
+        try {
+          const fresh349 = findVideoInputCandidates();
+          if (fresh349[ci]) input = fresh349[ci];
+        } catch (e) { /* the set's guard names it */ }
+      }
+      // [PWV349-FRESH-END]
+      // [PWV377-LADDER-BEGIN] — the video delivery is
+      // the CDP staged set, ALONE (v2.1.177). The
+      // .169-.176 ladder led each candidate with a
+      // trusted drag (rung 1, [PWV369]) and spent
+      // this set only when the drop did not
+      // register. The .176 witnesses settled what
+      // that order cost: on 2026-11-30, in a hidden,
+      // unfocused composer tab, the drag was
+      // silently ignored on 3 of 3 attempts — the
+      // video input never gained the file (inList
+      // frozen), the tray never showed a video
+      // (trayV 0), no upload request fired (upN 0),
+      // vis "hidden" / foc false at every drop —
+      // while the day's two clears ran with the tab
+      // visible. The staged CDP set
+      // (DOM.setFileInputFiles on the marked input,
+      // paths from the worker's staging record) is
+      // the delivery that lands the photos in any
+      // tab state, so it is now the ONLY delivery:
+      // no drag is spent on the video in this flow,
+      // and there is no second mechanism behind it.
+      // A refused set keeps its name in the
+      // bookkeeping below and the attempt proceeds
+      // to the gate exactly as a silent drop did —
+      // the gate, its verdicts and its budgets are
+      // unchanged, and the .176 witnesses ride the
+      // set record (mech "cdp377") so the first
+      // background batch reads clean.
+      const res = await pwv348SetStaged(input, "video");
+      outcome.cascadeLog.push({
+        cand: ci, mech: "cdp380",
+        set: res.ok ? "ok" : (res.error || "fail")
+      });
+      // [PWV353-LASTERR-BEGIN] — a refused set keeps
+      // its error and a landed set is remembered
+      // (v2.1.153; the failure naming below reads
+      // both).
+      if (!res.ok) {
+        lastSetError353 = res.error || "pwv348_set_failed";
+        continue;
+      }
+      anySetOk353 = true;
+      // [PWV353-LASTERR-END]
+      // [GATEDIAG368-CALL] record the set, and a +2s
+      // files[0] read-back on a fire-and-forget timer —
+      // the flow does not wait for it; it lands inside
+      // the registration watch below (v2.1.168).
+      diagInput368 = input;
+      gateDiagTrace368("set", {
+        file: "reel.mp4", mech: "cdp380",
+        fronted: fronted380, frontErr: frontErr380, frontPolicy: frontPolicy380, winTarget: winTarget380, // [PWV380-SETREC]
+        folder: String(pwv348.folder || "").slice(0, 40),
+        bytes: pwv348.reelBytes || 0, cand: ci,
+        queueId: (job && job.queueId) || null
+      });
+      try {
+        const diagInputAtSet368 = input;
+        setTimeout(() => {
+          gateDiagTrace368("set_readback", {
+            folder: String(pwv348.folder || "").slice(0, 40),
+            file0: gateDiagFile0368(diagInputAtSet368)
+          });
+        }, 2000);
+      } catch (e) { /* diagnostics never break the flow */ }
+      const reg = await watchReelRegistration(20000, "reel.mp4")
+        .catch(() => ({ seen: false }));
+      if (reg && reg.seen) { everRegistered = true; setOk = true; }
+      // [PWV377-LADDER-END]
+    }
+    if (!setOk && !everRegistered) {
+      // [PWV353-SETFAIL-BEGIN] — the failure names
+      // its condition (v2.1.153): a set that never
+      // landed is not "never registered" — the pure
+      // mapper reads the loop's bookkeeping (a size
+      // refusal, a missing stage, a dead set), and
+      // a landed-but-silent set keeps
+      // never_registered.
+      const cond353 = pwv353SetFailureCondition(
+        lastSetError353, anySetOk353);
+      outcome.skip = "pwv348_gate_rejected:" + cond353;
+      outcome.finalStage = outcome.skip;
+      recordStepNote("pwv348_video",
+        "video gate rejected (" + cond353 + ") — " +
+        (anySetOk353
+          ? "the staged reel was set but never registered on any candidate"
+          : "the staged reel could not be set on any candidate (last error: " +
+            (lastSetError353 || "unknown") + ")"));
+      // [GATEDIAG368-CALL]
+      gateDiagTrace368("verdict", { branch: "reject:set_failure",
+        condition: cond353,
+        fronted: fronted380, frontErr: frontErr380, frontPolicy: frontPolicy380, // [PWV380-VSETFAIL]
+        folder: String(pwv348.folder || "").slice(0, 40),
+        snap: gateDiagSnapText368(gateDiagSnapshot368(diagInput368)) });
+      await restoreFront380(); // [PWV380-C1]
+      return outcome;
+      // [PWV353-SETFAIL-END]
+    }
+    outcome.everAttached = true;
+    // [PWV353-GATE-BEGIN] — the gate waits on its
+    // own clocks, and names its condition
+    // (v2.1.153). The .148-.152 loop fed the pure
+    // decider an elapsedMs measured from the top
+    // of this function: candidate arming plus the
+    // 20s registration watch had already spent the
+    // decider's 10s vanished grace before the
+    // gate's first poll, so a single counter-0
+    // read — the Videos header renders seconds
+    // after the loading text clears — convicted a
+    // healthy upload, and the conviction wore the
+    // one generic stage that could not say which
+    // condition failed. Four Nov 18 runs died
+    // there, interleaved with three clean passes
+    // under identical code. The gate now tracks
+    // its own state: vanishMs is the CONTINUOUS
+    // stretch the gate itself has watched the
+    // counter read 0 with no loading phase and no
+    // gate text (any movement resets it), the
+    // size-scaled budget still bounds the whole
+    // attach, and a rejection names its condition
+    // in the step note, the outcome stage, and so
+    // the row's terminal code
+    // (reel_gate_abort:pwv348_gate_rejected:<condition>).
+    // An unverified video still aborts BEFORE
+    // Publish — patience never becomes a pass.
+    const gateStartedAt353 = Date.now();
+    let vanishSince353 = null;
+    let everCounter353 = false;
+    for (;;) {
+      const obs = {
+        loading: false, gateText: false, counter: 0,
+        firstTileVideo: false, everRegistered,
+        elapsedMs: Date.now() - startedAt, budgetMs
+      };
+      try { obs.loading = !!videoLoadingPhase(); } catch (e) {}
+      try { obs.gateText = !!videoLoadingNotice(); } catch (e) {}
+      try { obs.counter = videoAttachedCount() || 0; } catch (e) {}
+      try { obs.firstTileVideo = pwv348FirstTileIsVideo(); } catch (e) {}
+      if (obs.counter >= 1) everCounter353 = true;
+      if (obs.counter === 0 && !obs.loading && !obs.gateText) {
+        if (vanishSince353 == null) vanishSince353 = Date.now();
+      } else {
+        vanishSince353 = null;
+      }
+      const verdict353 = decidePwvGate353({
+        loading: obs.loading, gateText: obs.gateText,
+        counter: obs.counter,
+        firstTileVideo: obs.firstTileVideo,
+        everRegistered, everCounter: everCounter353,
+        vanishMs: vanishSince353 == null ? 0 :
+          Date.now() - vanishSince353,
+        totalElapsedMs: obs.elapsedMs, budgetMs
+      });
+      outcome.trace.push({
+        t: Math.round(obs.elapsedMs / 1000),
+        loading: obs.loading, counter: obs.counter,
+        first: obs.firstTileVideo, state: verdict353.state,
+        condition: verdict353.condition || null,
+        vanishS: vanishSince353 == null ? 0 :
+          Math.round((Date.now() - vanishSince353) / 1000)
+      });
+      // [GATEDIAG368-CALL] a composer snapshot every
+      // ~5s of gate time — passive reads riding the
+      // gate's own 2s poll; no new waits (v2.1.168).
+      if (Date.now() - gateStartedAt353 - diagLastSnap368 >= 5000) {
+        diagLastSnap368 = Date.now() - gateStartedAt353;
+        const snap368 = gateDiagSnapshot368(diagInput368);
+        snap368.tGateS = Math.round(diagLastSnap368 / 1000);
+        snap368.vanishS = vanishSince353 == null ? 0 :
+          Math.round((Date.now() - vanishSince353) / 1000);
+        gateDiagTrace368("snap", {
+          folder: String(pwv348.folder || "").slice(0, 40),
+          state: verdict353.state,
+          tGateS: snap368.tGateS, counter: snap368.counter,
+          counterText: snap368.counterText,
+          videosText: snap368.videosText, videoEl: snap368.videoEl,
+          loading: snap368.loading, gateText: snap368.gateText,
+          vanishS: snap368.vanishS, file0: snap368.file0,
+          text: gateDiagSnapText368(snap368)
+        });
+      }
+      if (verdict353.state === "cleared") {
+        outcome.verified = true;
+        outcome.readBack = obs.counter;
+        outcome.finalStage = "pwv348_gate_cleared";
+        recordStepNote("pwv348_video", "video gate cleared — Videos · " + obs.counter + "/1, lead tile verified");
+        // [GATEDIAG368-CALL]
+        gateDiagTrace368("verdict", {
+          branch: gateDiagBranch368("cleared", null, 0,
+            PWV353_VANISH_MS, everRegistered),
+          condition: null, finalCounter: obs.counter,
+          fronted: fronted380, frontErr: frontErr380, frontPolicy: frontPolicy380, // [PWV380-VCLEAR]
+          folder: String(pwv348.folder || "").slice(0, 40),
+          snap: gateDiagSnapText368(gateDiagSnapshot368(diagInput368))
+        });
+        await restoreFront380(); // [PWV380-C2]
+        return outcome;
+      }
+      if (verdict353.state !== "wait") {
+        outcome.skip = "pwv348_gate_rejected:" + verdict353.condition;
+        outcome.finalStage = outcome.skip;
+        recordStepNote("pwv348_video",
+          "video gate rejected (" + verdict353.condition +
+          ") — counter " + obs.counter +
+          ", loading " + (obs.loading ? "yes" : "no") +
+          ", gate text " + (obs.gateText ? "yes" : "no") +
+          ", lead tile " +
+          (obs.firstTileVideo ? "video" : "not video") +
+          ", counter-0 stretch " +
+          (vanishSince353 == null ? 0 :
+            Math.round((Date.now() - vanishSince353) / 1000)) +
+          "s (vanish line " +
+          Math.round(PWV353_VANISH_MS / 1000) +
+          "s), gate " +
+          Math.round((Date.now() - gateStartedAt353) / 1000) +
+          "s into a " + Math.round(budgetMs / 1000) +
+          "s budget — the post aborts rather than publish bare");
+        // [GATEDIAG368-CALL]
+        gateDiagTrace368("verdict", {
+          branch: gateDiagBranch368(verdict353.state,
+            verdict353.condition,
+            vanishSince353 == null ? 0 : Date.now() - vanishSince353,
+            PWV353_VANISH_MS, everRegistered),
+          condition: verdict353.condition, finalCounter: obs.counter,
+          fronted: fronted380, frontErr: frontErr380, frontPolicy: frontPolicy380, // [PWV380-VREJ]
+          folder: String(pwv348.folder || "").slice(0, 40),
+          snap: gateDiagSnapText368(gateDiagSnapshot368(diagInput368))
+        });
+        await restoreFront380(); // [PWV380-C3]
+        return outcome;
+      }
+      await sleep(2000);
+    }
+    // [PWV353-GATE-END]
+    } finally { await restoreFront380(); } // [PWV380-FINALLY]
+  }
+  // [PWV348-CONTENT-END]
+
   // Attach the job's intro video (v2.1.53; outcome + read-back
   // + one retry since v2.1.86, header note 41; mechanism
   // reworked v2.1.87, header note 42). Returns the attach
@@ -3446,31 +5792,113 @@
   // processed, AND the Videos counter reads it back. Every
   // skip names itself in the console. The caller continues
   // the post identically either way.
-  // One attach attempt (v2.1.87, header note 42): set the
-  // clip on the composer's video input and poll the
-  // processing verdict until it settles or the size-scaled
-  // budget expires. NEVER removes the clip: a timeout
-  // leaves a slow-but-healthy upload in place — it may
-  // finish during the step walk, and the pre-Publish check
-  // is the authority on whether it did. (<=2.86 clicked
-  // Remove on a timeout, deleting uploads that were merely
-  // slow.) Returns the attempt record the outcome logs.
-  async function runAttachAttempt(blob, name, budgetMs, label) {
-    const input = findVideoInput();
-    if (!input) {
+  // One attach attempt (v2.1.87, header note 42;
+  // cascade v2.1.120, background note 71): register the
+  // clip on the composer, then poll the processing
+  // verdict until it settles or the size-scaled budget
+  // expires. NEVER removes the clip: a timeout leaves a
+  // slow-but-healthy upload in place — it may finish
+  // during the step walk, and the pre-Publish check is
+  // the authority on whether it did. (<=2.86 clicked
+  // Remove on a timeout, deleting uploads that were
+  // merely slow.) Returns the attempt record the outcome
+  // logs — since 3.20 with the cascade record and the
+  // media-evidence latch.
+  // Registration is the cascade above: candidates in
+  // strength order; per candidate a tile-armed QUICK
+  // DataTransfer set, then the trusted CDP set on the
+  // same candidate (cdpSetReelFile — the editor flow's
+  // own machinery, note 44). A step that registers
+  // hands over to the processing poll, whose discipline
+  // is 3.19's exactly (the loading phase must CLEAR
+  // before "done" — the census's gate). Total silence
+  // across the whole cascade, plus one final sweep, is
+  // the only road to the timeout record below — and
+  // through it, to the gate's no_register.
+  async function runAttachAttempt(blob, name, budgetMs, label, videoUrl) {
+    const candidates = findVideoInputCandidates();
+    if (!candidates.length) {
       return { verdict: "no_input", everAttached: false,
-        signature: false, elapsedMs: 0, budgetMs, readBack: 0 };
+        signature: false, elapsedMs: 0, budgetMs, readBack: 0,
+        mediaSeen: false, cascade: [] };
     }
-    const file = new File([blob], name, { type: blob.type || "video/mp4" });
-    const dt = new DataTransfer();
-    dt.items.add(file);
-    input.files = dt.files;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
+    const startedAt = Date.now();
+    const cascade = [];
+    let mediaSeen = false;
+    let registered = false;
+    for (;;) {
+      const step = decideReelCascadeStep(
+        { candidates: candidates.length, steps: cascade });
+      if (step.action === "poll") { registered = true; break; }
+      if (step.action === "exhausted") break;
+      if (Date.now() - startedAt >= budgetMs) break;
+      const windowMs = reelCascadeWindowMs(
+        budgetMs - (Date.now() - startedAt),
+        reelCascadeStepsLeft(candidates.length, cascade),
+        step.action);
+      let input = candidates[step.cand];
+      if (step.action === "dt") {
+        const arm = await activateVideoTile(input, step.cand);
+        if (arm.input) input = arm.input;
+        setVideoFileViaDataTransfer(input, blob, name);
+        traceReelCount("set:" + label + ":c" + step.cand + "dt");
+        const w = await watchReelRegistration(windowMs, name);
+        if (w.media) mediaSeen = true;
+        cascade.push({ mech: "dt", cand: step.cand,
+          result: w.seen ? "registered" : "silent",
+          witness: w.witness, tile: arm.clicked === true });
+        recordStepNote("reel_cascade",
+          "dt c" + step.cand + (w.seen ? " registered" : " silent") +
+            (w.witness ? " via:" + w.witness : ""),
+          "tile:" + (arm.clicked === true) +
+            " window_s:" + Math.round(windowMs / 1000));
+      } else {
+        const res = videoUrl
+          ? await cdpSetReelFile(input, videoUrl, name)
+          : { ok: false, error: "cdp_no_url" };
+        const pick = decideEditAttachMech(res);
+        if (pick.mech !== "cdp") {
+          cascade.push({ mech: "cdp", cand: step.cand,
+            result: "error", witness: null, error: pick.reason });
+          recordStepNote("reel_cascade",
+            "cdp c" + step.cand + " error",
+            "reason:" + (pick.reason || "cdp_unavailable"));
+          continue;
+        }
+        const w = await watchReelRegistration(windowMs, name);
+        if (w.media) mediaSeen = true;
+        cascade.push({ mech: "cdp", cand: step.cand,
+          result: w.seen ? "registered" : "silent",
+          witness: w.witness });
+        recordStepNote("reel_cascade",
+          "cdp c" + step.cand + (w.seen ? " registered" : " silent") +
+            (w.witness ? " via:" + w.witness : ""),
+          "window_s:" + Math.round(windowMs / 1000));
+      }
+    }
+    if (!registered) {
+      // One final sweep before the silence is believed:
+      // a set that landed just after its window closed
+      // still counts as registered.
+      const w = await watchReelRegistration(5000, name);
+      if (w.media) mediaSeen = true;
+      if (w.seen) {
+        cascade.push({ mech: "sweep", cand: -1,
+          result: "registered", witness: w.witness });
+        registered = true;
+      }
+    }
+    if (!registered) {
+      const rec = { verdict: "timeout", everAttached: false,
+        signature: false, elapsedMs: Date.now() - startedAt,
+        budgetMs, readBack: 0, mediaSeen, cascade };
+      traceReelCount("exit:" + label + ":timeout");
+      return rec;
+    }
     traceReelCount("set:" + label);
     // Wait for Facebook to take it, then to finish processing
     // it: the form refuses to proceed while a video loads, so
     // Publish must never race a half-processed clip.
-    const startedAt = Date.now();
     let everAttached = false;
     let signature = false;
     let verdict = "wait";
@@ -3478,7 +5906,7 @@
       await sleep(1500);
       const count = videoAttachedCount();
       const obs = {
-        stillLoading: videoLoadingNotice(),
+        stillLoading: videoLoadingPhase(),
         removePresent: !!removeVideoButton(),
         counterAttached: videoCounterAttached(),
         count,
@@ -3498,7 +5926,8 @@
     }
     const rec = { verdict, everAttached, signature,
       elapsedMs: Date.now() - startedAt, budgetMs,
-      readBack: verdict === "rejected" ? 0 : videoAttachedCount() };
+      readBack: verdict === "rejected" ? 0 : videoAttachedCount(),
+      mediaSeen, cascade };
     traceReelCount("exit:" + label + ":" + verdict);
     return rec;
   }
@@ -3515,7 +5944,7 @@
     const outcome = { attempted: false, verified: false, attempts: 0,
       downloaded: false, blobSize: 0, readBack: 0, skip: null,
       everAttached: false, attemptLog: [], finalStage: null,
-      budgetMs: 0, trace: "" };
+      budgetMs: 0, trace: "", cascadeLog: [] };
     if (!introVideo) return outcome;
     outcome.attempted = true;
     reelTraceT0 = Date.now();
@@ -3576,10 +6005,15 @@
         say("Adding your intro video…");
       }
       const rec = await runAttachAttempt(blob, name, budgetMs,
-        "a" + outcome.attempts);
+        "a" + outcome.attempts, introVideo.url);
       outcome.attemptLog.push(Object.assign(
         { stage: "early", n: outcome.attempts }, rec));
-      if (rec.everAttached) outcome.everAttached = true;
+      if (rec.everAttached || rec.mediaSeen) {
+        outcome.everAttached = true;
+      }
+      if (Array.isArray(rec.cascade)) {
+        outcome.cascadeLog = outcome.cascadeLog.concat(rec.cascade);
+      }
       outcome.readBack = rec.readBack;
       if (rec.verdict === "no_input") {
         outcome.skip = "intro_video_input_not_found";
@@ -3667,10 +6101,13 @@
         say("Adding your intro video…");
         const rec = await runAttachAttempt(reelVideoBlob,
           reelVideoName || "intro.mp4",
-          reelProcessBudgetMs(reelVideoBlob.size), "repair");
+          reelProcessBudgetMs(reelVideoBlob.size), "repair",
+          introVideo.url);
         reelAttachOutcome.attemptLog.push(Object.assign(
           { stage: "repair", n: 1 }, rec));
-        if (rec.everAttached) reelAttachOutcome.everAttached = true;
+        if (rec.everAttached || rec.mediaSeen) {
+          reelAttachOutcome.everAttached = true;
+        }
         count = videoAttachedCount();
         reelAttachOutcome = applyPrePublishVerdict(reelAttachOutcome,
           { count, stage: "repair" });
@@ -3732,6 +6169,37 @@
       return true;
     }) || null;
   }
+
+  // [PURE-PUBLISH-HIT-381-BEGIN] — extracted and
+  // unit-exercised by the test harness; keep free of
+  // DOM/chrome references (a URL string in, a plain
+  // verdict out). The publish-hit ruling (v2.1.181):
+  // a passive detectPublished hit whose URL is the
+  // Selling page (or a commerce listing page) is NOT
+  // proof the listing is live — it proves only that
+  // the flow ARRIVED at the surface where Facebook
+  // parks refused submissions: a duplicate it holds
+  // unpublished renders there as a card under "Needs
+  // attention" (header note 26), and the passive
+  // detector never looks at the card. Such a hit must
+  // be settled by the Selling-page scan
+  // (runVerifyPublished: strict match, shells split
+  // from live) before anything is reported posted.
+  // The Tahoe NT6927A, 2026-11-30: posted with
+  // video, "Listing confirmed live" — Facebook had
+  // held the listing unpublished as a duplicate
+  // (item 1710734920551983) and Matthew removed it
+  // by hand. Item-page hits and the success-text
+  // vocabulary keep confirming directly, exactly as
+  // since v2.1.7: no evidence ties them to a held
+  // duplicate. The URL test mirrors detectPublished's
+  // own selling/commerce clause, so the two can
+  // never disagree about which hits are landings.
+  function publishHitNeedsScan381(hitUrl) {
+    if (!hitUrl) return false;
+    return /marketplace\/you\/selling|commerce\/listing/.test(String(hitUrl));
+  }
+  // [PURE-PUBLISH-HIT-381-END]
 
   function detectPublished() {
     const url = window.location.href;
@@ -3810,54 +6278,63 @@
   // ---- description ------------------------------------------------------
   // [PURE-RICHDESC-BEGIN] — extracted and unit-exercised by
   // the test harness; keep free of DOM/chrome references.
-  // Rich listing descriptions (REBUILD, 2026-11-10 — Matthew's
-  // build; header note 46 in the content script and the
-  // worker): the emoji format the competitor posters use, fed
-  // ONLY by the car's scraped VDP payload (scraped_inventory
-  // .vdp_features — highlights, factory packages, exact-phrase
-  // claims, and the most specific engine/transmission strings,
-  // captured by the rebuild scraper from the dealer's own
-  // vehicle page). GROUNDING RULE: nothing renders that is not
-  // in the payload — no invented features, no inferred claims,
-  // no fact-asserting blurbs; the feature names print plain.
-  // When the account's rich_descriptions setting is off the
-  // composers never call this; when it is on but the car
-  // carries no usable payload, buildRichDescription returns ""
-  // and every composer falls back to the plain template
-  // BYTE-IDENTICAL to before this feature existed. PRICE
-  // RULE: package dollar values are factory OPTION prices,
-  // not the car's price — a package prints as its name only
-  // (richPackageName strips the value tail), and a final guard
-  // refuses the rich text outright when any $ figure other
-  // than the advertised price line survives. The one exception
-  // is the composer's own facts block: the advertised "Price:"
-  // line, which the guard counts exactly.
-  // Category map: the Highlighted Features shortlist is sorted
-  // by keyword, tested in the order safety → capability →
-  // tech → comfort (first match wins), so "Adaptive Cruise
-  // Control" lands in safety (adaptive cruise beats the plain
-  // cruise-control comfort term) and heated tech never
-  // outranks a safety term. Unmatched items are still real
-  // scraped features — they print under MORE FEATURES, capped
-  // like every section (section cap 6, package cap 8) so the
-  // post stays readable.
-  const RICH_SECTION_CAP = 6;
-  const RICH_PACKAGE_CAP = 8;
-  const RICH_FEATURE_CATEGORIES = [
-    { key: "safety", re: /\b(blind spot|lane|collision|brake assist|emergency brak|automatic braking|backup camera|back-up camera|rear view camera|rearview camera|parking sensor|park assist|parking assist|cross traffic|pedestrian|airbags?|air bags?|traction control|stability control|tire pressure|tpms|anti-lock|antilock|abs|adaptive cruise|hill hold|hill descent|daytime running)\b/ },
-    { key: "capability", re: /\b(4wd|awd|4x4|four-wheel|all-wheel|front-wheel drive|rear-wheel drive|tow|towing|hitch|trailer|payload|bed liner|tonneau|skid plate|off-road|off road|differential|transfer case|axle ratio|ground clearance|fox racing|roof rack|running boards?|side steps?|locking hubs?|sway control)\b/ },
-    { key: "tech", re: /\b(bluetooth|carplay|android auto|navigation|wi-fi|wifi|hotspot|usb|touchscreen|touch screen|infotainment|satellite radio|siriusxm|hd radio|speakers?|sound system|audio system|wireless charging|aux input|voice recognition|voice control|sync|uconnect|onstar|telematics|hands-free|hands free)\b/ },
-    { key: "comfort", re: /\b(heated|cooled|ventilated|leather|seats?|seating|sunroof|moonroof|climate|air conditioning|a\/c|remote start|remote engine start|keyless|cruise control|lumbar|armrest|steering wheel|memory|dual-zone|tri-zone|floor mats|all-weather)\b/ }
-  ];
-  function richFeatureCategory(name) {
-    const t = String(name == null ? "" : name).toLowerCase();
-    for (let i = 0; i < RICH_FEATURE_CATEGORIES.length; i++) {
-      if (RICH_FEATURE_CATEGORIES[i].re.test(t)) {
-        return RICH_FEATURE_CATEGORIES[i].key;
-      }
-    }
-    return "other";
-  }
+  // Rich listing descriptions (REBUILD, 2026-11-10 —
+  // Matthew's build; header note 46 in the content
+  // script and the worker). LAYOUT (JT format,
+  // 2026-12-06): the emoji-section structure Matthew
+  // picked from Jeffery Turley's listings — a 🔥 title
+  // line, the sourced spec header (color / interior /
+  // miles / engine | transmission), the per-body-type
+  // hook sentence, ✨ VEHICLE HIGHLIGHTS ✨ (sourced
+  // CARFAX claim findings, the drivetrain fact, then
+  // any feature that fits no section), the feature
+  // sections (👑 COMFORT & CONVENIENCE, 📶 TECH &
+  // SAFETY, ⚡ CAPABILITY — each printing only when
+  // the car carries a feature for it), the account's
+  // own 🤝 WHY BUY block (per-account configured
+  // bullets only; unconfigured accounts omit it), and
+  // the 📍 LOCATION & CONTACT block, closing with
+  // Stock # + VIN exactly as before. Supersedes the
+  // Shane Cook layout (v2.1.182, 2026-12-01). Fed
+  // ONLY by the car's scraped VDP payload
+  // (scraped_inventory.vdp_features — highlights,
+  // factory packages, exact-phrase claims, engine
+  // specs / strings, drivetrain — captured by the
+  // scraper from the dealer's own vehicle page) plus
+  // the account's configured identity strings.
+  // GROUNDING RULE: nothing renders that is not in
+  // the payload or the account's own configuration —
+  // no invented features, no inferred claims, no
+  // fact-asserting blurbs; a missing field drops its
+  // line cleanly. Section bucketing only REORDERS
+  // the sourced feature set the composer has always
+  // printed (same caps, same dedupe, same polish):
+  // every feature in that set lands in a section or
+  // in HIGHLIGHTS — bucketing itself drops nothing.
+  // When the account's rich_descriptions setting is
+  // off the composers never call this; when it is on
+  // but the car carries no usable payload,
+  // buildRichDescription returns "" and every composer
+  // falls back to the plain template BYTE-IDENTICAL
+  // to before this feature existed. CARFAX RULE: the
+  // payload's claims are exact-phrase flags
+  // (one_owner, no_accidents) — a sourced claim
+  // prints as a ✅ finding; no sourced claim, no
+  // CARFAX bullet. The raw CARFAX URL never prints:
+  // links in Facebook post text are not clickable
+  // (dead weight). No "$ below CARFAX Value" badge
+  // exists in the payload — none is invented. PRICE
+  // RULE: the format carries no price line (the price
+  // lives in Facebook's own field); package dollar
+  // values are factory OPTION prices, not the car's
+  // price — a package prints as its name only
+  // (richPackageName strips the value tail), and a
+  // final guard refuses the rich text outright when
+  // any $ figure other than the advertised price
+  // itself survives. The city in the contact line is
+  // tail-parsed from the dealership address
+  // (richCityState) and omitted when the parse fails
+  // — never guessed.
   function richPackageName(pkg) {
     // "Spray-In Bed Liner ($595 value)" → "Spray-In Bed
     // Liner": only a parenthetical carrying a $ figure is
@@ -3883,6 +6360,177 @@
         .trim();
     }
     return t;
+  }
+  function richCleanFeedString(s) {
+    // Polish (2.99): the dealer feed's raw "-inc:" artifact
+    // prints as ", incl. " - the FIRST occurrence only, words
+    // after it verbatim; a string ending right at the
+    // fragment drops it. Punctuation only (no-invention
+    // rule); a string without the artifact passes through
+    // untouched, so unaffected cars render byte-identical.
+    const t = String(s == null ? "" : s);
+    const frag = " -inc: ";
+    const i = t.indexOf(frag);
+    if (i >= 0) return t.slice(0, i) + ", incl. " + t.slice(i + frag.length);
+    const tail = " -inc:";
+    if (t.endsWith(tail)) return t.slice(0, t.length - tail.length).trimEnd();
+    return t;
+  }
+  function richEngineSpecsLine(vf) {
+    // Engine specs (2026-11-13): the scraper stores
+    // vf.engine_specs = { disp_l, hp, cyl, fuel } — page
+    // parse first, NHTSA vPIC fallback; HP is vPIC-only
+    // and stored null for hybrids (engine-only figure).
+    // Matt's priority (2026-11-13): size + fuel lead,
+    // HP is the optional tail — "3.5L Gas, 6 cylinder,
+    // 285 HP". Returns "" when no usable spec exists so
+    // the caller falls back to the raw engine string
+    // byte-identically. Never guesses: a missing part is
+    // omitted, never placeholdered.
+    const es = (vf && typeof vf.engine_specs === "object" &&
+      vf.engine_specs) ? vf.engine_specs : null;
+    if (!es) return "";
+    const num = (v) => {
+      const n = (v != null && v !== "") ? Number(v) : NaN;
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
+    const disp = num(es.disp_l);
+    const hp = num(es.hp);
+    const cylN = num(es.cyl);
+    const cyl = cylN != null ? Math.round(cylN) : null;
+    const fuel = typeof es.fuel === "string"
+      ? es.fuel.trim() : "";
+    if (fuel === "Electric" && disp == null && cyl == null) {
+      return hp != null
+        ? `Electric, ${Math.round(hp)} HP` : "Electric";
+    }
+    const parts = [];
+    let head = "";
+    if (disp != null) {
+      head = `${(Math.round(disp * 10) / 10).toFixed(1)}L`;
+    }
+    if (fuel) head = head ? `${head} ${fuel}` : fuel;
+    if (head) parts.push(head);
+    if (cyl != null) parts.push(`${cyl} cylinder`);
+    if (hp != null) parts.push(`${Math.round(hp)} HP`);
+    return parts.join(", ");
+  }
+  function richCityState(addr) {
+    // "3315 US Route 60, Huntington, WV 25705" →
+    // "Huntington, WV": the contact line's city segment,
+    // tail-parsed from the account's dealership
+    // address. Conservative — it needs the full
+    // ", City, ST" tail (ZIP optional); anything else
+    // returns "" and the segment is omitted, never
+    // guessed.
+    const m = /,\s*([^,]{2,}),\s*([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?\s*$/
+      .exec(String(addr || "").trim());
+    return m ? `${m[1].trim()}, ${m[2]}` : "";
+  }
+  // JT format (2026-12-06): the feature-section
+  // bucketer. Keyword buckets over the polished
+  // feature name, first match wins, in the order
+  // capability → comfort → tech & safety; a name
+  // matching nothing returns "" and the caller files
+  // it under ✨ VEHICLE HIGHLIGHTS — never dropped.
+  // The lists are deliberately plain substrings of
+  // the dealer feed's own vocabulary.
+  const RICH_JT_CAPABILITY = ["tow", "trailer",
+    "hitch", "off-road", "off road", "skid", "locking",
+    "limited slip", "differential", "axle", "crawl",
+    "terrain", "hill descent", "roof rack",
+    "running board", "exhaust", "winch", "lift kit",
+    "bed liner", "payload"];
+  const RICH_JT_COMFORT = ["leather", "heated",
+    "ventilated", "cooled", "remote start", "cruise",
+    "seat", "liftgate", "tailgate", "keyless",
+    "sunroof", "moonroof", "climate",
+    "air conditioning", "memory", "lumbar", "power",
+    "armrest"];
+  const RICH_JT_TECHSAFETY = ["bluetooth", "carplay",
+    "android auto", "navigation", "wi-fi", "wifi",
+    "hotspot", "wireless", "charging", "aux", "radio",
+    "sound", "audio", "speaker", "camera",
+    "blind spot", "lane", "brake", "collision",
+    "high beam", "parking", "sensor", "monitor",
+    "alert", "warning", "display", "screen", "usb",
+    "airbag", "stability", "traction control",
+    "safety", "assist"];
+  function richJtBucket(name) {
+    const n = String(name || "").toLowerCase();
+    if (!n) return "";
+    for (const k of RICH_JT_CAPABILITY) {
+      if (n.includes(k)) return "capability";
+    }
+    for (const k of RICH_JT_COMFORT) {
+      if (n.includes(k)) return "comfort";
+    }
+    for (const k of RICH_JT_TECHSAFETY) {
+      if (n.includes(k)) return "techsafety";
+    }
+    return "";
+  }
+  // The per-feature emoji: first keyword match wins;
+  // the default is the ✅ the highlights have always
+  // carried. Presentation only — the feature name
+  // itself prints exactly as stored (polished).
+  const RICH_JT_EMOJI = [
+    ["remote start", "🔑"], ["keyless", "🔓"],
+    ["leather", "💺"], ["heated", "🔥"],
+    ["cruise", "🚗"], ["bluetooth", "📲"],
+    ["carplay", "📲"], ["android auto", "📲"],
+    ["navigation", "🗺️"], ["wi-fi", "🌐"],
+    ["wifi", "🌐"], ["hotspot", "🌐"],
+    ["camera", "📷"], ["high beam", "💡"],
+    ["brake", "🛡️"], ["blind spot", "🛡️"],
+    ["lane", "🛡️"], ["collision", "🛡️"],
+    ["parking", "🅿️"], ["monitor", "🛡️"],
+    ["warning", "🛡️"], ["assist", "🛡️"],
+    ["sunroof", "☀️"], ["moonroof", "☀️"],
+    ["climate", "❄️"], ["charging", "🔋"],
+    ["seat", "💺"], ["radio", "🎶"], ["sound", "🎶"],
+    ["audio", "🎶"], ["aux", "🎶"], ["tow", "🚛"],
+    ["trailer", "🚛"], ["display", "🖥️"],
+    ["screen", "🖥️"]];
+  function richJtEmoji(name) {
+    const n = String(name || "").toLowerCase();
+    for (const pair of RICH_JT_EMOJI) {
+      if (n.includes(pair[0])) return pair[1];
+    }
+    return "✅";
+  }
+  // A highlight that IS a drivetrain fact (the dealer
+  // feed lists "4WD/AWD" as a feature string): it is
+  // consumed as the HIGHLIGHTS drivetrain line rather
+  // than filed in a section, so the fact prints once.
+  function richJtDriveToken(name) {
+    const n = String(name || "").trim().toLowerCase();
+    return /^(4wd|awd|fwd|rwd|4x4)(\s*\/\s*(4wd|awd))?$/.test(n) ||
+      /^(four|all|front|rear)-wheel drive$/.test(n);
+  }
+  // The HIGHLIGHTS drivetrain line: the resolved
+  // drivetrain (vf.drivetrain — the scraper stores it
+  // dealer-first) wins; a consumed feature token is
+  // the fallback source. 4WD / AWD earn the traction
+  // line Matthew approved in the mock; FWD / RWD
+  // print as plain expanded facts; any other sourced
+  // string prints as stored. No drivetrain sourced,
+  // no line.
+  function richJtDriveLine(driveVal, tokenText) {
+    const src = String(driveVal || tokenText || "").trim();
+    if (!src) return "";
+    const u = src.toUpperCase();
+    if (/\b(4WD|AWD|4X4)\b/.test(u) ||
+        /ALL-WHEEL|FOUR-WHEEL/.test(u)) {
+      return `✅ ${src}, traction for our hills and winter roads`;
+    }
+    if (u === "FWD" || /FRONT-WHEEL/.test(u)) {
+      return "✅ Front-Wheel Drive";
+    }
+    if (u === "RWD" || /REAR-WHEEL/.test(u)) {
+      return "✅ Rear-Wheel Drive";
+    }
+    return `✅ ${src}`;
   }
   function buildRichDescription(car, settings) {
     const vf = (car && typeof car.vdp_features === "object" &&
@@ -3920,58 +6568,47 @@
       String(car.stock_num).trim())
       ? car.stock_num : car.stock_number;
     const stock = stockRaw != null ? String(stockRaw).trim() : "";
-    const carfax = car.carfax_url != null
-      ? String(car.carfax_url).trim() : "";
-    const engine = typeof vf.engine_detail === "string"
-      ? vf.engine_detail.trim() : "";
-    const trans = typeof vf.transmission_detail === "string"
-      ? vf.transmission_detail.trim() : "";
-    // The facts block: the composer's lines, in the
-    // composer's order, under the emoji header — Price
-    // (omitted when there is no usable advertised price: the
-    // scraper's call/none states, or a non-positive stored
-    // price), then VIN, Stock # (setting-gated), the CARFAX
-    // line, and the mileage-default disclosure verbatim.
-    const lines = [];
-    lines.push(`🔥 ${title} 🔥`);
-    if (car.color &&
-        String(car.color).trim().toLowerCase() !== "standard") {
-      lines.push(`🎨 Color: ${car.color}`);
-    }
-    if (car.interior_color &&
-        String(car.interior_color).trim().toLowerCase() !== "standard") {
-      lines.push(`🪑 Interior: ${car.interior_color}`);
-    }
-    if (lm.miles != null) {
-      lines.push(`🛣️ Miles: ${lm.miles.toLocaleString()}`);
-    }
-    const engParts = [];
-    if (engine) engParts.push(`Engine: ${engine}`);
-    if (trans) engParts.push(`Transmission: ${trans}`);
-    if (engParts.length) {
-      lines.push(`⚙️ ${engParts.join(" | ⚙️ ")}`);
-    }
     const priceStatus = String(car.price_status || "")
       .trim().toLowerCase();
     const priceNum = car.price != null ? Number(car.price) : 0;
     const hasPrice = priceStatus !== "call" &&
       priceStatus !== "none" && priceNum > 0;
-    if (hasPrice) {
-      lines.push(`Price: $${priceNum.toLocaleString()}`);
+    // 1) Header block: the 🔥 title, then the sourced
+    // spec lines — color / interior (the "standard"
+    // placeholder never prints, as before), miles, and
+    // engine | transmission. A field the record does
+    // not carry drops its line; the engine line is the
+    // structured specs line, else the polished feed
+    // string (an EV prints its sourced electric line
+    // the same way — no specs, no line).
+    const out = [`🔥 ${title} 🔥`];
+    if (car.color &&
+        String(car.color).trim().toLowerCase() !== "standard") {
+      out.push(`🎨 Color: ${String(car.color).trim()}`);
     }
-    if (car.vin) lines.push(`VIN: ${car.vin}`);
-    if (s.includeStock === true && stock) {
-      lines.push(`Stock #: ${stock}`);
+    if (car.interior_color &&
+        String(car.interior_color).trim().toLowerCase() !== "standard") {
+      out.push(`💺 Interior: ${String(car.interior_color).trim()}`);
     }
-    if (carfax) lines.push(`CARFAX report: ${carfax}`);
-    if (lm.defaulted) {
-      lines.push(isNew
-        ? "Brand new vehicle — the mileage shown is a listing default; actual miles may be less."
-        : "Mileage shown is a listing default — exact miles were not published for this vehicle; ask us for the current odometer reading.");
+    out.push(`🛣️ Miles: ${lm.miles.toLocaleString()}`);
+    const eng = richEngineSpecsLine(vf) ||
+      richCleanFeedString(typeof vf.engine_detail === "string"
+        ? vf.engine_detail.trim() : "");
+    const trans = richCleanFeedString(
+      typeof vf.transmission_detail === "string"
+        ? vf.transmission_detail.trim() : "");
+    if (eng && trans) {
+      out.push(`⚙️ Engine: ${eng} | ⚙️ Transmission: ${trans}`);
+    } else if (eng) {
+      out.push(`⚙️ Engine: ${eng}`);
+    } else if (trans) {
+      out.push(`⚙️ Transmission: ${trans}`);
     }
-    // Intro: real attributes only — the body word comes from
-    // the car's own scraped body_type, the rest is generic
-    // connective phrasing that asserts nothing.
+    out.push("");
+    // 2) One human sentence: real attributes only — the
+    // body word comes from the car's own scraped
+    // body_type, the rest is generic connective
+    // phrasing that asserts nothing.
     const bt = String(car.body_type || "").trim().toLowerCase();
     const bodyWord = bt.includes("truck") ? "truck"
       : bt.includes("suv") ? "SUV"
@@ -3980,65 +6617,114 @@
       : bt.includes("convertible") ? "convertible"
       : bt.includes("hatchback") ? "hatchback"
       : bt.includes("sedan") ? "sedan" : "vehicle";
-    lines.push("");
-    lines.push(`Looking for your next ${bodyWord}? This ${title} is on the lot and ready to go — here's what it brings:`);
-    // HIGHLIGHTS: the scraped claims first (exact-phrase
-    // flags only — never inferred), then the factory
-    // packages by NAME.
-    const hl = [];
-    if (claims.one_owner === true) hl.push("✅ ONE OWNER! 👤");
-    if (claims.no_accidents === true) hl.push("✅ NO ACCIDENTS!");
-    if (packages.length) {
-      hl.push("✅ Factory packages:");
-      for (const p of packages.slice(0, RICH_PACKAGE_CAP)) {
-        hl.push(`• ${p}`);
-      }
+    out.push(`Looking for your next ${bodyWord}? This ${title} is on the lot and ready to go.`, "");
+    if (lm.defaulted) {
+      out.push(isNew
+        ? "Brand new vehicle — the mileage shown is a listing default; actual miles may be less."
+        : "Mileage shown is a listing default — exact miles were not published for this vehicle; ask us for the current odometer reading.", "");
     }
-    // Categorized sections from the highlights shortlist.
-    const buckets = { comfort: [], tech: [], safety: [], capability: [], other: [] };
-    const seenH = new Set();
+    // 3) The sourced feature set, exactly the set the
+    // composer has always printed: factory packages by
+    // NAME (capped at 8, as before), then the highlights
+    // shortlist — deduped case-insensitively, polish
+    // applied, capped at 8, as before. One highlight
+    // may be consumed as the drivetrain fact (step 4).
+    const feats = [];
+    for (const p of packages.slice(0, 8)) feats.push(p);
+    const seen = new Set();
+    let feat = 0;
+    let driveToken = "";
     for (const h of highlights) {
       const k = h.toLowerCase();
-      if (seenH.has(k)) continue;
-      seenH.add(k);
-      buckets[richFeatureCategory(h)].push(h);
-    }
-    const SECTION_ORDER = [
-      ["comfort", "👑 COMFORT & CONVENIENCE 👑"],
-      ["tech", "📶 TECH & CONNECTIVITY 📶"],
-      ["safety", "🛡️ SAFETY & DRIVER ASSIST 🛡️"],
-      ["capability", "⚡ CAPABILITY ⚡"],
-      ["other", "🔹 MORE FEATURES 🔹"]
-    ];
-    const sections = [];
-    if (hl.length) {
-      sections.push("✨ VEHICLE HIGHLIGHTS ✨\n" + hl.join("\n"));
-    }
-    for (const [key, head] of SECTION_ORDER) {
-      const items = buckets[key].slice(0, RICH_SECTION_CAP);
-      if (items.length) {
-        sections.push(head + "\n" +
-          items.map(i => `• ${i}`).join("\n"));
+      if (seen.has(k) || feat >= 8) continue;
+      seen.add(k); feat++;
+      const clean = richCleanFeedString(h);
+      if (!driveToken && richJtDriveToken(clean)) {
+        driveToken = clean;
+        continue;
       }
+      feats.push(clean);
     }
-    if (!sections.length) return "";
-    let desc = lines.join("\n") + "\n\n" + sections.join("\n\n");
-    // Closing: the existing tagline, dealer block, and rep
-    // contact line — the composer's elements, unchanged (the
-    // contact pair through the same both-required rule as
-    // repContactLine in the helper composers; the app mirror
-    // inlines the pair the same way its plain path does).
-    desc += "\n\nInspected and frontline ready. Message to set up a test drive!";
-    const dealerLines = [s.dealershipName, s.dealershipAddress]
-      .map(x => typeof x === "string" ? x.trim() : "")
-      .filter(x => x);
-    if (dealerLines.length) desc += `\n\n${dealerLines.join("\n")}`;
+    // 4) ✨ VEHICLE HIGHLIGHTS ✨: the sourced CARFAX
+    // findings first (exact-phrase claim flags only —
+    // never inferred), then the drivetrain fact, then
+    // every feature that fit no section. The CARFAX
+    // link never prints.
+    const hl = [];
+    if (claims.one_owner === true) hl.push("✅ 1-Owner");
+    if (claims.no_accidents === true) {
+      hl.push("✅ No accidents reported");
+    }
+    const drive = typeof vf.drivetrain === "string"
+      ? vf.drivetrain.trim() : "";
+    const driveLine = richJtDriveLine(drive, driveToken);
+    if (driveLine) hl.push(driveLine);
+    const sections = { comfort: [], techsafety: [], capability: [] };
+    for (const f of feats) {
+      const bk = richJtBucket(f);
+      if (bk) sections[bk].push(`${richJtEmoji(f)} ${f}`);
+      else hl.push(`✅ ${f}`);
+    }
+    if (hl.length) out.push("✨ VEHICLE HIGHLIGHTS ✨", ...hl, "");
+    if (sections.comfort.length) {
+      out.push("👑 COMFORT & CONVENIENCE 👑", ...sections.comfort, "");
+    }
+    if (sections.techsafety.length) {
+      out.push("📶 TECH & SAFETY 📶", ...sections.techsafety, "");
+    }
+    if (sections.capability.length) {
+      out.push("⚡ CAPABILITY ⚡", ...sections.capability, "");
+    }
+    // 5) 🤝 WHY BUY: the account's OWN configured
+    // bullets (settings.whyBuyBullets — user_settings
+    // .why_buy_bullets), headed by the account's
+    // dealership name. Unconfigured (no bullets, or
+    // no dealership name to head the block) → the
+    // block is omitted entirely; nothing is invented
+    // for an account that has not written its own.
+    const dn = typeof s.dealershipName === "string"
+      ? s.dealershipName.trim() : "";
+    const bullets = (Array.isArray(s.whyBuyBullets)
+      ? s.whyBuyBullets : [])
+      .map(x => String(x == null ? "" : x).trim())
+      .filter(x => x)
+      .slice(0, 6);
+    if (bullets.length && dn) {
+      out.push(`🤝 WHY BUY FROM ${dn.toUpperCase()}?`);
+      for (const b of bullets) out.push(`🔹 ${b}`);
+      out.push("");
+    }
+    // 6) 📍 LOCATION & CONTACT: each line prints only
+    // when its value is configured — the dealership +
+    // tail-parsed city, the rep name, the rep phone —
+    // and the 💥 close rides any contact block that
+    // prints at all.
     const rn = typeof s.repName === "string" ? s.repName.trim() : "";
     const rp = typeof s.repPhone === "string" ? s.repPhone.trim() : "";
-    if (rn && rp) desc += `\n\nCall or text ${rn} · ${rp}`;
-    // PRICE GUARD: every $ in the text must be the advertised
-    // price itself; anything else refuses the rich text and
-    // the composer falls back to the plain template.
+    const cs = richCityState(s.dealershipAddress);
+    const contact = [];
+    if (dn && cs) contact.push(`📍 ${dn}, ${cs}`);
+    else if (dn) contact.push(`📍 ${dn}`);
+    else if (cs) contact.push(`📍 ${cs}`);
+    if (rn) contact.push(`👤 Sales Representative: ${rn}`);
+    if (rp) contact.push(`📞 Call or Text Me Directly: ${rp}`);
+    if (contact.length) {
+      out.push("📍 LOCATION & CONTACT", ...contact,
+        "💥 Message, call, or text me today to schedule your test drive before this one sells!", "");
+    }
+    // 7) Stock # — mandatory, unchanged: the helper's
+    // delete / price / verify locator reads it from
+    // the listing text (still setting-gated, as
+    // before) — then the VIN.
+    if (s.includeStock === true && stock) {
+      out.push(`Stock #${stock}`);
+    }
+    if (car.vin) out.push(`VIN: ${car.vin}`);
+    const desc = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    // PRICE GUARD (unchanged): every $ in the text must
+    // be the advertised price itself; anything else
+    // refuses the rich text and the composer falls back
+    // to the plain template.
     const dollarCount = (desc.match(/\$/g) || []).length;
     const priceCount = hasPrice
       ? desc.split(`$${priceNum.toLocaleString()}`).length - 1
@@ -4068,7 +6754,7 @@
   // [PURE-CONTACT-END]
 
   function buildDescription() {
-    // Rich descriptions (REBUILD, header note 46): ON +
+    // Rich descriptions (v2.1.98, header note 51): ON +
     // a usable scraped payload and the rich composer
     // builds the text; OFF (or no payload) and the plain
     // template below runs BYTE-IDENTICAL to before this
@@ -4079,7 +6765,8 @@
         dealershipName,
         dealershipAddress,
         repName,
-        repPhone
+        repPhone,
+        whyBuyBullets
       });
       if (rich) return rich;
     }
@@ -4525,6 +7212,174 @@
     return settleVisibility.sawHidden ? "list_never_grew" : "listing_not_found";
   }
   // [SETTLE-VISIBILITY-END]
+  // [ENV-DEFER-339-BEGIN] — environment starvation
+  // evidence (v2.1.139, header note 89). The desk runs
+  // of 2026-11-16 evening proved the shape: with the PC
+  // asleep/locked in bursts, this tab is hidden/frozen —
+  // Facebook renders only the Selling list's boot chunk
+  // (~5 cards, however long the settle chases the
+  // bottom) and its file uploader never starts (the
+  // network witness recorded zero upload POSTs across
+  // full attach deliveries that had downloaded fine).
+  // Verdicts drawn from such a page prove nothing about
+  // any listing, so the flows record ONE extra step
+  // note — field "env_starvation" — at the failure
+  // sites where a starvation signature is measurable,
+  // and the worker's defer settle (background.js, note
+  // 89) turns a failure carrying that note into a
+  // no-budget-burned defer instead of a terminal FAIL.
+  // The note is recorded ONLY on the signatures below:
+  // an identity mismatch, an ambiguous scan, an editor
+  // that never appears on a rendered page, or a save
+  // Facebook drops after a real upload can never
+  // produce one.
+  // [PURE-ENV-DEFER-339-BEGIN] — extracted and
+  // unit-exercised by the test harness; keep free of
+  // DOM/chrome references (values in, values out).
+  const ENV_STARVE_CENSUS_CEILING_339 = 5;
+  // The scan signature: the settle that served the
+  // scan sampled a hidden tab (note 36's sticky
+  // sawHidden, or the last sample itself), the card
+  // census never grew past the boot chunk, and the
+  // strict matcher found nothing. Any one of the three
+  // failing acquits the environment: a visible tab, a
+  // census that grew (the list really rendered — a
+  // zero there is an honest not-found), or a scan that
+  // matched (the page could work after all).
+  function decideScanStarvation339(f) {
+    const o = f || {};
+    const hidden = o.sawHidden === true || o.vis === "hidden";
+    if (!hidden) return { starved: false, why: "tab_visible" };
+    if (typeof o.census !== "number" || !isFinite(o.census)) {
+      return { starved: false, why: "census_unknown" };
+    }
+    if (o.census > ENV_STARVE_CENSUS_CEILING_339) {
+      return { starved: false, why: "census_grew" };
+    }
+    if (o.strict !== 0) return { starved: false, why: "scan_matched" };
+    return { starved: true, why: "hidden_stalled_census" };
+  }
+  // The attach signature: a real delivery was attempted
+  // (the reel downloaded, at least one attempt ran its
+  // delivery) and the network witness recorded ZERO
+  // upload POSTs — Facebook's uploader never started.
+  // An upload that flowed and failed is a genuine
+  // failure (uploads_flowed); no witness at all proves
+  // nothing either way (no_witness).
+  function decideAttachStarvation339(f) {
+    const o = f || {};
+    if (o.downloaded !== true) {
+      return { starved: false, why: "no_delivery" };
+    }
+    if (!(typeof o.attempts === "number" && o.attempts >= 1)) {
+      return { starved: false, why: "no_attempt" };
+    }
+    if (typeof o.uploadPosts !== "number" || !isFinite(o.uploadPosts)) {
+      return { starved: false, why: "no_witness" };
+    }
+    if (o.uploadPosts !== 0) {
+      return { starved: false, why: "uploads_flowed" };
+    }
+    return { starved: true, why: "net_silent" };
+  }
+  // The witness's upload count, read back from the
+  // diagnostics this incarnation already recorded (the
+  // note-77 summary rides the attach_net_witness step
+  // note into jobDiags before any editor exit can
+  // fail). Null when no witness note exists.
+  function netWitnessUploadPosts339(diags) {
+    const list = Array.isArray(diags) ? diags : [];
+    let found = null;
+    for (const d of list) {
+      if (d && d.field === "attach_net_witness") {
+        const text = String(d.note || "") + " " + String(d.detail || "");
+        const m = text.match(/upload_posts:(\d+)/);
+        if (m) found = Number(m[1]);
+      }
+    }
+    return found;
+  }
+  // [PURE-ENV-DEFER-339-END]
+  // The scan hook: evaluate the signature at a
+  // zero-match scan failure and, when it holds, record
+  // the starvation note the worker's defer settle
+  // reads. Returns the verdict for the caller's own
+  // logging; the failure itself proceeds exactly as
+  // before either way.
+  function envStarveScanNote339(facts) {
+    const v = decideScanStarvation339(facts || {});
+    if (v.starved) {
+      const f = facts || {};
+      recordStepNote("env_starvation", "env_starved:scan",
+        "vis:" + ((f.sawHidden || f.vis === "hidden")
+          ? "hidden" : String(f.vis || "unknown")) +
+        " census:" + String(f.census) +
+        " strict:" + String(f.strict) +
+        (typeof f.title === "number" ? " title:" + String(f.title) : ""));
+    }
+    return v;
+  }
+  // The attach hook: same shape for an editor attach
+  // that ended unverified — the witness count is read
+  // from this incarnation's own recorded diagnostics.
+  function envStarveAttachNote339(outcome) {
+    const o = outcome || {};
+    const v = decideAttachStarvation339({
+      uploadPosts: netWitnessUploadPosts339(jobDiags),
+      downloaded: o.downloaded === true,
+      attempts: typeof o.attempts === "number" ? o.attempts : 0
+    });
+    if (v.starved) {
+      recordStepNote("env_starvation", "env_starved:attach_net",
+        "upload_posts:0 attempts:" + String(o.attempts || 0) +
+        " blob_bytes:" + String(o.blobSize || 0));
+    }
+    return v;
+  }
+  // [ENV-DEFER-339-END]
+  // [MENU-DEFER-388-BEGIN] — the delete menu signature
+  // (v2.1.188): Facebook's popover menu items do not
+  // render in a hidden tab — the 2026-12-04 overnight
+  // batch clicked a Wrangler's menu button three ways,
+  // aria-expanded flipped, and no menu ever appeared
+  // (menu_never_opened, vis:hidden in every scan that
+  // night). A menu step that fails while the page
+  // witness reads hidden proves nothing about the
+  // listing, so the failure carries the env_starvation
+  // note and the worker's defer settle (background.js)
+  // returns the row to pending with NO budget burned;
+  // the delete runs for real when the tab reads
+  // visible and the claim cycle picks the row up.
+  // [PURE-MENU-DEFER-388-BEGIN] — extracted and
+  // unit-exercised by the test harness; keep free of
+  // DOM/chrome references (values in, values out).
+  function decideMenuStarvation388(f) {
+    const o = f || {};
+    const hidden = o.sawHidden === true || o.vis === "hidden";
+    if (!hidden) return { starved: false, why: "tab_visible" };
+    return { starved: true, why: "hidden_at_menu" };
+  }
+  // [PURE-MENU-DEFER-388-END]
+  // The menu hook: evaluate the signature at a
+  // menu-step failure and, when it holds, record the
+  // starvation note the worker's defer settle reads.
+  // The witness is the page's own: a fresh
+  // visibilityState read, with the settle's sticky
+  // sawHidden beside it — the decideScanStarvation339
+  // hidden definition. The failure itself proceeds
+  // exactly as before either way.
+  function envStarveMenuNote388(stage) {
+    let vis = null;
+    try { vis = document.visibilityState || null; } catch (e) {}
+    const v = decideMenuStarvation388({
+      vis, sawHidden: settleVisibility.sawHidden });
+    if (v.starved) {
+      recordStepNote("env_starvation", "env_starved:menu",
+        "vis:hidden stage:" + String(stage || "menu"));
+    }
+    return v;
+  }
+  // [MENU-DEFER-388-END]
   // Scroll the selling list end to end (bounded) so lazy cards
   // enter the DOM, repeating until the card census is stable across
   // a round. The delete flow's scans are only trustworthy on a
@@ -4584,6 +7439,70 @@
     await sleep(600);
     sampleSettleVisibility();
   }
+  // [SETTLE-354-BEGIN] — the patient settle (v2.1.154,
+  // header note 94): settleSellingList's rounds could
+  // settle on a single flat census reading — one quiet
+  // sample ended the chase while the virtualized list
+  // still had cards to render, and the scan that
+  // followed read "not found" off a half-grown list
+  // (the list_never_grew deferrals of 2026-11-18). This
+  // settle keeps scrolling while the census grows and
+  // concludes only under the pure reducer
+  // (sellingSettleStep354): a rendered page whose
+  // census holds across 3 consecutive unchanged checks,
+  // a zero census only on a proven-empty page. The
+  // outcome rides sellingSettle354 for the scans that
+  // conclude from it; an unsettled outcome forbids any
+  // "not found" conclusion — the caller fails honestly
+  // instead (list_never_grew on a hidden tab, the
+  // env-defer path exactly as before).
+  // settleSellingList itself is untouched: the attach
+  // listing phase keeps it.
+  let sellingSettle354 = { settled: false, ran: false, census: 0, checks: 0, reason: "" };
+  async function settleSellingListPatient354() {
+    settleVisibility.state = null;
+    settleVisibility.sawHidden = false;
+    sampleSettleVisibility();
+    let state = null;
+    let census = 0;
+    for (let i = 0; i < 100; i++) {
+      const signals = sellingChromeSignals();
+      census = countSellingCards();
+      state = sellingSettleStep354(state, {
+        rendered: sellingRenderedFromSignals(signals),
+        emptyProven: signals.emptyStartSelling || signals.emptyWillAppear ||
+          signals.emptyDontHave || signals.emptyNoListingsYet,
+        census
+      });
+      if (state.settled) break;
+      try {
+        const H = Math.max(
+          document.body ? document.body.scrollHeight : 0,
+          document.documentElement ? document.documentElement.scrollHeight : 0);
+        const steps = Math.max(2, Math.min(10, Math.ceil(H / 1100) + 1));
+        window.scrollTo(0, Math.floor((H * (i % steps)) / Math.max(1, steps - 1)));
+      } catch (e) {}
+      await sleep(450);
+      try {
+        window.scrollTo(0, Math.max(
+          document.body ? document.body.scrollHeight : 0,
+          document.documentElement ? document.documentElement.scrollHeight : 0));
+      } catch (e) {}
+      await sleep(1000);
+    }
+    try { window.scrollTo(0, 0); } catch (e) {}
+    await sleep(600);
+    sampleSettleVisibility();
+    sellingSettle354 = {
+      settled: !!(state && state.settled),
+      ran: true,
+      census,
+      checks: state ? state.checks : 0,
+      reason: state ? state.reason : "no-checks"
+    };
+    return sellingSettle354;
+  }
+  // [SETTLE-354-END]
   // [SEARCH-ASSIST-BEGIN] — extracted and unit-exercised by
   // the search-assist harness; the block leans only on the
   // page primitives the Selling flows already share
@@ -4776,7 +7695,7 @@
   // v2.1.78. Every wait is a WALL-CLOCK deadline: hidden
   // tabs throttle timers, so a budget counted in sleeps
   // could stretch far past its intent.
-  async function searchAssistRender(probeFn) {
+  async function searchAssistRender(probeFn, opts) {
     scanSearchPath = "none";
     scanAssistStage = "noinput";
     scanCardState = "absent";
@@ -4807,10 +7726,44 @@
       ? car.stock_num : car.stock_number;
     const stock = stockRaw != null ? String(stockRaw).trim() : "";
     const title = `${car.year || ""} ${car.make || ""} ${car.model || ""}`.trim();
+    // Query order (2.91 build, Design B): stock first by
+    // default, exactly as before. The update_price and
+    // attach listing phases pass { titleFirst: true } — the
+    // title is guaranteed to be the listing's own text,
+    // while the stock query can only match listings whose
+    // description carries a "Stock #:" line (an opt-in
+    // preference), so a stock-first assist can burn its
+    // whole budget on a query that can never match.
+    const stockAttempt = stock ? { via: "stock", query: stock } : null;
+    const titleAttempt = (title && normText(title) !== normText(stock))
+      ? { via: "title", query: title } : null;
     const attempts = [];
-    if (stock) attempts.push({ via: "stock", query: stock });
-    if (title && normText(title) !== normText(stock)) {
-      attempts.push({ via: "title", query: title });
+    if (opts && opts.titleFirst) {
+      if (titleAttempt) attempts.push(titleAttempt);
+      if (stockAttempt) attempts.push(stockAttempt);
+    } else {
+      if (stockAttempt) attempts.push(stockAttempt);
+      if (titleAttempt) attempts.push(titleAttempt);
+    }
+    // [DELETE-CHAIN-398] the delete flows search by the
+    // posted-as stock first, then the current stock, then
+    // the VIN (v2.1.198, header note 104): replace the
+    // attempt list with the pure chain's. The chain is a
+    // superset of the list above under the same conditions
+    // (it ends with the same title attempt), so a caller
+    // that passes deleteChain loses no question the old
+    // assist asked — it only gains the two identity rungs
+    // ahead of them. Every other caller (post, price,
+    // share, attach, verify) runs the list above,
+    // untouched.
+    if (opts && opts.deleteChain) {
+      const chain398 = deleteSearchChain398({
+        posted: car.marketplace_posted_stock,
+        stock, vin: car.vin, title });
+      if (chain398.length) {
+        attempts.length = 0;
+        for (const a398 of chain398) attempts.push(a398);
+      }
     }
     if (!attempts.length) return null;
     // A stale filter from an earlier scan in this same tab
@@ -6053,6 +9006,9 @@
   // deletion may already be in flight whatever the card's text
   // says). Absent on a fresh, rendered Selling page = deleted;
   // still present after the second check = honestly not removed.
+  // v2.1.167: "still present" requires an identity-grade
+  // (strict) card — title-only cards can be a same-title
+  // twin and no longer fail the delete ([PURE-DELETE-367]).
   async function armDelayedDeleteProof() {
     try {
       const cur = await chrome.storage.local.get(["current_posting_job"]);
@@ -6091,8 +9047,9 @@
       // card the search renders is present, full stop; only
       // the settled scan may still conclude absence.
       await searchAssistRender(() =>
-        findListingCards().length > 0 || findListingCardsByTitle().length > 0);
-      if (scanSearchPath === "none") await settleSellingList();
+        findListingCards().length > 0 || findListingCardsByTitle().length > 0,
+        { deleteChain: true });
+      if (scanSearchPath === "none") await settleSellingListPatient354();
       const strict = findListingCards();
       const titleOnly = strict.length ? [] : findListingCardsByTitle();
       const foundCount = strict.length + titleOnly.length;
@@ -6101,9 +9058,16 @@
         `check ${tries}/2 on a fresh page load after a wait: strict:${strict.length} title:${titleOnly.length} search:${scanSearchPath} assist:${scanAssistStage} card:${scanCardState}`,
         String(foundCount));
 
-      if (!foundCount) {
+      // Verdict (v2.1.167): the pure decider holds the
+      // table — "still present" only on an identity-grade
+      // (strict) card; title-only cards may be a same-title
+      // twin and can no longer fail the delete.
+      const verdict367 = delayedProofVerdict367(
+        strict.length, titleOnly.length, tries);
+
+      if (verdict367 === "absent") {
         if (!(await recoverToSellingPage("delayed_proof_verdict"))) return;
-        if (!sellingPageRendered()) {
+        if (!sellingPageRendered() || !sellingSettle354.settled) { // [LOCATOR-354-PROOF-GATE]
           await fail(
             "The Selling page didn't finish loading, so the removal could not be confirmed. The listing may still be live — try Remove again.",
             "delete_unproven");
@@ -6115,7 +9079,23 @@
         return;
       }
 
-      if (tries < 2) {
+      if (verdict367 === "twin") {
+        // The identity scan is clean across the proof's
+        // checks and only same-title cards remain: the
+        // delete succeeded and the remaining card is a
+        // twin. Say so in the diag — never fail this as
+        // not removed.
+        recordStepNote("Delete", "delete_delayed_proof",
+          `check ${tries}/2 verdict: deleted; title-only twin remains (strict:0 title:${titleOnly.length} search:${scanSearchPath} assist:${scanAssistStage} card:${scanCardState})`,
+          "0");
+        if (!(await recoverToSellingPage("delayed_proof_verdict"))) return;
+        await cdpDetach();
+        say("Listing deleted on Facebook ✓", "#15803d");
+        await report("AUTOLAUNCH_JOB_DELETED", {});
+        return;
+      }
+
+      if (verdict367 === "recheck") {
         try {
           const cur = await chrome.storage.local.get(["current_posting_job"]);
           const j = cur && cur.current_posting_job;
@@ -6124,7 +9104,9 @@
             await chrome.storage.local.set({ current_posting_job: j });
           }
         } catch (e) { /* the reload below simply ends this attempt */ }
-        say("Still listed — Facebook is taking its time dropping it. One more check in about a minute…");
+        say(strict.length
+          ? "Still listed — Facebook is taking its time dropping it. One more check in about a minute…"
+          : "This listing's card is gone — one more check in about a minute to be certain…");
         await sleep(600);
         try { window.location.reload(); } catch (e) { /* no-op */ }
         return;
@@ -6161,8 +9143,9 @@
       // card the search renders is present, full stop; only
       // the settled scan may still conclude absence.
       await searchAssistRender(() =>
-        findListingCards().length > 0 || findListingCardsByTitle().length > 0);
-      if (scanSearchPath === "none") await settleSellingList();
+        findListingCards().length > 0 || findListingCardsByTitle().length > 0,
+        { deleteChain: true });
+      if (scanSearchPath === "none") await settleSellingListPatient354();
       const strict = findListingCards();
       const titleOnly = strict.length ? [] : findListingCardsByTitle();
       const found = strict[0] || titleOnly[0] || null;
@@ -6175,7 +9158,7 @@
         // Selling page that actually rendered. Drifted tab -> go
         // back and restart; unrendered list -> unproven, not gone.
         if (!(await recoverToSellingPage("proof_verdict"))) return;
-        if (!sellingPageRendered()) {
+        if (!sellingPageRendered() || !sellingSettle354.settled) { // [LOCATOR-354-PROOF-GATE]
           await fail(
             "The Selling page didn't finish loading, so the removal could not be confirmed. The listing may still be live — try Remove again.",
             "delete_unproven");
@@ -6597,23 +9580,228 @@
   // fails the plan before anything on the page is touched.
   function priceUpdatePlan(jobLike) {
     const car = (jobLike && jobLike.car) || null;
-    const fromPrice = Number(jobLike && jobLike.updateFromPrice);
+    const fromRaw = Number(jobLike && jobLike.updateFromPrice);
+    const fromPrice = isFinite(fromRaw) && fromRaw > 0 ? fromRaw : null;
     const toPrice = Number(jobLike && jobLike.updateToPrice);
     if (!car || !car.year || !car.make || !car.model) {
       return { ok: false, reason: "price_update_job_incomplete" };
     }
-    if (!isFinite(fromPrice) || !isFinite(toPrice) ||
-        fromPrice <= 0 || toPrice <= 0 || fromPrice === toPrice) {
+    // §4E (v2.1.130, header note 54): the TO price is the
+    // payload; the FROM price is evidence. A missing or
+    // already-equal FROM no longer invalidates the job —
+    // the listing may read anything when the editor opens
+    // it, and identity (VIN/stock), not the price, decides
+    // whether it is this car. fromCar keeps a usable shape
+    // for the scan probes: the FROM price when there is
+    // one, else the TO price (the strict probe then simply
+    // reads as the at-target probe).
+    if (!isFinite(toPrice) || toPrice <= 0) {
       return { ok: false, reason: "price_update_payload_invalid" };
     }
     return {
       ok: true,
       fromPrice,
       toPrice,
-      fromCar: Object.assign({}, car, { price: fromPrice }),
+      fromCar: Object.assign({}, car, { price: fromPrice != null ? fromPrice : toPrice }),
       toCar: Object.assign({}, car, { price: toPrice })
     };
   }
+
+  // [PURE-IDENTITY-330-BEGIN] — extracted and unit-exercised
+  // by the test harness; keep free of DOM/chrome references.
+  // §4E identity (v2.1.130, header note 54): does this text
+  // prove it belongs to this car? AutoLaunch descriptions
+  // carry the car's own "VIN: …" and "Stock #: …" lines, so
+  // a listing's text names its car. Verdicts:
+  //   "vin" / "stock" — proven this car, via that anchor;
+  //   "wrong"         — a DIFFERENT car's VIN was read, or
+  //                     (authoritative text only) a stock
+  //                     line naming a different stock;
+  //   "unreadable"    — neither anchor present.
+  // The price in the text is never consulted.
+  function listingIdentityInText(text, carLike, authoritative) {
+    const t = String(text == null ? "" : text).toUpperCase();
+    const vinWant = String((carLike && carLike.vin) || "")
+      .trim().toUpperCase();
+    const stockRaw = carLike
+      ? (carLike.stock_num != null ? carLike.stock_num : carLike.stock_number)
+      : null;
+    const stockWant = String(stockRaw == null ? "" : stockRaw)
+      .trim().toUpperCase();
+    if (vinWant) {
+      if (t.includes(vinWant)) return { verdict: "vin", via: "vin" };
+      const vinHits = t.match(/\b[A-HJ-NPR-Z0-9]{17}\b/g) || [];
+      if (vinHits.length) return { verdict: "wrong", via: "vin" };
+    }
+    if (stockWant) {
+      const stockHits = [];
+      const re = /STOCK\s*#?\s*:?\s*([A-Z0-9][A-Z0-9\-]{1,})/g;
+      let m;
+      while ((m = re.exec(t)) !== null) stockHits.push(m[1]);
+      if (stockHits.some(h => h === stockWant)) {
+        return { verdict: "stock", via: "stock" };
+      }
+      if (stockHits.length && authoritative) {
+        return { verdict: "wrong", via: "stock" };
+      }
+      if (stockHits.length && !vinWant) {
+        return { verdict: "unreadable", via: null };
+      }
+    }
+    if (!vinWant && !stockWant) return { verdict: "unreadable", via: null };
+    if (vinWant && !(t.match(/\b[A-HJ-NPR-Z0-9]{17}\b/g) || []).length) {
+      return { verdict: "unreadable", via: null };
+    }
+    return { verdict: "unreadable", via: null };
+  }
+  // [PURE-IDENTITY-330-END]
+  // [PURE-LOCATOR-354-BEGIN] — extracted and unit-exercised
+  // by the test harness; keep free of DOM/chrome references
+  // (values in, values out).
+  // The fallback locator (v2.1.154, header note 94): when
+  // the stock-number search (rung 1) finds nothing, the
+  // flows collect title+price candidates off the settled
+  // Selling list, open each one, and read the VIN in its
+  // description. These deciders rule on those reads.
+  // Identity is the VIN and only the VIN: a candidate is
+  // adopted on exact VIN equality, twins are told apart
+  // by it, and a candidate set that yields no VIN
+  // evidence fails safe with a named condition — title
+  // and price nominate, they never convict.
+  const LOCATOR354_MAX_CANDIDATES = 4;
+  // Candidate nomination: title-proven cards (titleOk is
+  // the caller's listingTitleMatches verdict on the
+  // card's text) whose displayed price equals the
+  // listing's current known price, deduped by listing
+  // ID, capped. No known price nominates nobody — rung
+  // 2 cannot form without its price key.
+  function locatorCandidates354(cards, knownPrice) {
+    const price = Number(knownPrice);
+    if (!isFinite(price) || price <= 0) return [];
+    const seen = new Set();
+    const out = [];
+    for (const c of Array.isArray(cards) ? cards : []) {
+      if (!c || c.titleOk !== true) continue;
+      if (typeof c.listingId !== "string" || !c.listingId) continue;
+      if (Number(c.price) !== price) continue;
+      if (seen.has(c.listingId)) continue;
+      seen.add(c.listingId);
+      out.push({ listingId: c.listingId, price: Number(c.price) });
+      if (out.length >= LOCATOR354_MAX_CANDIDATES) break;
+    }
+    return out;
+  }
+  // The ruling over the candidate reads. reads carry
+  // {listingId, readOk, vin} — readOk separates "read,
+  // no VIN in the text" from "never read" (the
+  // reconcileReadListing336 contract). While reads are
+  // outstanding the ruling is "wait": a second listing
+  // carrying the same VIN (a duplicate post of the same
+  // car) must be able to surface, so adoption waits for
+  // the full set to be read.
+  function decideLocator354(obs) {
+    const o = obs || {};
+    const vinWant = String(o.vin || "").trim().toUpperCase();
+    const reads = Array.isArray(o.reads) ? o.reads : [];
+    const total = Number(o.totalCandidates) || 0;
+    if (!vinWant) {
+      return { state: "fail", condition: "locator_no_vin_evidence" };
+    }
+    const matches = reads.filter(r => r && r.readOk === true &&
+      r.vin && String(r.vin).trim().toUpperCase() === vinWant);
+    if (matches.length >= 2) {
+      return { state: "fail", condition: "locator_multiple_vin_matches" };
+    }
+    if (matches.length === 1 && reads.length >= total) {
+      return { state: "act", listingId: matches[0].listingId };
+    }
+    if (reads.length < total) return { state: "wait" };
+    if (total === 0) return { state: "absent" };
+    const noEvidence = reads.some(r => !r || r.readOk !== true || !r.vin);
+    if (noEvidence) {
+      return { state: "fail", condition: "locator_no_vin_evidence" };
+    }
+    return { state: "fail", condition: "locator_no_vin_match" };
+  }
+  // Verify's candidate order (v2.1.154): the shared
+  // rung-2 price key reaches verify as an ORDER, not a
+  // filter — candidates whose card price equals the
+  // stamp price are read first, but every title
+  // candidate is still read before any absence may be
+  // concluded (verify's own rule since v2.1.142: a
+  // listing live at a moved price is present, and only
+  // a VIN read may rule it out).
+  function locatorOrderVerify354(cards, knownPrice) {
+    const price = Number(knownPrice);
+    const list = Array.isArray(cards) ? cards.slice() : [];
+    if (!isFinite(price) || price <= 0) return list.slice(0, 3);
+    const hit = list.filter(c => c && Number(c.price) === price);
+    const rest = list.filter(c => !(c && Number(c.price) === price));
+    return hit.concat(rest).slice(0, 3);
+  }
+  // The patient settle reducer for the listing flows'
+  // own scans (v2.1.154): the reconcile sweep's 337
+  // discipline on the flows' card census. One step per
+  // scan check, fed {rendered, emptyProven, census}. A
+  // check settles the scan only when the page has PROVEN
+  // itself rendered and the census then holds across 3
+  // consecutive unchanged checks. A zero census settles
+  // ONLY on a proven-empty page — an unproven zero never
+  // settles, however long it sits there; the driver's
+  // bound ends the scan unsettled instead, and an
+  // unsettled scan may not conclude "not found".
+  function sellingSettleStep354(state, sample) {
+    const prev = state || {};
+    const smp = sample || {};
+    const s = {
+      checks: (Number(prev.checks) || 0) + 1,
+      stable: 0,
+      lastCensus: prev.lastCensus != null ? prev.lastCensus : null,
+      settled: false,
+      reason: ""
+    };
+    if (!smp.rendered) { s.reason = "unrendered"; return s; }
+    const census = Number(smp.census) || 0;
+    if (s.lastCensus !== null && census === s.lastCensus) {
+      s.stable = (Number(prev.stable) || 0) + 1;
+    } else { s.stable = 0; s.lastCensus = census; }
+    const zero = census === 0;
+    if (zero && !smp.emptyProven) { s.reason = "zero-unproven"; return s; }
+    if (s.stable >= 3) {
+      s.settled = true;
+      s.reason = zero ? "empty-proven" : "stable";
+      return s;
+    }
+    s.reason = zero ? "empty-stabilizing" : "stabilizing";
+    return s;
+  }
+  // The delete banner's projected settle (v2.1.154):
+  // the finish banner must state the row's ACTUAL
+  // outcome. The worker's settle order for a delete
+  // failure is: env-defer first (a corroborated
+  // starvation note — the row returns to pending, no
+  // budget burned), then the one list_never_grew
+  // auto-retry (its eligibility projected at claim time
+  // as deleteSettle354, from the worker's own verdict
+  // inputs), then terminal. This decider mirrors that
+  // order on the facts the content side holds at fail
+  // time; the failed suffix is today's sentence, byte
+  // for byte.
+  const DELETE_BANNER_FAILED_354 =
+    " This car was marked FAILED in your queue, not posted.";
+  const DELETE_BANNER_DEFERRED_354 =
+    " This car stays in your queue and will retry — it was NOT marked failed.";
+  function decideDeleteBanner354(obs) {
+    const o = obs || {};
+    if (o.starved === true) {
+      return { settle: "deferred", suffix: DELETE_BANNER_DEFERRED_354 };
+    }
+    if (o.reason === "list_never_grew" && o.neverGrewRetry === true) {
+      return { settle: "deferred", suffix: DELETE_BANNER_DEFERRED_354 };
+    }
+    return { settle: "failed", suffix: DELETE_BANNER_FAILED_354 };
+  }
+  // [PURE-LOCATOR-354-END]
 
   // A Save control's commit text (v2.1.62): the edit form's
   // commit button reads Save / Update / Done (or carries one
@@ -6624,6 +9812,110 @@
       .test(String(text || "").trim());
   }
   // [PURE-PRICE-UPDATE-END]
+
+  // [PURE-SAVE-PICK-391-BEGIN] — extracted and unit-
+  // exercised by the test harness; keep free of DOM/
+  // chrome references. The Save hunt's ruling
+  // (v2.1.191, header note 100): through 2.1.190 the
+  // probe demanded the v2.1.62 exact label in a single
+  // synchronous pass, and Facebook's current edit
+  // dialog — whose commit control renders with a
+  // longer label ("Save changes to listing" and kin)
+  // and enables only after the field change registers
+  // — failed every update_price attempt at
+  // price_save_button_not_found. The ruling is now
+  // tiered over plain descriptors: tier 2 is the exact
+  // commit label, tier 1 a commit-word-leading label
+  // of sane length; cancel/delete/discard kin are
+  // never a commit at any tier. Among matches an
+  // ENABLED control beats a disabled one, then the
+  // higher tier, then dialog scope over form scope
+  // over page scope, then document order.
+  function editSaveButtonTier391(text) {
+    const t = String(text || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!t) return 0;
+    if (/cancel|delete|discard|remove/.test(t)) return 0;
+    if (/^(save|update|done|save changes|update listing)$/.test(t)) return 2;
+    if (/^(save|update|done)\b/.test(t) && t.length <= 40) return 1;
+    return 0;
+  }
+  function pickEditSaveButton391(cands) {
+    const list = Array.isArray(cands) ? cands : [];
+    let best = -1, bestScore = null;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i] || {};
+      const tier = editSaveButtonTier391(c.text);
+      if (!tier) continue;
+      const score = [
+        c.disabled ? 0 : 1,
+        tier,
+        c.inDialog ? 2 : (c.inForm ? 1 : 0),
+        -i
+      ];
+      if (!bestScore ||
+          score[0] > bestScore[0] ||
+          (score[0] === bestScore[0] && score[1] > bestScore[1]) ||
+          (score[0] === bestScore[0] && score[1] === bestScore[1] &&
+           score[2] > bestScore[2]) ||
+          (score[0] === bestScore[0] && score[1] === bestScore[1] &&
+           score[2] === bestScore[2] && score[3] > bestScore[3])) {
+        best = i; bestScore = score;
+      }
+    }
+    return best;
+  }
+  // [PURE-SAVE-PICK-391-END]
+  // [PURE-MODEL-FILL-397-BEGIN] — extracted and unit-
+  // exercised by the test harness; keep free of DOM/
+  // chrome references. The blank ruling for the price
+  // editor's vehicle fields (v2.1.197, header note
+  // 103): a field reads BLANK when its read-back —
+  // with the field's own label echo stripped —
+  // carries no value. Facebook's combobox triggers
+  // glue the label to the chosen value ("ModelSanta
+  // Cruz"); an unset trigger shows the label alone.
+  // A native select shows its placeholder ("Select",
+  // "Choose…", "Select year"), a text input shows
+  // "". Anything with real content past the label is
+  // POPULATED and is never touched by the fill: a
+  // present-but-wrong value is the identity gate's
+  // business, not this one's.
+  function editorFieldBlank397(rawValue, labelWords) {
+    let t = normText(rawValue);
+    if (!t) return true;
+    if (/^(select|choose|pick)\b/.test(t)) return true;
+    const labels = (Array.isArray(labelWords) ? labelWords : [labelWords])
+      .map(w => normText(w)).filter(Boolean)
+      .sort((a, b) => b.length - a.length);
+    for (const lbl of labels) {
+      if (t === lbl) return true;
+      if (t.startsWith(lbl)) {
+        t = t.slice(lbl.length).replace(/^[:\s]+/, "");
+        break;
+      }
+    }
+    if (!t) return true;
+    if (/^(none|--|—|-)$/.test(t)) return true;
+    return false;
+  }
+  // [PURE-MODEL-FILL-397-END]
+
+
+  // [PURE-PRICE-COMMIT-BEGIN] — extracted and unit-exercised
+  // by the test harness; keep free of DOM/chrome references.
+  // The price editor's commit path (v2.1.100, header note
+  // 53): the trusted CDP pipeline only when the debugger
+  // session is live AND the identity-gated field is a real
+  // text input — the shape Input.insertText drives exactly
+  // like a keyboard. Anything else (no session, a
+  // contenteditable, an unknown element) takes the
+  // synthetic sequence this flow has always run.
+  function priceCommitPath(cdpOk, fieldTag) {
+    const tag = String(fieldTag || "").toUpperCase();
+    return cdpOk === true && (tag === "INPUT" || tag === "TEXTAREA")
+      ? "cdp" : "synthetic";
+  }
+  // [PURE-PRICE-COMMIT-END]
 
   // The Edit entry in an open listing menu — the delete
   // entry's twin (findDeleteMenuItem's discipline: menu
@@ -6698,17 +9990,215 @@
   }
 
   function findEditSaveButton() {
-    const cands = Array.from(document.querySelectorAll(
+    // v2.1.191 (header note 100): the descriptors ride
+    // the pure picker — commit-word-leading labels now
+    // match, and a not-yet-enabled commit stays
+    // returnable with its disabled flag attached, so
+    // the price flow's patient wait can watch it
+    // enable. Dialog scope still beats form scope
+    // beats page scope (the picker's ruling).
+    const els = Array.from(document.querySelectorAll(
       'button, [role="button"], a, input[type="submit"]'
-    )).filter(el => isVisibleEl(el) && !el.disabled);
-    const scored = [];
-    for (const el of cands) {
-      const t = normText(el.getAttribute("aria-label") || el.value || el.textContent);
-      if (!t || /cancel|delete|discard/i.test(t)) continue;
-      if (editSaveButtonTextOk(t)) scored.push({ el, t });
+    )).filter(el => isVisibleEl(el));
+    const cands = els.map(el => ({
+      el,
+      text: normText(el.getAttribute("aria-label") || el.value || el.textContent),
+      disabled: !!el.disabled ||
+        el.getAttribute("aria-disabled") === "true",
+      inDialog: !!el.closest('[role="dialog"]'),
+      inForm: !!el.closest("form")
+    }));
+    const pick = pickEditSaveButton391(cands);
+    if (pick < 0) return null;
+    const c = cands[pick];
+    return { el: c.el, t: c.text, disabled: c.disabled };
+  }
+  // The price editor's patient Save hunt (v2.1.191,
+  // header note 100): the dialog's commit may render —
+  // or enable — only after the field change registers,
+  // so the flow polls the picker for up to ~12s. An
+  // enabled commit returns at once; on a genuine
+  // absence the labels the probe could see ride back
+  // with the verdict, so the failure files evidence
+  // instead of a bare code.
+  async function waitForEditSaveButton391(timeoutMs) {
+    const deadline = Date.now() + (timeoutMs || 12000);
+    let seenLabels = [];
+    for (;;) {
+      const save = findEditSaveButton();
+      if (save && !save.disabled) return { save, seenLabels };
+      seenLabels = Array.from(document.querySelectorAll(
+        'button, [role="button"], a, input[type="submit"]'
+      )).filter(el => isVisibleEl(el))
+        .map(el => normText(el.getAttribute("aria-label") ||
+          el.value || el.textContent))
+        .filter(Boolean).slice(0, 12);
+      if (Date.now() >= deadline) return { save: null, seenLabels };
+      await sleep(500);
     }
-    const inDialog = scored.filter(c => c.el.closest('[role="dialog"], form'));
-    return (inDialog.length ? inDialog : scored)[0] || null;
+  }
+
+  // ---- listing-ID memory (2.91 build, Design A) ------------------
+  // The worker owns the VIN -> listing-ID map and rides the
+  // entry on the job (listingMemory, unpacked at the top).
+  // These helpers are the content side of the contract:
+  // harvest an ID whenever a flow is provably standing on
+  // the right listing, navigate straight to the editor when
+  // an entry exists, and abandon the memory — clearing the
+  // stored entry and falling back ONCE to the ordinary
+  // listing phase — when a memory attempt does not land or
+  // the editor phase fails under it. The editor identity
+  // gates are untouched and remain the only authority on
+  // whether a landed editor is really this car's listing.
+  function parseListingIdFromItemHref(href) {
+    const m = String(href || "").match(/\/marketplace\/item\/(\d{5,})/);
+    return m ? m[1] : null;
+  }
+  // The editor URL the tab actually landed on: the ID rides
+  // the path (…/marketplace/edit/listing/<id> and siblings).
+  // The pattern is the same URL with the ID replaced by
+  // "{id}" — what a later fast path re-aims at this car's
+  // stored ID. A query-carried ID harvests the ID only; no
+  // pattern can be built from it honestly.
+  function parseEditorUrl(url) {
+    const raw = String(url || "");
+    const pathPart = raw.split(/[?#]/)[0];
+    const m = pathPart.match(/\/(?:marketplace\/)?edit(?:\/listing)?\/(\d{5,})/);
+    if (m) {
+      const prefix = m[0].slice(0, m[0].length - m[1].length);
+      return { id: m[1], pattern: pathPart.replace(m[0], prefix + "{id}") };
+    }
+    const q = raw.match(/[?&](?:listing_id|listingId|id)=(\d{5,})/);
+    if (q) return { id: q[1], pattern: null };
+    return null;
+  }
+  function sendListingId(listingId, editorUrlPattern) {
+    try {
+      chrome.runtime.sendMessage(
+        { type: "AUTOLAUNCH_LISTING_ID", vin: car && car.vin,
+          listingId, editorUrlPattern: editorUrlPattern || null },
+        () => { void chrome.runtime.lastError; });
+    } catch (e) { /* harvest is best-effort, never a gate */ }
+  }
+  function sendListingIdClear() {
+    try {
+      chrome.runtime.sendMessage(
+        { type: "AUTOLAUNCH_LISTING_ID_CLEAR", vin: car && car.vin },
+        () => { void chrome.runtime.lastError; });
+    } catch (e) { /* the job-local fallback flag still stands */ }
+  }
+  // Harvest (b): the top of the editor phases — whatever
+  // editor URL this tab landed on is a proven landing, so
+  // its ID and pattern refresh the memory.
+  function harvestListingIdFromEditorUrl() {
+    try {
+      const parsed = parseEditorUrl(window.location.href);
+      if (parsed && parsed.id) sendListingId(parsed.id, parsed.pattern);
+    } catch (e) { /* best-effort */ }
+  }
+  // Harvest (a): the post flow's Selling-page verify, where
+  // the just-posted card was strictly matched — the card's
+  // own descendant item link carries the listing ID.
+  function noteListingIdFromCard(cardEl) {
+    try {
+      if (!cardEl || typeof cardEl.querySelector !== "function") return null;
+      const a = cardEl.querySelector('a[href*="/marketplace/item/"]');
+      if (!a) return null;
+      const id = parseListingIdFromItemHref(
+        (typeof a.getAttribute === "function" && a.getAttribute("href")) || a.href || "");
+      if (id) sendListingId(id, null);
+      return id || null;
+    } catch (e) { /* best-effort */ return null; }
+  }
+  // Abandon a memory attempt: the stored entry is cleared
+  // (background side) and this job is marked so no second
+  // memory attempt ever runs for it; the phase marker is
+  // reset so the ordinary listing phase owns the job from
+  // here. The caller decides what runs next (the listing
+  // body in this incarnation, or a navigation home whose
+  // fresh incarnation routes to the listing phase).
+  async function abandonListingNav(why) {
+    sendListingIdClear();
+    try {
+      job.listingNav = { via: "memory", fallbackUsed: true };
+      if (jobAction === "update_price") await setPriceUpdateStage("");
+      else if (jobAction === "attach_video") await setAttachVideoStage("", {});
+    } catch (_) { /* the in-memory flag above still stands */ }
+    recordStepNote("listing_memory_fallback", why);
+  }
+  // The fast path, from the top of either listing phase.
+  // Resolves true when the editor phase owns the flow (this
+  // incarnation drove it after a soft navigation, or a hard
+  // navigation destroyed this context and the editor page's
+  // own incarnation routes by the armed stage marker);
+  // false when the attempt did not land and the caller
+  // should run its ordinary listing body.
+  async function tryListingMemoryNav(kind) {
+    if (!listingMemory || !listingMemory.listingId ||
+        !listingMemory.editorUrlPattern) return false;
+    if (job.listingNav) return false; // one attempt per job, ever
+    const editorUrl = String(listingMemory.editorUrlPattern)
+      .replace("{id}", String(listingMemory.listingId));
+    if (!editorUrl || editorUrl.indexOf("{id}") >= 0) return false;
+    job.listingNav = { via: "memory", at: new Date().toISOString() };
+    // Arm the editor phase BEFORE navigating — the price
+    // update's own discipline for the Edit click, unchanged.
+    if (kind === "price") await setPriceUpdateStage("edit");
+    else await setAttachVideoStage("edit", {});
+    recordStepNote("listing_memory_nav", editorUrl.slice(0, 120));
+    const startHref = window.location.href;
+    try { window.location.href = editorUrl; } catch (e) {
+      await abandonListingNav("nav_threw");
+      return false;
+    }
+    // Soft-navigation watch (the Edit click's 2026-11-03
+    // lesson): on a hard navigation this context is
+    // destroyed and the awaits below never resume; if
+    // execution continues, where the tab settles decides.
+    for (let i = 0; i < 20; i++) {
+      await sleep(500);
+      const href = window.location.href;
+      if (/facebook\.com\/(marketplace\/edit|edit\/listing)/.test(href)) {
+        recordStepNote("listing_memory_nav", "landed " + href.slice(0, 100));
+        if (kind === "price") await runUpdatePriceEditor();
+        else await runAttachVideoEditor();
+        return true;
+      }
+      if (href !== startHref) {
+        // The tab went somewhere that is not the editor
+        // (a redirect home, a login wall, an error page).
+        await abandonListingNav("landed_off_editor");
+        return false;
+      }
+    }
+    // The URL never moved at all: the assignment was
+    // swallowed, or Facebook bounced straight back here.
+    await abandonListingNav("nav_never_landed");
+    return false;
+  }
+  // fail()'s Design A hook: an EDITOR-phase failure under a
+  // live memory attempt converts to the one fallback instead
+  // of a failed job. Returns true when it handled the
+  // failure (the job continues on the Selling page, whose
+  // fresh incarnation runs the listing phase with the
+  // memory gone); false lets fail() proceed as always.
+  async function tryListingMemoryFallback() {
+    try {
+      if (jobAction !== "update_price" && jobAction !== "attach_video") return false;
+      if (!job.listingNav || job.listingNav.via !== "memory" ||
+          job.listingNav.fallbackUsed) return false;
+      const stage = jobAction === "update_price"
+        ? (job.priceUpdate && job.priceUpdate.stage)
+        : (job.attachVideo && job.attachVideo.stage);
+      if (stage !== "edit") return false;
+      recordStepNote("listing_memory_fallback", "editor phase failed via stored id");
+      await abandonListingNav("editor_failed");
+      try {
+        window.location.href = "https://www.facebook.com/marketplace/you/selling";
+      } catch (e) { /* the stage reset alone still routes home */ }
+      await sleep(8000);
+      return true;
+    } catch (e) { return false; }
   }
 
   // Records the flow's phase on the STORED job, so a fresh
@@ -6737,8 +10227,49 @@
     return true;
   }
 
+  // §4E (v2.1.130, header note 54): narrow a set of
+  // candidate cards by the VIN's listing-address memory —
+  // the card whose own item link carries the remembered
+  // listing ID is this car, whatever its price reads. No
+  // memory (or no card carrying the ID) leaves the set
+  // untouched; the caller decides what an unnarrowed set
+  // means.
+  function identityNarrowCards(cards) {
+    if (!listingMemory || !listingMemory.listingId) return cards;
+    const byId = (cards || []).filter(c =>
+      noteListingIdFromCard(c) === listingMemory.listingId);
+    return byId.length === 1 ? byId : cards;
+  }
+
+  // [PRICE-FRONT-394] front this tab before the
+  // price-edit phases work (v2.1.195; Matthew,
+  // 2026-12-06): the worker activates this tab and
+  // focuses its window (the frontPriceTab394 route),
+  // because the editor does not fully render in a
+  // background tab — the 2026-12-05 failures (the
+  // price typed, then no enabled Save control in
+  // 12s; one scan on a tab that read hidden). The
+  // ask is fail-open and the verdict is recorded: a
+  // failed front leaves the flow running exactly as
+  // .194 ran it. Price-edit phases only — the
+  // listing phase and the editor phase ask; the
+  // verify scan and every other flow are untouched.
+  async function frontPriceTab394(phase394) {
+    try {
+      const r394 = await cdpRequest({ action: "frontPriceTab394" });
+      recordStepNote("price_front394",
+        (phase394 || "price") + (r394 && r394.ok
+          ? " fronted"
+          : " not fronted (" + ((r394 && r394.error) || "no answer") + ")"));
+      if (r394 && r394.ok) await sleep(600);
+    } catch (e) {
+      recordStepNote("price_front394", (phase394 || "price") + " ask threw");
+    }
+  }
+
   async function runUpdatePriceListing() {
     sayJobStart("Updating this listing's price");
+    await frontPriceTab394("listing");
     if (job.listingCheckpoint && job.listingCheckpoint.stage === "done") {
       // A previous incarnation finished the edit; the verdict
       // still belongs to the verifying scan, never to memory.
@@ -6752,6 +10283,14 @@
         JSON.stringify({ from: updateFromPrice, to: updateToPrice }));
       return;
     }
+    // Listing-ID fast path (2.91 build, Design A): a stored
+    // listing ID + editor-URL pattern sends this tab
+    // straight to the editor, skipping the Selling-list
+    // scan entirely. A true return means the editor phase
+    // owns the flow from here; false (no memory, or the
+    // attempt did not land and was abandoned) runs the
+    // ordinary scan below, unchanged.
+    if (await tryListingMemoryNav("price")) return;
     // Strict match AT THE FROM PRICE — the price the listing
     // still shows. Matching at the current price is the bug
     // this feature exists to fix.
@@ -6759,8 +10298,13 @@
     // Search-assist first (v2.1.78, header note 38): the
     // list's own search renders the target card; the settle
     // remains the fallback when search yields nothing.
+    // (§4E, v2.1.130, header note 54: this phase's assists
+    // now run in the spec's locator order — stock first,
+    // title second, the helper's default — superseding the
+    // 2.91 Design B title-first order for price updates:
+    // identity, not the title, is what locates the car.)
     await searchAssistRender(() => listingCardsIn(null, fromMatcher).length > 0);
-    if (scanSearchPath === "none") await settleSellingList();
+    if (scanSearchPath === "none") await settleSellingListPatient354();
     if (!countSellingCards()) {
       if (await recoverToSellingPageForUpdate("listing_scan")) return;
       const probe = {
@@ -6769,11 +10313,45 @@
         rendered: sellingRenderedFromSignals(sellingChromeSignals()),
         url: window.location.href.slice(0, 100)
       };
+      // [ENV-DEFER-339-HOOK-PRICE-1-BEGIN]
+      envStarveScanNote339({ vis: settleVisibility.state,
+        sawHidden: settleVisibility.sawHidden,
+        census: countSellingCards(), strict: 0, title: probe.title });
+      // [ENV-DEFER-339-HOOK-PRICE-1-END]
       await fail(settleNotFoundReason(), "price_update_probe", JSON.stringify(probe));
       return;
     }
-    const matches = listingCardsIn(null, fromMatcher);
-    const titleProbe = listingCardsIn(null, t => listingTitleMatches(t, plan.fromCar));
+    let matches = listingCardsIn(null, fromMatcher);
+    let titleProbe = listingCardsIn(null, t => listingTitleMatches(t, plan.fromCar));
+    // Title-only fallback (2.91 build, Design B): the
+    // strict probe can discard the very card the search
+    // surfaced when the card's text lacks the exact FROM
+    // price (the OW26668 failure: title found it, strict
+    // refused it). Run the assist once more probing on
+    // title alone; a UNIQUE title hit is enough to open
+    // that card — the editor phase's identity gate (the
+    // field must read back exactly the FROM price) remains
+    // the authority on whether it is really this listing.
+    // 0 or 2+ title hits keep today's settle+fail outcome.
+    let cardMatcher = fromMatcher;
+    if (!matches.length) {
+      const titleMatcher = t => listingTitleMatches(t, plan.fromCar);
+      await searchAssistRender(
+        () => listingCardsIn(null, titleMatcher).length > 0);
+      const titleHits = listingCardsIn(null, titleMatcher);
+      recordStepNote("price_match_title_fallback",
+        "title:" + titleHits.length +
+        " rendered:" + sellingRenderedFromSignals(sellingChromeSignals()) +
+        " cards:" + countSellingCards() +
+        " vis:" + (settleVisibility.state || "unknown") +
+        " search:" + scanSearchPath +
+        " assist:" + scanAssistStage + " card:" + scanCardState);
+      if (titleHits.length === 1) {
+        matches = titleHits;
+        titleProbe = titleHits;
+        cardMatcher = titleMatcher;
+      }
+    }
     recordStepNote("price_match_scan",
       "strict:" + matches.length + " title:" + titleProbe.length +
       " rendered:" + sellingRenderedFromSignals(sellingChromeSignals()) +
@@ -6781,17 +10359,74 @@
       " vis:" + (settleVisibility.state || "unknown") +
       " search:" + scanSearchPath +
       " assist:" + scanAssistStage + " card:" + scanCardState);
+    // [LOCATOR-354-PRICE-HOOK-BEGIN] — rung 2
+    // (v2.1.154, header note 94): with the strict
+    // FROM-price match empty, the fallback locator
+    // nominates title+FROM-price candidates and
+    // VIN-confirms one before any not-found conclusion.
+    // A confirmed card is adopted under the title
+    // matcher (Design B's own discipline — the editor
+    // phase's identity gate still has the final word);
+    // a named condition fails safe; a navigating
+    // outcome hands the tab to the locator's read steps
+    // (the stage marker set by the hook routes the job
+    // back here when the outcome lands). Only when rung
+    // 2 also has nothing does the original zero-match
+    // outcome below run, byte for byte.
     if (!matches.length) {
-      const probe = {
-        strict: 0,
-        title: titleProbe.length,
-        rendered: sellingRenderedFromSignals(sellingChromeSignals()),
-        cards: countSellingCards(),
-        samples: findListingCardsByTitle(plan.fromCar)
-          .slice(0, 3).map(c => normText(c.textContent).slice(0, 80))
-      };
-      await fail(settleNotFoundReason(), "price_update_probe", JSON.stringify(probe));
-      return;
+      const loc354 = await priceLocatorHook354(plan);
+      if (loc354.kind === "navigating") return;
+      if (loc354.kind === "fail") {
+        await fail(loc354.text, loc354.condition);
+        return;
+      }
+      if (loc354.kind === "act") {
+        matches = [loc354.card];
+        cardMatcher = t => listingTitleMatches(t, plan.fromCar);
+        recordStepNote("price_match_locator",
+          "rung 2 candidate adopted; the editor identity gate still rules");
+      }
+      if (!matches.length) {
+        const probe = {
+          strict: 0,
+          title: titleProbe.length,
+          rendered: sellingRenderedFromSignals(sellingChromeSignals()),
+          cards: countSellingCards(),
+          samples: findListingCardsByTitle(plan.fromCar)
+            .slice(0, 3).map(c => normText(c.textContent).slice(0, 80))
+        };
+        // [ENV-DEFER-339-HOOK-PRICE-2-BEGIN]
+        envStarveScanNote339({ vis: settleVisibility.state,
+          sawHidden: settleVisibility.sawHidden,
+          census: countSellingCards(), strict: 0,
+          title: titleProbe.length });
+        // [ENV-DEFER-339-HOOK-PRICE-2-END]
+        await fail(settleNotFoundReason(), "price_update_probe", JSON.stringify(probe));
+        return;
+      }
+    }
+    // [LOCATOR-354-PRICE-HOOK-END]
+    if (matches.length > 1) {
+      // §4E narrowing (v2.1.130, header note 54): twins at
+      // the same title AND price are told apart by
+      // identity, not by giving up — the memory ID names
+      // this VIN's card outright, and a stock-filtered
+      // re-render keeps only listings whose own text
+      // carries this car's stock number.
+      const byId = identityNarrowCards(matches);
+      if (byId.length === 1) {
+        matches = byId;
+        recordStepNote("price_match_identity_narrow", "memory id -> 1");
+      } else {
+        await searchAssistRender(
+          () => listingCardsIn(null, fromMatcher).length === 1);
+        const again = listingCardsIn(null, fromMatcher);
+        if (again.length === 1) {
+          matches = again;
+          recordStepNote("price_match_identity_narrow",
+            "stock render -> 1 (search:" + scanSearchPath + ")");
+        }
+      }
     }
     if (matches.length > 1) {
       await fail("listing_ambiguous", "price_update_probe",
@@ -6809,16 +10444,20 @@
     try { matchedCard.scrollIntoView({ block: "center" }); } catch (e) {}
     await sleep(600);
     await humanPause();
-    let menuBtn = listingMenuButton(matchedCard, fromMatcher);
+    let menuBtn = listingMenuButton(matchedCard, cardMatcher);
     if (!menuBtn) {
       // The scroll may have re-rendered the card — re-resolve it
-      // once and look again before giving up.
-      const freshAfterScroll = listingCardsIn(null, fromMatcher);
+      // once and look again before giving up. (The re-resolves
+      // use cardMatcher: the strict FROM matcher normally, the
+      // title matcher when the Design B fallback adopted the
+      // card — re-resolving by strict there would lose the
+      // very card the fallback just proved unique.)
+      const freshAfterScroll = listingCardsIn(null, cardMatcher);
       if (freshAfterScroll.length === 1) {
         matchedCard = freshAfterScroll[0];
         try { matchedCard.scrollIntoView({ block: "center" }); } catch (e) {}
         await sleep(400);
-        menuBtn = listingMenuButton(matchedCard, fromMatcher);
+        menuBtn = listingMenuButton(matchedCard, cardMatcher);
       }
     }
     if (!menuBtn) {
@@ -6834,8 +10473,8 @@
     await realisticClick(menuBtn);
     let menuOpen = await pollForMenuOpen(matchedCard, menuBtn);
     if (!menuOpen) {
-      const fresh = listingCardsIn(null, fromMatcher);
-      const freshBtn = fresh.length === 1 ? listingMenuButton(fresh[0], fromMatcher) : null;
+      const fresh = listingCardsIn(null, cardMatcher);
+      const freshBtn = fresh.length === 1 ? listingMenuButton(fresh[0], cardMatcher) : null;
       if (freshBtn && freshBtn !== menuBtn) {
         await realisticClick(freshBtn);
         menuOpen = await pollForMenuOpen(fresh[0], freshBtn);
@@ -6939,15 +10578,161 @@
   // into the dispatcher's crash trap, which fails the job with
   // the timeout named instead of leaving it processing.
   async function runUpdatePriceEditor() {
+    // Listing-memory failed landing (2.91 build, Design A):
+    // the stage marker was armed for the editor by a direct
+    // navigation, but THIS incarnation is not on an editor
+    // page — the stored ID's URL bounced (stale ID, deleted
+    // listing, a redirect). Clear the memory and run the
+    // listing phase instead of hunting a price field on the
+    // wrong page. Inert for every job that did not arrive
+    // via the memory (today's flows never set listingNav).
+    if (job.listingNav && job.listingNav.via === "memory" &&
+        !job.listingNav.fallbackUsed &&
+        !/facebook\.com\/(marketplace\/edit|edit\/listing)/.test(window.location.href)) {
+      await abandonListingNav("landed_off_editor");
+      await runUpdatePriceListing();
+      return;
+    }
     const timeout = new Promise((_, reject) =>
       setTimeout(() => reject(new Error("price_editor_timeout")), 120000));
     await Promise.race([runUpdatePriceEditorBody(), timeout]);
   }
 
+  // §4E (v2.1.130, header note 54): the identity text of
+  // the editor this tab is standing in — the listing's
+  // own description field when one is readable
+  // (authoritative: AutoLaunch descriptions carry the
+  // car's VIN and stock lines), else the page's text
+  // (weaker: a foreign stock mention there proves
+  // nothing, and listingIdentityInText is told so).
+  function editorIdentityText() {
+    try {
+      const areas = Array.from(document.querySelectorAll("textarea"));
+      let best = null;
+      for (const a of areas) {
+        const v = (a && a.value) || "";
+        if (/vin|stock/i.test(v) && (!best || v.length > best.length)) best = v;
+      }
+      if (best) return { text: best, authoritative: true };
+      const body = (document.body && document.body.innerText) || "";
+      return { text: body.slice(0, 30000), authoritative: false };
+    } catch (e) {
+      return { text: "", authoritative: false };
+    }
+  }
+
+  // [MODEL-FILL-397] the price editor's vehicle
+  // fields (v2.1.197, header note 103): on the
+  // listings whose Save hunt starved (HA4226,
+  // FT70018A, OX26634 — 2026-12-05, and again
+  // 2026-12-06 under .195 WITH the tab fronted), the
+  // editor's Model field stands blank, and Facebook
+  // renders no commit control at all for the invalid
+  // form: the probe's visible labels were top-nav
+  // only, plus an "exit typeahead" — the vehicle
+  // picker itself, sitting open and empty. Matthew
+  // confirmed the blank Model in the editor by eye
+  // (2026-12-06). So before the Save hunt: inspect
+  // Model, Make and Year; a field that reads blank
+  // (the pure editorFieldBlank397 ruling) is filled
+  // from the car's own record through the composer's
+  // escalation ladder — the same spec entries and
+  // read-back discipline requiredSpecForStep uses at
+  // post time — in cascade order (Make gates Model's
+  // option list; Year is independent). Populated
+  // fields are left untouched, byte for byte the
+  // .196 behavior; a field that cannot be located as
+  // a real control is noted and left to the Save
+  // hunt, which remains the arbiter on surfaces this
+  // check cannot see into. Only Model is fatal: blank
+  // and unfillable fails the job as
+  // price_edit_model_unfilled (below), with the
+  // ladder's own Model field diagnostic on the row.
+  function priceEditorVehicleSpec397(def) {
+    const f = {
+      name: def.name, kind: def.kind, expected: def.expected,
+      keywords: def.keywords,
+      read: () => readField(def.keywords),
+      rung1: async () => {
+        if (def.name === "Year") {
+          await fillSelectOrListbox(["year"], [String(def.expected)]) ||
+            await fillCombobox(["year"], def.expected);
+        } else {
+          await waitForEnabled(def.keywords);
+          await fillSelectOrListbox(def.keywords, [def.expected]) ||
+            await fillCombobox(def.keywords, def.expected);
+        }
+        await sleep(600);
+      }
+    };
+    f.refill = () => escalatedRefill(f);
+    return f;
+  }
+
+  async function ensurePriceEditorVehicleFields397(plan) {
+    const car397 = plan.toCar;
+    const defs397 = [
+      { name: "Model", kind: "text", keywords: ["model"], expected: car397.model },
+      { name: "Make", kind: "text", keywords: ["make"], expected: car397.make },
+      { name: "Year", kind: "year", keywords: ["year"], expected: car397.year }
+    ];
+    const states397 = {};
+    for (const d of defs397) {
+      let el = null, raw = "";
+      try { el = findAnyField(d.keywords); } catch (e) { el = null; }
+      if (el && !isRealFieldControl(el)) el = null;
+      if (el) { try { raw = extractValue(el); } catch (e) { raw = ""; } }
+      states397[d.name] = !el ? "not_located"
+        : (editorFieldBlank397(raw, d.keywords) ? "blank" : "populated");
+      states397[d.name + "Read"] = String(raw).slice(0, 60);
+    }
+    const summary397 = () =>
+      "model:" + states397.Model + " make:" + states397.Make +
+      " year:" + states397.Year;
+    if (!defs397.some(d => states397[d.name] === "blank")) {
+      recordStepNote("price_vehicle_fields", summary397() + " — no fill needed");
+      return { ok: true };
+    }
+    const filled397 = [];
+    for (const name of ["Make", "Model", "Year"]) {
+      const d = defs397.find(x => x.name === name);
+      if (!d || states397[name] !== "blank") continue;
+      if (d.expected == null || String(d.expected).trim() === "") {
+        states397[name] = "unfillable";
+        continue;
+      }
+      let okFill = false;
+      try { okFill = await escalatedRefill(priceEditorVehicleSpec397(d)); }
+      catch (e) { okFill = false; }
+      let rawAfter = "";
+      try { rawAfter = readField(d.keywords); } catch (e) { rawAfter = ""; }
+      states397[name] = okFill ? "filled" : "unfillable";
+      states397[name + "Read"] = String(rawAfter).slice(0, 60);
+      if (okFill) filled397.push(name);
+    }
+    recordStepNote("price_vehicle_fields",
+      summary397() + (filled397.length
+        ? " filled:" + filled397.join(",") : " filled:none"));
+    if (states397.Model === "unfillable") {
+      return { ok: false, detail: {
+        model: car397.model != null ? String(car397.model) : null,
+        modelState: states397.Model,
+        modelRead: states397.ModelRead || "",
+        makeState: states397.Make, yearState: states397.Year,
+        url: window.location.href.slice(0, 100) } };
+    }
+    return { ok: true };
+  }
+
   async function runUpdatePriceEditorBody() {
     sayJobStart("Updating this listing's price");
+    await frontPriceTab394("editor");
     recordStepNote("price_editor_enter",
       window.location.href.slice(0, 100));
+    // Listing-ID harvest (2.91 build, Design A): this tab
+    // provably landed on an editor — refresh the memory
+    // with the ID (and URL pattern) it landed on.
+    harvestListingIdFromEditorUrl();
     const plan = priceUpdatePlan(job);
     if (!plan.ok) {
       await fail(plan.reason, "price_update_plan",
@@ -6972,33 +10757,76 @@
         JSON.stringify({ url: window.location.href.slice(0, 100) }));
       return;
     }
-    // IDENTITY GATE: the field must currently show the FROM
-    // price. Anything else means this editor is showing a
-    // different listing (or the price already moved) — abort
-    // having changed nothing.
+    // IDENTITY GATE (§4E, v2.1.130, header note 54): this
+    // editor must be THIS car's listing — proven by the
+    // VIN (or, failing that, the stock number) in the
+    // listing's own description text, never by the price
+    // it shows. The field's current value is recorded as
+    // evidence and then set to the TO price whatever it
+    // reads: a moved price is the normal case this job
+    // exists for. A proven DIFFERENT car aborts having
+    // changed nothing; no readable identity aborts too,
+    // unless this editor was reached through the VIN's
+    // own listing-address memory — the address itself is
+    // the identity there.
     const beforeText = extractValue(field);
     const before = moneyNumber(beforeText);
     recordStepNote("price_field_before",
-      String(beforeText).slice(0, 40) + " | expect " + plan.fromPrice);
-    if (before !== plan.fromPrice) {
-      await fail("price_update_wrong_listing", "price_field_before",
-        JSON.stringify({ shown: beforeText, expect: plan.fromPrice }));
+      String(beforeText).slice(0, 40) + " | queued from " +
+      (plan.fromPrice != null ? plan.fromPrice : "unknown") +
+      " (3.30: evidence only, not a gate)");
+    const idRead = editorIdentityText();
+    const idv = listingIdentityInText(idRead.text, car, idRead.authoritative);
+    recordStepNote("price_identity_gate",
+      idv.verdict + (idv.via ? " via " + idv.via : "") +
+      (idRead.authoritative ? " (description)" : " (page text)"));
+    if (idv.verdict === "wrong") {
+      await fail("price_update_wrong_listing", "price_identity_gate",
+        JSON.stringify({ verdict: idv.verdict, via: idv.via || null }));
       return;
     }
-    nativeSetValue(field, String(plan.toPrice));
-    await sleep(400);
-    let setOk = valueMatches(extractValue(field), String(plan.toPrice), "price");
+    if (idv.verdict === "unreadable" && !listingMemory) {
+      await fail("price_identity_unreadable", "price_identity_gate",
+        JSON.stringify({ verdict: idv.verdict }));
+      return;
+    }
+    // Commit the value (v2.1.100, header note 53): the
+    // trusted CDP pipeline first when the session attaches
+    // and the gated field is a real text input (the pure
+    // priceCommitPath decides both halves) — a real click
+    // into the field, select-all + Backspace,
+    // Input.insertText of the bare digits, the rung-3
+    // sequence aimed at the field the identity gate just
+    // proved. Otherwise — and on any read-back miss after
+    // it — the exact pre-3.00 synthetic sequence below
+    // runs unchanged.
+    const commitDigits = String(plan.toPrice).replace(/\D/g, "");
+    let commitPath = "synthetic";
+    let setOk = false;
+    if (commitDigits &&
+        priceCommitPath(true, field.tagName) === "cdp" &&
+        priceCommitPath(await cdpEnsure("Price"), field.tagName) === "cdp" &&
+        await cdpPriceFieldType(field, commitDigits)) {
+      commitPath = "cdp";
+      setOk = valueMatches(extractValue(field), String(plan.toPrice), "price");
+    }
     if (!setOk) {
-      const r = await escalatedRefill({
-        name: "Price", kind: "price", expected: plan.toPrice,
-        keywords: ["price"], el: field,
-        read: () => moneyNumber(extractValue(field)),
-        rung1: async () => { nativeSetValue(field, String(plan.toPrice)); }
-      }).catch(() => false);
-      setOk = r === true;
+      commitPath = "synthetic";
+      nativeSetValue(field, String(plan.toPrice));
+      await sleep(400);
+      setOk = valueMatches(extractValue(field), String(plan.toPrice), "price");
       if (!setOk) {
-        const f2 = findPriceFieldInEditor(plan.fromPrice);
-        if (f2) setOk = moneyNumber(extractValue(f2)) === plan.toPrice;
+        const r = await escalatedRefill({
+          name: "Price", kind: "price", expected: plan.toPrice,
+          keywords: ["price"], el: field,
+          read: () => moneyNumber(extractValue(field)),
+          rung1: async () => { nativeSetValue(field, String(plan.toPrice)); }
+        }).catch(() => false);
+        setOk = r === true;
+        if (!setOk) {
+          const f2 = findPriceFieldInEditor(plan.fromPrice);
+          if (f2) setOk = moneyNumber(extractValue(f2)) === plan.toPrice;
+        }
       }
     }
     recordStepNote("price_field_after", String(extractValue(field)).slice(0, 40));
@@ -7007,14 +10835,50 @@
         JSON.stringify({ shown: extractValue(field), expect: plan.toPrice }));
       return;
     }
-    const save = findEditSaveButton();
-    if (!save) {
-      await fail("price_save_button_not_found", "price_save_probe",
-        JSON.stringify({ url: window.location.href.slice(0, 100) }));
+    // [MODEL-FILL-397-CALL] repair a blank vehicle
+    // field before the Save hunt (v2.1.197, header
+    // note 103): a listing whose editor stands with
+    // Model blank renders no commit control at all,
+    // and the hunt below can only starve. Populated
+    // fields are untouched; an unfillable Model
+    // fails here with its own code and diagnostic,
+    // never as the generic save-button absence.
+    const vehicle397 = await ensurePriceEditorVehicleFields397(plan);
+    if (!vehicle397.ok) {
+      await fail("price_edit_model_unfilled", "price_model_fill",
+        JSON.stringify(vehicle397.detail));
       return;
     }
-    recordStepNote("price_save_click", save.t);
-    await realisticClick(save.el);
+    const saveProbe391 = await waitForEditSaveButton391(12000);
+    const save = saveProbe391.save;
+    if (!save) {
+      recordStepNote("price_save_probe",
+        "no enabled commit control after 12s; visible labels: " +
+        (saveProbe391.seenLabels.length
+          ? saveProbe391.seenLabels.join(" | ") : "(none)"));
+      await fail("price_save_button_not_found", "price_save_probe",
+        JSON.stringify({ url: window.location.href.slice(0, 100),
+          seenLabels: saveProbe391.seenLabels }));
+      return;
+    }
+    const saveClickEntry = recordStepNote("price_save_click", save.t);
+    // The save click follows the field's path (note 53):
+    // a variant that ignores synthetic input can ignore a
+    // synthetic click, and a form that never registered
+    // dirty can leave its commit inert — the trusted
+    // mouse sequence (hover/press timing included, the
+    // menu ladder's rung) is the click a human makes. A
+    // refused CDP click degrades to the realistic click.
+    let savePath = "realistic";
+    if (commitPath === "cdp") {
+      const clickResp = await cdpMouseSeqClickEl(save.el).catch(() => null);
+      if (clickResp && clickResp.ok) savePath = "cdp";
+      else await realisticClick(save.el);
+    } else {
+      await realisticClick(save.el);
+    }
+    recordStepNote("price_commit_path", commitPath + "+" + savePath,
+      "expect " + plan.toPrice);
     // Wait for the editor to close or the tab to come home;
     // the verdict itself is the verify scan's, never this
     // click's.
@@ -7023,6 +10887,40 @@
       if (!findPriceFieldInEditor(plan.fromPrice)) break;
       if (/facebook\.com\/marketplace\/you\/(selling|dashboard)/.test(window.location.href)) break;
     }
+    // Post-settle re-read (2.91 build, editor hardening):
+    // the loop above settles on "the field no longer shows
+    // FROM" — which is also what a save Facebook silently
+    // refused looks like from inside the editor (the
+    // HT70070A failure: this phase believed it had saved;
+    // the verify rescan still read the old price). Before
+    // leaving, read the price field once more and file the
+    // value as a breadcrumb — evidence, never a gate; the
+    // verify scan still decides. Both save breadcrumbs are
+    // ALSO stashed on the stored job (crossPhaseDiags):
+    // when this flow navigates home, the verify phase runs
+    // in a fresh incarnation whose jobDiags starts empty,
+    // and its failure would otherwise reach the queue row
+    // carrying only the verify phase's own entries — the
+    // editor's evidence lost exactly when it matters.
+    let settleRead = "field_absent";
+    try {
+      if (/facebook\.com\/marketplace\/you\/(selling|dashboard)/.test(window.location.href)) {
+        settleRead = "editor_closed";
+      } else {
+        const f2 = findPriceFieldInEditor(plan.toPrice) ||
+          findPriceFieldInEditor(0);
+        if (f2) settleRead = String(extractValue(f2)).slice(0, 40);
+      }
+    } catch (_) { /* a breadcrumb never gates the flow */ }
+    const settleEntry = recordStepNote("price_save_settle_read",
+      settleRead, "expect " + plan.toPrice);
+    try {
+      const keep = [saveClickEntry, settleEntry].filter(Boolean);
+      job.crossPhaseDiags =
+        (Array.isArray(job.crossPhaseDiags) ? job.crossPhaseDiags : [])
+          .concat(keep).slice(-12);
+      await chrome.storage.local.set({ current_posting_job: job });
+    } catch (_) { /* the in-page jobDiags above still stand */ }
     await setPriceUpdateStage("verify");
     if (!/facebook\.com\/marketplace\/you\/(selling|dashboard)/.test(window.location.href)) {
       window.location.href = "https://www.facebook.com/marketplace/you/selling";
@@ -7035,6 +10933,40 @@
     const timeout = new Promise((_, reject) =>
       setTimeout(() => reject(new Error("price_verify_timeout")), 120000));
     await Promise.race([runUpdatePriceVerifyBody(), timeout]);
+  }
+
+  // §4E (v2.1.130, header note 54): locate THIS car's
+  // card for the verify verdict. The memory ID names it
+  // outright when a rendered title card carries it; a
+  // unique title card is the car when nothing better
+  // exists; failing that, one stock-filtered render and
+  // the same two questions again. Null means identity
+  // could not be resolved on this page — the caller
+  // falls back to the strict counts' verdict.
+  async function identityCardForVerify(plan, cardTextSansStrike) {
+    // v2.1.140 (header note 90): listingCardsIn hands the
+    // matcher the card's TEXT (a string) — the same
+    // contract every other caller uses. This predicate
+    // read .textContent off that string, so it tested ""
+    // forever and the §4E identity branch could never
+    // resolve a card; verdicts silently fell back to the
+    // strict counts the branch exists to overrule.
+    const titleOf = t =>
+      listingTitleMatches(t || "", plan.toCar);
+    const pick = cards => {
+      if (listingMemory && listingMemory.listingId) {
+        const byId = cards.filter(c =>
+          noteListingIdFromCard(c) === listingMemory.listingId);
+        if (byId.length === 1) return byId[0];
+        if (cards.length) return null;
+      }
+      return cards.length === 1 ? cards[0] : null;
+    };
+    let hit = pick(listingCardsIn(null, titleOf));
+    if (hit) return hit;
+    await searchAssistRender(
+      () => listingCardsIn(null, titleOf).length === 1);
+    return pick(listingCardsIn(null, titleOf));
   }
 
   async function runUpdatePriceVerifyBody() {
@@ -7075,8 +11007,9 @@
     };
     const scan = () => ({
       atNew: listingCardsIn(null, t => listingTextMatches(t, plan.toCar)).length,
-      atOld: listingCardsIn(null, t => listingTextMatches(t, plan.fromCar))
-        .filter(c => listingTextMatches(cardTextSansStrike(c), plan.fromCar)).length
+      atOld: plan.fromPrice == null ? 0 :
+        listingCardsIn(null, t => listingTextMatches(t, plan.fromCar))
+          .filter(c => listingTextMatches(cardTextSansStrike(c), plan.fromCar)).length
     });
     // Search-assist first (v2.1.78, header note 38): the
     // list's own search renders the edited card; the settle
@@ -7088,6 +11021,11 @@
     if (scanSearchPath === "none") await settleSellingList();
     if (!countSellingCards()) {
       if (await recoverToSellingPageForUpdate("verify_scan")) return;
+      // [ENV-DEFER-339-HOOK-PRICE-VERIFY-1-BEGIN]
+      envStarveScanNote339({ vis: settleVisibility.state,
+        sawHidden: settleVisibility.sawHidden,
+        census: countSellingCards(), strict: 0 });
+      // [ENV-DEFER-339-HOOK-PRICE-VERIFY-1-END]
       await fail(settleNotFoundReason(), "price_verify_probe",
         JSON.stringify({ reason: "selling_list_never_settled" }));
       return;
@@ -7115,13 +11053,462 @@
       await report("AUTOLAUNCH_JOB_PRICE_UPDATED", {});
       return;
     }
+    // §4E identity verdict (v2.1.130, header note 54): the
+    // strict counts can neither prove nor convict when a
+    // twin muddies them (a twin at the FROM price keeps
+    // atOld > 0 forever; two cars at the TO price make
+    // atNew 2). Ask the identity question instead: find
+    // THIS car's card — by its memory ID, or as the
+    // unique title card under the stock-filtered render —
+    // and read the price it shows now.
+    const idCard = await identityCardForVerify(plan, cardTextSansStrike);
+    if (idCard) {
+      const amounts = priceAmountsIn(cardTextSansStrike(idCard));
+      const shown = amounts.length ? amounts[0] : null;
+      recordStepNote("price_verify_identity",
+        "shown:" + shown + " expect:" + plan.toPrice);
+      if (shown === plan.toPrice) {
+        try {
+          job.listingCheckpoint = { stage: "done", ts: Date.now() };
+          await chrome.storage.local.set({ current_posting_job: job });
+        } catch (_) { /* the checkpoint is advisory */ }
+        recordStepNote("price_update_verified",
+          plan.fromPrice + " -> " + plan.toPrice + " (identity)");
+        await report("AUTOLAUNCH_JOB_PRICE_UPDATED", {});
+        return;
+      }
+      if (shown != null) {
+        await fail("price_update_not_applied", "price_verify_identity",
+          JSON.stringify({ shown, expect: plan.toPrice }));
+        return;
+      }
+    }
     if (s.atNew > 1) {
       await fail("price_update_ambiguous", "price_verify_scan", JSON.stringify(s));
       return;
     }
+    // [ENV-DEFER-339-HOOK-PRICE-VERIFY-2-BEGIN]
+    if (s.atNew === 0 && s.atOld === 0) {
+      envStarveScanNote339({ vis: settleVisibility.state,
+        sawHidden: settleVisibility.sawHidden,
+        census: countSellingCards(), strict: 0 });
+    }
+    // [ENV-DEFER-339-HOOK-PRICE-VERIFY-2-END]
     await fail(s.atOld > 0 ? "price_update_not_applied" : "price_update_unproven",
       "price_verify_scan", JSON.stringify(s));
   }
+
+  // [PRICE-RECOVERY-338-BEGIN] — price-edit escalation
+  // ladder (v2.1.138, header note 88). Spec: the
+  // failure-recovery spec of 2026-11-15, amendment of
+  // 2026-11-16 ("price-edit escalation to delete+repost —
+  // APPROVED"). Three pieces, update_price jobs only:
+  //   - verify-before-retry (runPricePreverify338): a retry
+  //     run reads the listing FIRST, on the Selling page,
+  //     with the verify phase's own discipline (search
+  //     assist, settle, strike-aware prices). Target price
+  //     already live completes the job as success — the
+  //     background advances the stamp — with NO editor
+  //     hunt. Old price proven live (identity-bound) arms
+  //     this run's escalation proof and the edit proceeds.
+  //     A listing that cannot be read or identified fails
+  //     safe as price_recovery_unverifiable: no edit
+  //     attempted, no attempt counted, no escalation.
+  //   - the escalation hook (tryPriceEscalation338, called
+  //     from fail()): on the FINAL attempt, with the old
+  //     price proven live by this run's preverify, the job
+  //     does not fail — it opens the listing to prove
+  //     identity there (§4E), then converts.
+  //   - the identity step (runPriceEscalationIdentity338):
+  //     VIN (or stock, or the Design-A address memory)
+  //     proven on the listing's own page flips the STORED
+  //     job to a delete; the ordinary delete flow performs
+  //     the removal and its fresh-load proof, and only its
+  //     confirmed finish queues the fresh post (background
+  //     settle). Wrong VIN or unverifiable identity stops
+  //     everything: no delete, no post, needs-you.
+  // [PURE-PRICE-RECOVERY-338-BEGIN] — extracted and
+  // unit-exercised by the test harness; keep these free of
+  // DOM/chrome references (values in, values out).
+  // The preverify verdict. Identity-bound reads decide on
+  // the shown price alone; census reads (no identity card)
+  // may settle or proceed but NEVER arm escalation proof —
+  // provenOldPrice rides only on identity-grade evidence,
+  // and "absent" requires the caller's delayed second look.
+  function decidePricePreverify338(read) {
+    const r = read || {};
+    const shown = r.shown == null ? null : r.shown;
+    if (r.idResolved && shown != null) {
+      if (shown === r.toPrice) {
+        return { verdict: "settle", proofGrade: "identity" };
+      }
+      return { verdict: "proceed", proofGrade: "identity",
+        provenOldPrice: shown };
+    }
+    if (r.titleCount === 1 && r.strictAtNew === 1 && r.strictAtOld === 0) {
+      return { verdict: "settle", proofGrade: "census" };
+    }
+    if (r.titleCount === 1 && r.strictAtOld >= 1 && r.strictAtNew === 0) {
+      return { verdict: "proceed", proofGrade: "census",
+        provenOldPrice: null };
+    }
+    if (r.absentProven) return { verdict: "absent" };
+    return { verdict: "unverifiable" };
+  }
+  // Failures that must never escalate: the job pointed at
+  // the wrong car or an unreadable one (identity problems
+  // are a human's to resolve), the payload itself was
+  // invalid, the run crashed, or Facebook interrupted with
+  // a checkpoint. Matched as prefixes — the crash and
+  // checkpoint banners carry sentences after the stem.
+  const PRICE_ESCALATION_EXCLUDED_338 = [
+    "price_update_wrong_listing",
+    "price_identity_unreadable",
+    "price_update_payload_invalid",
+    "price_update_job_incomplete",
+    "The price update hit an unexpected error",
+    "Facebook is asking"
+  ];
+  // The escalation trigger: the FINAL attempt (attempts
+  // spent + this run reaches the budget of 3), the old
+  // price proven live by this run's preverify, and a
+  // failure the ladder is allowed to answer.
+  function decidePriceEscalation338(state) {
+    const s = state || {};
+    const spent = (typeof s.attemptsSpent === "number" &&
+      isFinite(s.attemptsSpent) && s.attemptsSpent > 0)
+      ? Math.floor(s.attemptsSpent) : 0;
+    if (spent + 1 < 3) return { escalate: false, why: "budget remains" };
+    if (s.provenOldPrice == null) {
+      return { escalate: false, why: "no proven old price" };
+    }
+    if (s.toPrice != null && s.provenOldPrice === s.toPrice) {
+      return { escalate: false, why: "proven price is the target" };
+    }
+    const f = String(s.failure || "");
+    for (const x of PRICE_ESCALATION_EXCLUDED_338) {
+      if (f === x || f.indexOf(x) === 0) {
+        return { escalate: false, why: "excluded failure: " + x };
+      }
+    }
+    return { escalate: true,
+      why: "final attempt failed with the old price proven live" };
+  }
+  // The identity step's verdict map (§4E delete identity:
+  // car + VIN). A VIN or stock read on the listing converts;
+  // a FOREIGN VIN stops everything; an unreadable listing
+  // converts only when the Design-A address memory names
+  // this listing (the same premise the price editor gate
+  // runs on) — otherwise it stops too.
+  function decidePriceEscalationIdentity338(read) {
+    const r = read || {};
+    if (r.verdict === "vin") return { action: "convert", via: "vin" };
+    if (r.verdict === "stock") return { action: "convert", via: "stock" };
+    if (r.verdict === "wrong") return { action: "stop_wrong" };
+    if (r.hasMemory) return { action: "convert", via: "memory" };
+    return { action: "stop_unreadable" };
+  }
+  // [PURE-PRICE-RECOVERY-338-END]
+
+  // The verify phase's strike-aware card text, carried
+  // here because the original is local to
+  // runUpdatePriceVerifyBody and that flow stays untouched:
+  // a price DROP renders the new price with the old one
+  // struck through beside it, and only non-struck text may
+  // be read as the price a card SHOWS.
+  function priceCardTextSansStrike338(el) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let out = "";
+    let n;
+    while ((n = walker.nextNode())) {
+      let struck = false;
+      let p = n.parentElement;
+      while (p) {
+        try {
+          const cs = window.getComputedStyle(p);
+          if (cs && /line-through/.test(
+            (cs.textDecorationLine || "") + " " + (cs.textDecoration || ""))) {
+            struck = true;
+          }
+        } catch (e) { /* style read is best-effort */ }
+        if (struck || p === el) break;
+        p = p.parentElement;
+      }
+      if (!struck) out += (n.nodeValue || "") + " ";
+    }
+    return out;
+  }
+
+  // THIS car's card for the preverify read: the memory ID
+  // names it outright when a rendered title card carries
+  // it; a unique title card is the car when nothing better
+  // exists; failing that, one search-assisted render and
+  // the same two questions again. (Written against
+  // listingCardsIn's text-matcher convention directly.)
+  async function priceIdentityCard338(plan) {
+    const titleOf = t => listingTitleMatches(t, plan.toCar);
+    const pick = cards => {
+      if (listingMemory && listingMemory.listingId) {
+        const byId = cards.filter(c =>
+          noteListingIdFromCard(c) === listingMemory.listingId);
+        if (byId.length === 1) return byId[0];
+        if (cards.length) return null;
+      }
+      return cards.length === 1 ? cards[0] : null;
+    };
+    let hit = pick(listingCardsIn(null, titleOf));
+    if (hit) return hit;
+    await searchAssistRender(
+      () => listingCardsIn(null, titleOf).length === 1);
+    return pick(listingCardsIn(null, titleOf));
+  }
+
+  async function stashPriceRecovery338(patch) {
+    job.priceRecovery = Object.assign({}, job.priceRecovery || {}, patch);
+    try {
+      await chrome.storage.local.set({ current_posting_job: job });
+    } catch (e) { /* the in-memory job carries it this incarnation */ }
+  }
+
+  // The fail-safe exit for an unreadable listing: the
+  // stored reason is the ladder's own, so the background
+  // re-queues WITHOUT counting an attempt.
+  async function failPriceRecoveryUnverifiable338() {
+    recordStepNote("price_recovery_preverify",
+      "unverifiable — no attempt counted");
+    await fail("Price update paused: AutoLaunch could not read this " +
+      "listing on Facebook, so this try was not counted as an " +
+      "attempt. It will check again automatically.",
+      "price_recovery_unverifiable");
+  }
+
+  // Verify-before-retry (ladder rung 2): runs on a retry
+  // run (attempts already spent) before the listing phase.
+  async function runPricePreverify338() {
+    const plan = priceUpdatePlan(job);
+    if (!plan.ok) {
+      await fail(plan.reason, "price_update_plan",
+        JSON.stringify({ from: updateFromPrice, to: updateToPrice }));
+      return;
+    }
+    say("Checking the listing's price on Facebook before trying again…",
+      "#2563eb");
+    if (!onSellingPage()) {
+      if (await recoverToSellingPageForUpdate("preverify338")) return;
+      window.location.href =
+        "https://www.facebook.com/marketplace/you/selling";
+      return;
+    }
+    const cardTextSansStrike = priceCardTextSansStrike338;
+    const scan = () => ({
+      atNew: listingCardsIn(null,
+        t => listingTextMatches(t, plan.toCar)).length,
+      atOld: plan.fromPrice == null ? 0 :
+        listingCardsIn(null, t => listingTextMatches(t, plan.fromCar))
+          .filter(c =>
+            listingTextMatches(cardTextSansStrike(c), plan.fromCar)).length
+    });
+    const titleCount = () =>
+      listingCardsIn(null, t => listingTitleMatches(t, plan.toCar)).length;
+    // Search-assist first, settle as the fallback — the
+    // verify phase's own discipline (header note 38).
+    await searchAssistRender(() => {
+      const s0 = scan();
+      return s0.atNew > 0 || s0.atOld > 0;
+    });
+    if (scanSearchPath === "none") await settleSellingList();
+    if (!countSellingCards()) {
+      if (await recoverToSellingPageForUpdate("preverify338")) return;
+      await failPriceRecoveryUnverifiable338();
+      return;
+    }
+    let s = scan();
+    let idCard = await priceIdentityCard338(plan);
+    let shown = null;
+    let listingId = null;
+    if (idCard) {
+      const amounts = priceAmountsIn(cardTextSansStrike(idCard));
+      shown = amounts.length ? amounts[0] : null;
+      listingId = noteListingIdFromCard(idCard);
+    }
+    let absentProven = false;
+    if (!idCard && titleCount() === 0) {
+      // The delete flow's goal-achieved discipline: a
+      // delayed second look on the settled list before
+      // "gone" may be concluded — and only from a page that
+      // demonstrably rendered other cards.
+      await sleep(20000);
+      await settleSellingList();
+      s = scan();
+      idCard = await priceIdentityCard338(plan);
+      if (idCard) {
+        const amounts = priceAmountsIn(cardTextSansStrike(idCard));
+        shown = amounts.length ? amounts[0] : null;
+        listingId = noteListingIdFromCard(idCard);
+      }
+      absentProven = !idCard && titleCount() === 0 && countSellingCards() > 0;
+    }
+    const dec = decidePricePreverify338({
+      shown, idResolved: !!idCard, toPrice: plan.toPrice,
+      strictAtNew: s.atNew, strictAtOld: s.atOld,
+      titleCount: titleCount(), absentProven
+    });
+    recordStepNote("price_recovery_preverify",
+      dec.verdict + " shown:" + shown + " new:" + s.atNew +
+      " old:" + s.atOld + " proof:" + (dec.proofGrade || "none"));
+    if (dec.verdict === "settle") {
+      try {
+        job.listingCheckpoint = { stage: "done", ts: Date.now() };
+        await chrome.storage.local.set({ current_posting_job: job });
+      } catch (_) { /* the checkpoint is advisory */ }
+      recordStepNote("price_update_verified",
+        plan.fromPrice + " -> " + plan.toPrice + " (preverify)");
+      await report("AUTOLAUNCH_JOB_PRICE_UPDATED", {});
+      return;
+    }
+    if (dec.verdict === "proceed") {
+      await stashPriceRecovery338({
+        preverifyDone: true,
+        provenOldPrice: dec.provenOldPrice != null
+          ? dec.provenOldPrice : null,
+        proofGrade: dec.proofGrade || null,
+        listingId: listingId || null
+      });
+      await runUpdatePriceListing();
+      return;
+    }
+    if (dec.verdict === "absent") {
+      await fail("Price update stopped: this car's listing is no " +
+        "longer on Facebook, so there is nothing to update — the " +
+        "car can be posted again from the app.",
+        "price_recovery_listing_gone");
+      return;
+    }
+    await failPriceRecoveryUnverifiable338();
+  }
+
+  // The escalation hook, called from fail() after the
+  // listing-memory fallback: on the final attempt, with the
+  // old price proven live by this run's preverify, arm the
+  // identity step and open the listing. Returns true when
+  // the failure was converted — fail() then reports
+  // nothing. Any doubt returns false and the ordinary
+  // failure proceeds (the background settles it: terminal
+  // needs-you at budget end).
+  async function tryPriceEscalation338(bannerText) {
+    try {
+      if (jobAction !== "update_price") return false;
+      if (!job.priceRecovery) return false;
+      if (job.priceEscalation) return false;
+      const dec = decidePriceEscalation338({
+        attemptsSpent: job.priceRecovery.attempts,
+        provenOldPrice: job.priceRecovery.provenOldPrice,
+        toPrice: updateToPrice,
+        failure: bannerText
+      });
+      if (!dec.escalate) return false;
+      const listingId = job.priceRecovery.listingId ||
+        (listingMemory && listingMemory.listingId) || null;
+      if (!listingId) return false;
+      job.priceEscalation = {
+        stage: "identity",
+        listingId: String(listingId),
+        toPrice: updateToPrice != null ? updateToPrice : null,
+        provenOldPrice: job.priceRecovery.provenOldPrice,
+        attempts: (job.priceRecovery.attempts || 0) + 1,
+        armedAt: new Date().toISOString()
+      };
+      await chrome.storage.local.set({ current_posting_job: job });
+      recordStepNote("price_escalation_armed",
+        "attempts exhausted with the old price proven live — " +
+        "opening the listing to verify its VIN before removing it");
+      window.location.href =
+        "https://www.facebook.com/marketplace/item/" +
+        job.priceEscalation.listingId;
+      await sleep(8000);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  // The identity step's listing read: the seller
+  // description is the authoritative scope (§4E reads the
+  // description the same way); the whole page text is the
+  // weaker fallback, and listingIdentityInText weights it
+  // accordingly.
+  function priceEscalationIdentityText338() {
+    try {
+      const els = Array.from(
+        document.querySelectorAll("div, section, article"));
+      let best = null;
+      for (const el of els) {
+        const t = String(el.innerText || "").trim();
+        if (!t || t.length > 4000) continue;
+        if (!/seller'?s description/i.test(t)) continue;
+        if (!/(stock|vin)/i.test(t)) continue;
+        if (!best || t.length < best.length) best = t;
+      }
+      if (best) return { text: best, authoritative: true };
+    } catch (e) { /* fall through to the page-text read */ }
+    let bodyText = "";
+    try { bodyText = (document.body && document.body.innerText) || ""; }
+    catch (e) { /* unreadable page — the verdict says so */ }
+    return { text: bodyText, authoritative: false };
+  }
+
+  // The identity step: prove THIS listing is THIS car
+  // before anything is removed. Conversion flips the
+  // stored job to a delete and hands over to the ordinary
+  // delete flow on the Selling page — its strict match,
+  // its menu discipline and its fresh-load proof are the
+  // removal; there is no second deleter.
+  async function runPriceEscalationIdentity338() {
+    const esc = job.priceEscalation || {};
+    say("Verifying this listing is the right car before removing it…",
+      "#2563eb");
+    await sleep(4000);
+    let read = priceEscalationIdentityText338();
+    let idv = listingIdentityInText(read.text, car, read.authoritative);
+    if (idv.verdict === "unreadable") {
+      await sleep(4000);
+      read = priceEscalationIdentityText338();
+      idv = listingIdentityInText(read.text, car, read.authoritative);
+    }
+    const dec = decidePriceEscalationIdentity338(
+      { verdict: idv.verdict, hasMemory: !!listingMemory });
+    recordStepNote("price_escalation_identity",
+      idv.verdict + (idv.via ? " via " + idv.via : "") +
+      (read.authoritative ? " (description)" : " (page text)") +
+      " -> " + dec.action);
+    if (dec.action === "stop_wrong") {
+      await fail("Needs you: the listing this price job pointed at " +
+        "carries a different car's VIN, so nothing was deleted and " +
+        "nothing was reposted. Please check this car on Facebook.",
+        "price_escalation_identity");
+      return;
+    }
+    if (dec.action === "stop_unreadable") {
+      await fail("Needs you: AutoLaunch could not verify this " +
+        "listing's VIN, so nothing was deleted and nothing was " +
+        "reposted. Please check this car on Facebook.",
+        "price_escalation_identity");
+      return;
+    }
+    job.action = "delete";
+    job.priceEscalation = Object.assign({}, esc, {
+      stage: "delete", identityVia: dec.via || idv.via || null
+    });
+    try {
+      await chrome.storage.local.set({ current_posting_job: job });
+    } catch (e) { /* the navigation below is moot without the write */ }
+    recordStepNote("price_escalation_convert",
+      "identity proven (" + (dec.via || idv.via || "?") + ") — " +
+      "removing the listing; the car posts fresh once the removal " +
+      "is proven");
+    window.location.href =
+      "https://www.facebook.com/marketplace/you/selling";
+    await sleep(8000);
+  }
+  // [PRICE-RECOVERY-338-END]
 
   // [PURE-ATTACH-FLOW-BEGIN] — extracted and unit-exercised
   // by the test harness; keep free of DOM/chrome references.
@@ -7160,6 +11547,44 @@
     if (shownPrice == null || !isFinite(Number(shownPrice))) return "unproven";
     return Number(shownPrice) === Number(postedPrice) ? "ok" : "wrong_listing";
   }
+  // Identity-gate stability (v2.1.129, background
+  // note 80): when may the editor hunt ACT on a
+  // sample's raw verdict? gateIdentityValueShape329
+  // classifies the candidate's shown value: a price
+  // field shows a price — digits with only money
+  // punctuation — while a value carrying letters is
+  // some other control (the Nov 15 ZT7042A attempt-1
+  // shape: the Selling SEARCH box, whose text
+  // moneyNumber strips to a phantom "2027") and is
+  // never judged at all. decideGateIdentityAction329
+  // then demands the SAME candidate value shown
+  // stable for the stability window
+  // (GATE_IDENTITY_STABLE_MS329, sampled on the
+  // hunt's existing 400ms poll, inside its existing
+  // 25s deadline) before the raw verdict — "ok" or
+  // "wrong_listing" — may be acted on; anything else
+  // waits. A candidate that never stabilizes is
+  // never judged: the hunt ends unproven, exactly
+  // the fail-safe it has always had.
+  const GATE_IDENTITY_STABLE_MS329 = 1500;
+  function gateIdentityValueShape329(value) {
+    const v = String(value == null ? "" : value).trim();
+    if (!v || !/\d/.test(v)) return "text";
+    return /^[\d$,.\s-]+$/.test(v) ? "money" : "text";
+  }
+  function decideGateIdentityAction329(obs) {
+    const o = obs || {};
+    if (gateIdentityValueShape329(o.value) !== "money") {
+      return "wait";
+    }
+    if ((Number(o.stableMs) || 0) <
+        GATE_IDENTITY_STABLE_MS329) {
+      return "wait";
+    }
+    return (o.verdict === "ok" ||
+      o.verdict === "wrong_listing")
+      ? o.verdict : "wait";
+  }
   // The editor phase's next step, from the counter and the
   // attach outcome: a form already carrying a video is the
   // no-op path; a verified attach earns the Save click —
@@ -7180,6 +11605,25 @@
     const o = obs || {};
     return o.counter >= 1 ? "report" : "fail";
   }
+  // The counter-zero rescue (v2.1.141, header note 91):
+  // the editor counter is a caption regex (Videos - N / 1)
+  // over the reopened editor's page text - a render
+  // artifact, not the listing's media. On 2026-11-17 an
+  // adopted attach saved a video that plays on the live
+  // listing while the reopened editor never rendered the
+  // caption: the counter sat at 0 for the whole patience
+  // window and the job failed a success (Tacoma HA4222B).
+  // Once a save has landed, the live listing is the only
+  // verdict the chain path trusts; a counter of 0 now
+  // earns that same listing read instead of an instant
+  // failure. This decider only routes - it never reports
+  // and never fails by itself: counter >= 1 keeps the
+  // existing report path; anything else goes to the
+  // listing, whose patient read renders the verdict.
+  function decideAttachVerifyRescue341(obs) {
+    const o = obs || {};
+    return o.counter >= 1 ? "none" : "listing_verify";
+  }
   // The settle beat (v2.1.89, header note 44): after a
   // verified editor attach, the counter is polled for the
   // settle window before Save may be clicked. Every
@@ -7194,6 +11638,47 @@
       if (!(Number(s) >= 1)) return "dropped";
     }
     return "stable";
+  }
+  // The ingest dwell (v2.1.93, header note 46): the
+  // settle beat's successor. Samples are composite — the
+  // Videos counter as a number, the Remove-video
+  // control's presence, the loading notice — taken ~1s
+  // apart after the attach outcome first allows Save.
+  // "stable" requires a trailing run of
+  // ATTACH_DWELL_CLEAN_SAMPLES consecutive clean samples
+  // (counter >= 1, Remove present, nothing loading): the
+  // clip must not merely read on the form, it must sit
+  // finished. A newest sample with counter < 1 is
+  // "dropped" (the clip left the form — the note-44
+  // rule). Anything else is "waiting"; the caller bounds
+  // the total wait (ATTACH_DWELL_CAP_MS) and fails
+  // WITHOUT saving when it expires.
+  const ATTACH_DWELL_CLEAN_SAMPLES = 20;
+  const ATTACH_DWELL_CAP_MS = 150000;
+  // The EDIT flow's processing budget (v2.1.94, header
+  // note 47): 300s base + 30s per MB, capped at 900s.
+  // Deliberately NOT reelProcessBudgetMs — that formula
+  // (120s + 10s/MB) stays the create flow's, sized for
+  // the composer's faster ingest; the editor's ingest
+  // proved bursty enough to outrun 172s on a 1.9 MB
+  // clip while finishing a 4.7 MB clip inside it.
+  function editAttachBudgetMs(blobSize) {
+    const mb = (typeof blobSize === "number" && isFinite(blobSize) &&
+      blobSize > 0) ? blobSize / 1000000 : 0;
+    return Math.min(900000, Math.round(300000 + mb * 30000));
+  }
+  function decideAttachDwell(samples) {
+    if (!Array.isArray(samples) || !samples.length) return "waiting";
+    const last = samples[samples.length - 1] || {};
+    if (!(Number(last.count) >= 1)) return "dropped";
+    let run = 0;
+    for (let i = samples.length - 1; i >= 0; i--) {
+      const s = samples[i] || {};
+      if (Number(s.count) >= 1 && s.remove === true &&
+          s.loading === false) run += 1;
+      else break;
+    }
+    return run >= ATTACH_DWELL_CLEAN_SAMPLES ? "stable" : "waiting";
   }
   // The editor attempt's mechanism choice (v2.1.89): CDP
   // file injection is primary; ANY CDP/download failure
@@ -7214,7 +11699,185 @@
     return "autolaunch-reel-" +
       (base.replace(/[^A-Za-z0-9._-]/g, "_") || "reel.mp4");
   }
+  // The no-take window (v2.1.96, header note 49): an
+  // injection the editor never registers — no Remove
+  // control, no counter attach, no loading notice, EVER —
+  // cannot be saved by waiting: the WT70017B proof sat at
+  // count 0 for its full ~390s run. The attempt polls each
+  // injection through one window of ATTACH_NO_TAKE_WINDOW_MS;
+  // a window that closes with everAttached still false is
+  // a no-take. The caller re-injects ONCE through the
+  // alternate mechanism and opens a second window; a
+  // second silent window ends the attempt "no_take".
+  const ATTACH_NO_TAKE_WINDOW_MS = 60000;
+  function decideAttachNoTake(elapsedMs, everAttached) {
+    if (everAttached) return false;
+    return typeof elapsedMs === "number" && isFinite(elapsedMs) &&
+      elapsedMs >= ATTACH_NO_TAKE_WINDOW_MS;
+  }
+  // The alternate injection mechanism (v2.1.96, header
+  // note 49): decideEditAttachMech's mirror — whichever
+  // mechanism the attempt did NOT use. The reason marks
+  // the switch as the no-take re-injection in the record.
+  function alternateAttachMech(mech) {
+    return mech === "cdp"
+      ? { mech: "datatransfer", reason: "no_take_reinject" }
+      : { mech: "cdp", reason: "no_take_reinject" };
+  }
+  // The ingestion ruling (v2.1.135, note 85): which
+  // witness proves the delivered file registered in
+  // the editor. "counter" — the Videos counter reads
+  // the clip (the note-42 witness; the attempt poll's
+  // normal verdict path owns it, unchanged). "tray" —
+  // the counter still reads 0, but the editor's media
+  // tray itself holds a video item (videoMediaSignal:
+  // a blob <video> preview, or a blob tile in the
+  // media area — the create flow's attached-evidence):
+  // the delivery landed, and judging it by the
+  // counter alone is what declared no_take on a
+  // landed file and re-injected a second copy into a
+  // one-video editor on Nov 16 ("Videos · 2 / 1",
+  // verdicts:1:no_take, upload_posts:0). "none" —
+  // neither witness: the no-take discipline above
+  // decides, exactly as before.
+  function decideAttachIngestion(obs) {
+    const o = obs || {};
+    if (typeof o.count === "number" && o.count >= 1) {
+      return "counter";
+    }
+    if (o.trayVideo === true) return "tray";
+    return "none";
+  }
+  // The menu ladder (v2.1.97, header note 50): the card's
+  // menu can open as a reduced variant with no Edit entry
+  // at all (GT26507B + FT60111A died there —
+  // attach_edit_item_not_found on a menu reading "Mark as
+  // pending | Mark as sold | See details | Report buyer").
+  // The escalation over the sequence of item lists
+  // observed so far: "proceed" the moment any list offers
+  // Edit; "reopen" once, after the bounded re-read of the
+  // first menu still shows no Edit; "fallback" after the
+  // reopened menu also shows none — the memory route when
+  // hasListingId, else the details route; "fail" when the
+  // fallback route produced no editor either. The details
+  // item's own presence is deliberately NOT a decider
+  // input: the two proven menus both carried "See
+  // details", so its absence from an observed list would
+  // be news for the diag, not a gate — the item-page route
+  // rests on the card's item link, not on the menu.
+  const ATTACH_MENU_REREAD_MS = 12000;
+  function attachMenuHasEdit(items) {
+    if (!Array.isArray(items)) return false;
+    return items.some(t => /^edit( listing)?$/i
+      .test(String(t || "").trim().replace(/\s+/g, " ")));
+  }
+  function decideAttachMenuEscalation(obs) {
+    const o = obs || {};
+    const seen = Array.isArray(o.seen) ? o.seen : [];
+    for (const items of seen) {
+      if (attachMenuHasEdit(items)) return "proceed";
+    }
+    if (seen.length === 0) return "reread";
+    if (seen.length === 1) return "reopen";
+    if (seen.length === 2) return o.hasListingId ? "memory" : "details";
+    return "fail";
+  }
   // [PURE-ATTACH-FLOW-END]
+  // [REEL326-BEGIN]
+  // Editor-attach delivery witnesses + the no-take
+  // fix (v2.1.126, background note 77). Three lanes,
+  // all fail-open, all riding the existing step-note
+  // channel into the queue row's field_diag:
+  // (1) the input stability gate + per-rung witness —
+  // the attempt waits for the editor's video input
+  // to be the SAME connected node across two samples
+  // before the first set, and re-resolves the input
+  // at the no-take re-injection instead of writing
+  // to the node captured at attempt start (a node
+  // the editor's re-render replaced is a silent
+  // black hole for both mechanisms);
+  // (2) a MutationObserver tray watch per rung: did
+  // the media tray change AT ALL after the set, and
+  // did the input node survive the window;
+  // (3) the network witness's content handles — the
+  // background watches the tab's Network domain for
+  // the delivery window; start/stop here only carry
+  // its summary into the step notes.
+  function attachInputWitness326(input, marker) {
+    try {
+      if (!input) return "none";
+      const acc = String(input.getAttribute("accept") || "")
+        .slice(0, 24);
+      return "accept:" + (acc || "-") + " marker:" + marker +
+        " conn:" + (input.isConnected ? 1 : 0);
+    } catch (e) { return "err"; }
+  }
+  async function waitForStableVideoInput326(budgetMs) {
+    const deadline = Date.now() + budgetMs;
+    let prev = null;
+    for (;;) {
+      const cur = findVideoInput();
+      if (cur && prev && cur === prev && cur.isConnected) {
+        return { input: cur, stable: true };
+      }
+      if (cur) prev = cur;
+      if (Date.now() >= deadline) {
+        return { input: cur || prev, stable: false };
+      }
+      await sleep(750);
+    }
+  }
+  function startTrayWatch326(input, name) {
+    const w = { added: 0, media: 0, obs: null };
+    try {
+      const mo = new MutationObserver(muts => {
+        for (const m of muts) {
+          const nodes = m.addedNodes || [];
+          for (let i = 0; i < nodes.length; i++) {
+            const n = nodes[i];
+            w.added += 1;
+            try {
+              if (n.nodeType === 1 &&
+                  (n.tagName === "VIDEO" ||
+                   (typeof n.querySelector === "function" &&
+                    !!n.querySelector(
+                      "video, img[src^='blob:']")) ||
+                   (name && String(n.textContent || "")
+                     .includes(name)))) {
+                w.media += 1;
+              }
+            } catch (e) { /* a node raced away */ }
+          }
+        }
+      });
+      mo.observe(document.body,
+        { childList: true, subtree: true });
+      w.obs = mo;
+    } catch (e) { /* fail-open: no watch, no note */ }
+    w.stop = () => {
+      try { if (w.obs) w.obs.disconnect(); } catch (e) {}
+      return "added:" + w.added + " media:" + w.media +
+        " input_gone:" + ((input && !input.isConnected) ? 1 : 0);
+    };
+    return w;
+  }
+  async function netWitnessStart326() {
+    try { await cdpRequest({ action: "netWitnessStart" }); }
+    catch (e) { /* the witness never blocks the attach */ }
+  }
+  async function netWitnessStop326() {
+    try {
+      const r = await cdpRequest({ action: "netWitnessStop" });
+      if (r && r.summary) {
+        recordStepNote("attach_net_witness", r.summary);
+      }
+    } catch (e) { /* fail-open */ }
+  }
+  async function netWitnessMark326() {
+    try { await cdpRequest({ action: "netWitnessMark" }); }
+    catch (e) { /* fail-open */ }
+  }
+  // [REEL326-END]
 
   // Records the attach flow's phase on the STORED job, so a
   // fresh content-script incarnation (the Edit click may
@@ -7226,6 +11889,27 @@
         { stage, stageAt: new Date().toISOString() }, extra || {});
       await chrome.storage.local.set({ current_posting_job: job });
     } catch (_) { /* fail-open: worst case a phase re-runs */ }
+  }
+
+  // Notes parity (v2.1.124, background note 75): the
+  // price flow's crossPhaseDiags treatment (2.91),
+  // extended to the attach editor phase — its step
+  // records are stashed on the stored job so a failure
+  // surfacing in a LATER incarnation (the verify phase,
+  // after the save's navigation) still carries the
+  // editor's evidence into the queue row. Without it
+  // the .123 desk failure reached the row with a
+  // single entry: the editor's witnesses died with
+  // its tab.
+  async function stashAttachCrossPhase324(entries) {
+    try {
+      const keep = (entries || []).filter(Boolean);
+      if (!keep.length) return;
+      job.crossPhaseDiags =
+        (Array.isArray(job.crossPhaseDiags) ? job.crossPhaseDiags : [])
+          .concat(keep).slice(-12);
+      await chrome.storage.local.set({ current_posting_job: job });
+    } catch (_) { /* the in-page jobDiags above still stand */ }
   }
 
   // The delete flow's navigation recovery, attach twin.
@@ -7272,30 +11956,118 @@
   // note-42 poll, unchanged in discipline — the done
   // verdict requires the Videos counter itself
   // (introProcessingVerdict), and a timeout NEVER
-  // removes the clip.
+  // removes the clip. v2.1.96 (header note 49) adds the
+  // no-take window inside the same poll: a silent first
+  // window re-injects once through the alternate
+  // mechanism; a silent second window ends "no_take".
   async function runEditAttachAttempt(blob, name, budgetMs, reelUrl) {
-    const input = findVideoInput();
+    // v2.1.126 (background note 77): the attempt opens
+    // by waiting for the editor's video input to be
+    // the SAME connected node across two samples —
+    // 3.25 set the file on whatever node the first
+    // lookup found, and on the scan -> menu -> Edit
+    // route that node can be a pre-hydration instance
+    // the editor replaces as its data lands, taking
+    // the set with it (the Nov 15 FT60621 no-take:
+    // CDP reported ok, no witness ever moved). The
+    // gate is fail-open and bounded: an input that
+    // never stabilizes is used anyway, as 3.25 did.
+    const stab326 = await waitForStableVideoInput326(9000);
+    let input = stab326.input;
     if (!input) {
       return { verdict: "no_input", everAttached: false,
         signature: false, elapsedMs: 0, budgetMs, readBack: 0,
         mech: null, mechReason: null };
     }
+    recordStepNote("attach_input_stable",
+      "stable:" + (stab326.stable ? 1 : 0));
+    // The per-rung witness (v2.1.126, note 77): each
+    // set stamps the node it is about to use; the
+    // note after the set reads back the node's
+    // accept, its connectedness, and whether a fresh
+    // lookup still returns the SAME node — the three
+    // facts whose absence made the Nov 15 no-take
+    // undiagnosable from its trace.
+    let markerSeq326 = 0;
+    const stampInput326 = () => {
+      markerSeq326 += 1;
+      try {
+        input.setAttribute("data-autolaunch-w326",
+          "w326-" + markerSeq326);
+      } catch (e) { /* a raced node: the witness says so */ }
+      return "w326-" + markerSeq326;
+    };
+    const rungWitness326 = (mech, mark, ev) => {
+      recordStepNote("attach_rung_witness",
+        "mech:" + mech + " " +
+        attachInputWitness326(input, mark) +
+        " same:" + (findVideoInput() === input ? 1 : 0) +
+        " ev:" + ev);
+    };
+    // The tray watch (v2.1.126, note 77): one
+    // MutationObserver watch per rung — did ANYTHING
+    // arrive in the tray after the set, and did the
+    // input node survive the window?
+    let tray326 = null;
+    const armTray326 = () => {
+      if (tray326) { try { tray326.stop(); } catch (e) {} }
+      tray326 = startTrayWatch326(input, name);
+    };
+    const noteTray326 = () => {
+      if (!tray326) return;
+      const s326 = tray326.stop();
+      tray326 = null;
+      recordStepNote("attach_tray_watch", s326);
+    };
+    const mark1326 = stampInput326();
     // v2.1.89: CDP injection is the primary set; the
     // DataTransfer set survives as the attempt's fail-open
     // fallback, chosen purely by decideEditAttachMech.
     const mechPick = decideEditAttachMech(
       await cdpSetReelFile(input, reelUrl, name));
-    if (mechPick.mech === "datatransfer") {
+    // The DataTransfer set as a callable (v2.1.96): the
+    // no-take re-injection below reuses exactly this set.
+    const setViaDataTransfer = () => {
       const file = new File([blob], name, { type: blob.type || "video/mp4" });
       const dt = new DataTransfer();
       dt.items.add(file);
       input.files = dt.files;
+      // v2.1.126 (background note 77): input then
+      // change, the native order the create flow's
+      // setVideoFileViaDataTransfer already fires —
+      // 3.25's editor set fired change only, one of
+      // the shapes the 3.20 diagnosis proved silent.
+      input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new Event("change", { bubbles: true }));
+      netWitnessMark326();
+    };
+    if (mechPick.mech === "datatransfer") {
+      setViaDataTransfer();
     }
+    rungWitness326(mechPick.mech, mark1326,
+      mechPick.mech === "datatransfer" ? "input,change" : "-");
+    armTray326();
     const startedAt = Date.now();
+    // No-take state (v2.1.96, header note 49): the start
+    // of the current injection's window, and whether the
+    // one re-injection has been spent.
+    let windowStart = startedAt;
+    let reinjected = false;
+    // v2.1.135 (note 85): the tray-proof latch — once
+    // the tray itself shows the delivered clip, the
+    // attempt is ingested; see decideAttachIngestion.
+    let trayProof335 = false;
     let everAttached = false;
     let signature = false;
     let verdict = "wait";
+    // Poll witness (v2.1.94, header note 47): the attempt's
+    // observations ride the job's step notes — on any
+    // change of the observed signature and at least every
+    // 30s — so a slow ingest shows WHICH witness lagged
+    // (counter, Remove control, loading notice) instead of
+    // leaving a bare "timeout" as the only evidence.
+    let pollSig = "";
+    let pollNoteAt = 0;
     for (;;) {
       await sleep(1500);
       const count = videoAttachedCount();
@@ -7315,12 +12087,106 @@
       if (obs.removePresent && !obs.stillLoading && count < 1) {
         signature = true; // processed signature up, counter not yet flipped
       }
+      const sig = count + "|" + (obs.removePresent ? 1 : 0) + "|" +
+        (obs.stillLoading ? 1 : 0) + "|" + (everAttached ? 1 : 0);
+      if (sig !== pollSig || Date.now() - pollNoteAt >= 30000) {
+        pollSig = sig;
+        pollNoteAt = Date.now();
+        recordStepNote("attach_poll",
+          "t:" + Math.round(obs.elapsedMs / 1000) + "s count:" + count +
+          " remove:" + (obs.removePresent ? 1 : 0) +
+          " loading:" + (obs.stillLoading ? 1 : 0) +
+          " ever:" + (everAttached ? 1 : 0));
+      }
       verdict = introProcessingVerdict(obs);
       if (verdict !== "wait") break;
+      // Tray proof (v2.1.135, note 85): the editor's
+      // media tray can hold the delivered clip — the
+      // black video tile in the tray, a blob media
+      // element (videoMediaSignal, the create flow's
+      // attached-evidence) — while the Videos counter
+      // still reads 0. Judged on the counter alone,
+      // the Nov 16 desk runs declared no_take on a
+      // delivery that HAD landed and re-injected a
+      // second copy into a one-video editor
+      // ("Videos · 2 / 1"). Tray evidence concludes
+      // the attempt as ingested: no no_take, no
+      // re-injection. The save path's dwell and the
+      // post-save verify keep the counter as their
+      // own witness, unchanged.
+      if (!trayProof335 &&
+          decideAttachIngestion({ count,
+            trayVideo: videoMediaSignal() }) === "tray") {
+        trayProof335 = true;
+        everAttached = true;
+        recordStepNote("attach_tray_proof",
+          "t:" + Math.round((Date.now() - startedAt) / 1000) +
+          "s mech:" + mechPick.mech + " count:" + count);
+        verdict = "tray";
+        break;
+      }
+      // No-take window (v2.1.96, header note 49): this
+      // injection has shown NO sign of registering for a
+      // full window. Spend the one re-injection through
+      // the alternate mechanism and open a fresh window
+      // inside the same attempt + budget; a second silent
+      // window ends the attempt "no_take" — fail fast
+      // instead of burning the whole budget on a file the
+      // editor never took.
+      if (decideAttachNoTake(Date.now() - windowStart, everAttached)) {
+        if (reinjected) { verdict = "no_take"; break; }
+        noteTray326();
+        recordStepNote("attach_no_take",
+          "t:" + Math.round((Date.now() - startedAt) / 1000) +
+          "s mech:" + mechPick.mech);
+        const alt = alternateAttachMech(mechPick.mech);
+        // v2.1.126 (background note 77): re-resolve
+        // before re-injecting — the node captured at
+        // attempt start may have been replaced during
+        // the silent window, and a set on a detached
+        // node can never register.
+        const fresh326 = findVideoInput();
+        if (fresh326 && fresh326 !== input) {
+          recordStepNote("attach_rung_witness",
+            "reresolved " +
+            attachInputWitness326(fresh326, "w326-r"));
+          input = fresh326;
+        }
+        const markR326 = stampInput326();
+        if (alt.mech === "datatransfer") {
+          setViaDataTransfer();
+          recordStepNote("attach_reinject", "mech:datatransfer");
+        } else {
+          const r = await cdpSetReelFile(input, reelUrl, name);
+          recordStepNote("attach_reinject",
+            "mech:cdp" + (r && r.ok === true ? "" :
+              " cdp_failed:" + ((r && r.error) || "unknown")));
+        }
+        rungWitness326(alt.mech, markR326,
+          alt.mech === "datatransfer" ? "input,change" : "-");
+        armTray326();
+        // The record's mech names the mechanism the
+        // attempt ends on; the step notes above carry the
+        // full sequence.
+        mechPick.mech = alt.mech;
+        reinjected = true;
+        windowStart = Date.now();
+        pollSig = "";
+      }
     }
+    noteTray326();
+    // v2.1.135 (note 85): a tray-proven attempt reads
+    // back the clip the tray holds (the editor takes
+    // exactly one video) even when the counter has
+    // not flipped yet; every other verdict reads the
+    // counter exactly as before.
+    const readBack335 = verdict === "rejected" ? 0 :
+      (verdict === "tray"
+        ? Math.max(1, videoAttachedCount())
+        : videoAttachedCount());
     return { verdict, everAttached, signature,
       elapsedMs: Date.now() - startedAt, budgetMs,
-      readBack: verdict === "rejected" ? 0 : videoAttachedCount(),
+      readBack: readBack335,
       mech: mechPick.mech, mechReason: mechPick.reason };
   }
 
@@ -7336,6 +12202,10 @@
       downloaded: false, blobSize: 0, readBack: 0, skip: null,
       attemptLog: [], budgetMs: 0 };
     outcome.attempted = true;
+    // v2.1.126 (background note 77): the network
+    // witness window opens with the delivery phase;
+    // netWitnessStop326 closes it at the verdict.
+    await netWitnessStart326();
     say("Adding this listing's video…");
     if (!findVideoInput()) {
       outcome.skip = "attach_video_input_not_found";
@@ -7361,7 +12231,7 @@
       return outcome;
     }
     const name = (reelUrl.split("/").pop() || "reel.mp4").split("?")[0];
-    const budgetMs = reelProcessBudgetMs(blob.size);
+    const budgetMs = editAttachBudgetMs(blob.size);
     outcome.budgetMs = budgetMs;
     while (outcome.attempts < 2) {
       outcome.attempts += 1;
@@ -7461,11 +12331,235 @@
     }
     recordStepNote("attach_menu_items",
       menuItemTexts(matchedCard).join(" | ").slice(0, 180));
-    const editItem = findEditMenuItem();
-    if (!editItem) {
-      await fail("The listing's menu has no Edit entry — nothing was changed.", "attach_edit_item_not_found");
-      return false;
+    // The menu ladder (v2.1.97, header note 50): a menu
+    // that opens without an Edit entry is no longer an
+    // instant failure — the pure decider in the pure block
+    // walks the bounded rungs over the item lists observed
+    // so far. The price update's tail below is unchanged
+    // once an Edit entry exists (landedEdit) or a fallback
+    // route lands the editor (the fallback helper).
+    const editItem = await attachMenuEscalation(
+      matchedCard, matcher, menuBtn, plan, stageOnClick, resume);
+    if (!editItem) return false; // the ladder already failed the job
+    return await landedEdit(editItem, plan, stageOnClick, resume);
+  }
+
+  // The menu ladder (v2.1.97, header note 50): from an open
+  // menu that shows no Edit entry, walk the rungs — re-read
+  // the open menu (menus populate in stages), reopen ONCE
+  // through the same click ladder that opened it, then a
+  // fallback entry that hands the flow to the editor phase
+  // under its identity gates. Resolves the Edit element to
+  // click, or null after failing the job itself: every rung
+  // empty is attach_edit_item_not_found, carrying each
+  // rung's observed item list; a fallback landing the
+  // identity gate cannot verify is
+  // attach_editor_fallback_unverified. The decider is the
+  // pure decideAttachMenuEscalation; this walker only
+  // gathers observations and follows it.
+  async function attachMenuEscalation(matchedCard, matcher, menuBtn, plan, stageOnClick, resume) {
+    let editItem = findEditMenuItem();
+    if (editItem) return editItem;
+    const seen = [menuItemTexts(matchedCard)];
+    const rungTrail = "open: " + seen[0].join(" | ");
+    // (a) RE-READ: poll the open menu for up to
+    // ATTACH_MENU_REREAD_MS — an Edit entry can render in
+    // behind the first read.
+    if (decideAttachMenuEscalation({ seen, hasListingId }) === "reread") {
+      const rereadDeadline = Date.now() + ATTACH_MENU_REREAD_MS;
+      while (!editItem && Date.now() < rereadDeadline) {
+        await sleep(750);
+        editItem = findEditMenuItem();
+      }
+      recordStepNote("attach_menu_recheck",
+        editItem ? "edit appeared" :
+          "still none after " + Math.round(ATTACH_MENU_REREAD_MS / 1000) + "s");
+      if (editItem) return editItem;
     }
+    // (b) REOPEN ONCE: close the menu (Escape — the
+    // dispatchKeyboard idiom at note ~2807 and ~4991), then
+    // the same click ladder that opened it the first time.
+    if (decideAttachMenuEscalation({ seen, hasListingId }) === "reopen") {
+      const cardNow = () => {
+        const fresh = listingCardsIn(null, matcher);
+        return fresh.length === 1 ? fresh[0] : matchedCard;
+      };
+      try { dispatchKeyboard(cardNow(), "keydown", { key: "Escape", code: "Escape" }); } catch (e) {}
+      await sleep(600);
+      matchedCard = cardNow();
+      let btn = listingMenuButton(matchedCard, matcher);
+      if (!btn && matchedCard !== cardNow()) {
+        matchedCard = cardNow();
+        btn = listingMenuButton(matchedCard, matcher);
+      }
+      let reopened = false;
+      if (btn) {
+        await realisticClick(btn);
+        reopened = !!(await pollForMenuOpen(matchedCard, btn));
+        if (!reopened) {
+          const ok = await cdpClickEl(btn).catch(() => false);
+          if (ok) reopened = !!(await pollForMenuOpen(matchedCard, btn));
+          recordStepNote("attach_menu_reopen_cdp", ok ? "clicked" : "failed");
+        }
+      }
+      seen.push(menuItemTexts(matchedCard));
+      recordStepNote("attach_menu_reopen",
+        (reopened ? "reopened" : "reopen failed") +
+        " | items: " + seen[1].join(" | ").slice(0, 160));
+      editItem = findEditMenuItem();
+      if (editItem) return editItem;
+      matchedCard = cardNow();
+    }
+    // (c) FALLBACK ENTRY: the decider picks the route —
+    // the memory route when a listing ID is known for this
+    // car, else the details route through the card's own
+    // item page.
+    const route = decideAttachMenuEscalation({ seen, hasListingId });
+    if (route === "memory" || route === "details") {
+      const landed = await attachEditorFallback(route, matchedCard, plan, stageOnClick, resume);
+      if (landed) return null; // the editor phase owns the flow
+      seen.push([]);
+    }
+    // (d) Every rung empty: the old failure, now carrying
+    // each rung's observed item list so the next diagnosis
+    // starts from evidence.
+    recordStepNote("attach_menu_rungs",
+      (rungTrail + " || reopen: " + (seen[1] || []).join(" | ")).slice(0, 300));
+    if (decideAttachMenuEscalation({ seen, hasListingId }) === "fail" &&
+        seen.length >= 3) {
+      await fail("The listing's menu has no Edit entry — nothing was changed.", "attach_editor_fallback_unverified");
+      return null;
+    }
+    await fail("The listing's menu has no Edit entry — nothing was changed.", "attach_edit_item_not_found");
+    return null;
+  }
+
+  // Fallback editor entry (v2.1.97, header note 50): the
+  // memory route re-aims the stored editor URL pattern at
+  // the stored listing ID — the listing phase's fast path
+  // with one difference: that path is armed and answered
+  // BEFORE the card hunt, so calling it from here (the
+  // card already strictly matched, the editor phase not
+  // yet armed) is its first run for this job. The details
+  // route navigates to the matched card's OWN item page
+  // (/marketplace/item/<id>, the harvest (a) link) and
+  // clicks the page's Edit affordance when one renders.
+  // Either landing is handed to the editor phase, whose
+  // identity gates decide — the arrival wait only asks
+  // whether an editor-shaped surface or the phase's own
+  // editor signal showed up in THIS tab. Resolves true
+  // when the editor phase owns the flow (this incarnation
+  // drove it, or a hard navigation's fresh incarnation
+  // routes there by the armed stage marker); false when
+  // nothing editor-shaped landed — the caller then fails
+  // attach_editor_fallback_unverified, never proceeding
+  // on a guess.
+  async function attachEditorFallback(route, matchedCard, plan, stageOnClick, resume) {
+    const startHref = window.location.href;
+    if (route === "memory") {
+      recordStepNote("attach_editor_fallback", "route:memory");
+      return await tryListingMemoryNav("attach");
+    }
+    // Arm the editor phase BEFORE navigating (the Edit
+    // click's discipline), so a hard navigation's fresh
+    // incarnation routes to the editor phase, whose gates
+    // judge whatever page this actually is.
+    await setAttachVideoStage(stageOnClick,
+      stageOnClick === "edit" ? {} : { outcome: (job.attachVideo && job.attachVideo.outcome) || null });
+    let itemUrl = null;
+    try {
+      const a = matchedCard && typeof matchedCard.querySelector === "function"
+        ? matchedCard.querySelector('a[href*="/marketplace/item/"]') : null;
+      const href = a && ((typeof a.getAttribute === "function" && a.getAttribute("href")) || a.href);
+      if (href) itemUrl = new URL(href, window.location.href).href;
+    } catch (e) { /* no usable item link — the route is dead */ }
+    recordStepNote("attach_editor_fallback", "route:details" +
+      (itemUrl ? " url:" + itemUrl.slice(0, 90) : " url:none"));
+    if (!itemUrl) return false;
+    try { window.location.href = itemUrl; } catch (e) { return false; }
+    const editorSignal = () =>
+      findVideoInput() || findPriceFieldInEditor(plan.postedPrice);
+    // Ride out the navigation (or the SPA settle): an
+    // editor URL, or the phase's own editor signal in this
+    // tab, hands the flow to resume(); the item page
+    // settling with neither starts the Edit hunt below.
+    for (let i = 0; i < 30; i++) {
+      await sleep(500);
+      const href = window.location.href;
+      if (/facebook\.com\/(marketplace\/edit|edit\/listing)/.test(href)) {
+        recordStepNote("attach_editor_fallback", "landed editor url");
+        await resume();
+        return true;
+      }
+      if (href !== startHref && editorSignal()) {
+        recordStepNote("attach_editor_fallback", "landed editor signal");
+        await resume();
+        return true;
+      }
+      if (href !== startHref && i >= 8 &&
+          /\/marketplace\/item\//.test(href)) break;
+    }
+    // Not editing yet: the listing page itself may carry
+    // the Edit affordance — click it when it renders, then
+    // hold the same arrival watch as the Edit click's.
+    const affordance = findListingEditAffordance();
+    if (!affordance) return false;
+    recordStepNote("attach_editor_fallback", "details edit affordance");
+    await realisticClick(affordance);
+    for (let i = 0; i < 40; i++) {
+      await sleep(500);
+      const href = window.location.href;
+      if (!/\/marketplace\/item\//.test(href)) {
+        if (/facebook\.com\/(marketplace\/edit|edit\/listing)/.test(href)) {
+          recordStepNote("attach_editor_fallback", "affordance landed editor");
+          await resume();
+          return true;
+        }
+        if (editorSignal()) {
+          recordStepNote("attach_editor_fallback", "affordance landed signal");
+          await resume();
+          return true;
+        }
+        // Off the item page but no editor surface either —
+        // a wrong landing; the identity gate never saw it,
+        // so this is unverified, not verified-wrong.
+        return false;
+      }
+      if (editorSignal()) {
+        recordStepNote("attach_editor_fallback", "affordance editor signal in page");
+        await resume();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // The listing page's own Edit affordance (v2.1.97):
+  // "Edit listing" is the seller surface's label there —
+  // deliberately its own finder, not findEditMenuItem: its
+  // menu labels ("Edit" / "Edit listing") are not the
+  // item page's contract, and this stricter one-way label
+  // cannot be tripped by a buyer's "Edit" control.
+  function findListingEditAffordance() {
+    const clickables = Array.from(document.querySelectorAll(
+      'a, button, [role="button"], [role="menuitem"], [tabindex]'
+    ));
+    const matches = clickables.filter(el => {
+      if (!isVisibleEl(el)) return false;
+      const t = normText(el.getAttribute("aria-label") || el.textContent);
+      return /^edit listing$/i.test(t);
+    });
+    if (!matches.length) return null;
+    return matches
+      .sort((a, b) => (a.textContent || "").length - (b.textContent || "").length)[0];
+  }
+
+  // The landed-Edit tail (v2.1.97 split): openAttachEditor
+  // up through the Edit click's arrival watch — the text
+  // 2.96 shipped, moved not modified, so the menu ladder
+  // hands over a located Edit entry exactly as the
+  // first-read path always consumed it.
+  async function landedEdit(editItem, plan, stageOnClick, resume) {
     // Arm the phase BEFORE the click: the click may navigate
     // this tab, and the next incarnation must know where the
     // flow resumes (the price update's discipline).
@@ -7520,7 +12614,10 @@
   // phases; noteField prefixes the step-note names.
   async function findAttachCard(plan, noteField, recover) {
     const matcher = t => listingTextMatches(t, plan.matcherCar);
-    await searchAssistRender(() => listingCardsIn(null, matcher).length > 0);
+    // (2.91 build, Design B: this function's assists run
+    // title-first — see searchAssistRender.)
+    await searchAssistRender(() => listingCardsIn(null, matcher).length > 0,
+      { titleFirst: true });
     if (scanSearchPath === "none") await settleSellingList();
     if (!countSellingCards()) {
       if (await recover(noteField)) return null;
@@ -7531,11 +12628,48 @@
         url: window.location.href.slice(0, 100)
       };
       recordStepNote(noteField + "_probe", JSON.stringify(probe));
+      // [ENV-DEFER-339-HOOK-ATTACH-SCAN-1-BEGIN]
+      envStarveScanNote339({ vis: settleVisibility.state,
+        sawHidden: settleVisibility.sawHidden,
+        census: countSellingCards(), strict: 0,
+        title: probe.title });
+      // [ENV-DEFER-339-HOOK-ATTACH-SCAN-1-END]
       await fail(settleNotFoundReason(), noteField + "_not_found");
       return null;
     }
-    const matches = listingCardsIn(null, matcher);
-    const titleProbe = listingCardsIn(null, t => listingTitleMatches(t, plan.matcherCar));
+    let matches = listingCardsIn(null, matcher);
+    let titleProbe = listingCardsIn(null, t => listingTitleMatches(t, plan.matcherCar));
+    // Title-only fallback (2.91 build, Design B): the price
+    // update's repair, twin for twin — the strict probe can
+    // discard the card the search surfaced when its text
+    // lacks the exact posted price. One more assist probing
+    // on title alone; a UNIQUE title hit is adopted and the
+    // matcher that won rides plan.cardMatcher, so the
+    // caller's menu ladder re-resolves by the same rule
+    // that found the card. The editor phase's identity
+    // gate (the field must read back the POSTED price)
+    // remains the authority. 0 or 2+ hits keep today's
+    // settle+fail outcome.
+    plan.cardMatcher = matcher;
+    if (!matches.length) {
+      const titleMatcher = t => listingTitleMatches(t, plan.matcherCar);
+      await searchAssistRender(
+        () => listingCardsIn(null, titleMatcher).length > 0,
+        { titleFirst: true });
+      const titleHits = listingCardsIn(null, titleMatcher);
+      recordStepNote(noteField + "_title_fallback",
+        "title:" + titleHits.length +
+        " rendered:" + sellingRenderedFromSignals(sellingChromeSignals()) +
+        " cards:" + countSellingCards() +
+        " vis:" + (settleVisibility.state || "unknown") +
+        " search:" + scanSearchPath +
+        " assist:" + scanAssistStage + " card:" + scanCardState);
+      if (titleHits.length === 1) {
+        matches = titleHits;
+        titleProbe = titleHits;
+        plan.cardMatcher = titleMatcher;
+      }
+    }
     recordStepNote(noteField + "_scan",
       "strict:" + matches.length + " title:" + titleProbe.length +
       " rendered:" + sellingRenderedFromSignals(sellingChromeSignals()) +
@@ -7553,6 +12687,12 @@
           .slice(0, 3).map(c => normText(c.textContent).slice(0, 80))
       };
       recordStepNote(noteField + "_probe", JSON.stringify(probe));
+      // [ENV-DEFER-339-HOOK-ATTACH-SCAN-2-BEGIN]
+      envStarveScanNote339({ vis: settleVisibility.state,
+        sawHidden: settleVisibility.sawHidden,
+        census: countSellingCards(), strict: 0,
+        title: titleProbe.length });
+      // [ENV-DEFER-339-HOOK-ATTACH-SCAN-2-END]
       await fail(settleNotFoundReason(), noteField + "_not_found");
       return null;
     }
@@ -7572,28 +12712,670 @@
       await fail("This video attach job is incomplete — nothing was changed.", plan.reason);
       return;
     }
+    // Listing-ID fast path (2.91 build, Design A): the
+    // price update's prelude, twin for twin — a stored
+    // listing ID + editor-URL pattern sends this tab
+    // straight to the editor. True means the editor phase
+    // owns the flow; false runs the ordinary scan below.
+    if (await tryListingMemoryNav("attach")) return;
     // Strict match AT THE POSTED PRICE — the price the
     // listing shows. That is the whole identity of the job.
     const card = await findAttachCard(plan, "attach_match",
       () => recoverToSellingPageForAttach("listing_scan"));
     if (!card) return;
-    const matcher = t => listingTextMatches(t, plan.matcherCar);
+    const matcher = plan.cardMatcher ||
+      (t => listingTextMatches(t, plan.matcherCar));
     await openAttachEditor(card, matcher, plan, "edit",
       () => runAttachVideoEditor());
   }
 
-  // Watchdog wrapper: no editor attempt may run longer than
-  // 120s without settling — the price editor's discipline.
+  // Watchdog wrapper (v2.1.93, header note 46): the bound
+  // covers the body's own legitimate waits — the 25s
+  // identity hunt, the size-scaled processing budget (up
+  // to 900s since v2.1.94, header note 47), and the
+  // ingest dwell (up to 150s). At 120s
+  // (<=2.92) the race rejected while a healthy attempt
+  // was still polling; the body kept running detached and
+  // its late verdict raced the crash report. The watchdog
+  // now guards only a truly hung body.
+  // [REEL321-BEGIN]
+  // [PURE-REEL-CHAIN-C-BEGIN] — extracted and
+  // unit-exercised by the test harness; keep free of
+  // DOM/chrome references.
+  // The live-listing video verdict (v2.1.121, background
+  // note 72): positive evidence ONLY. A published
+  // listing carrying the reel shows at least one of — a
+  // <video> element in the listing's media, a media item
+  // labelled as a video, a Play affordance. A bare
+  // listing shows none (proven Nov 14: the publish
+  // test's live listing carried exactly three photo
+  // items and no video text anywhere). Duration badges
+  // are recorded as corroboration only — a bare
+  // "0:36"-shaped string can occur in page furniture,
+  // so a badge alone never carries the verdict.
+  function decideListingVideoEvidence(obs) {
+    const o = obs || {};
+    const n = k => (typeof o[k] === "number" && isFinite(o[k]) && o[k] > 0) ? o[k] : 0;
+    return (n("videoEls") > 0 || n("labelledItems") > 0 ||
+      n("playButtons") > 0) ? "video" : "none";
+  }
+  // [PURE-REEL-CHAIN-C-END]
+
+  // The listing page's video witnesses (v2.1.121):
+  // counted inside the page's main region when one is
+  // marked (related-listing furniture lives outside
+  // it), else the whole document. Every count is a
+  // plain DOM observation — no state is changed here.
+  function listingVideoEvidence() {
+    const ev = { videoEls: 0, labelledItems: 0,
+      playButtons: 0, durationBadges: 0 };
+    try {
+      const root = document.querySelector('[role="main"]') || document;
+      ev.videoEls = root.querySelectorAll("video").length;
+      const labelled = root.querySelectorAll("[aria-label]");
+      for (const el of labelled) {
+        const lab = String(el.getAttribute("aria-label") || "").trim();
+        if (/\bvideo\b/i.test(lab)) ev.labelledItems += 1;
+        if (/^play\b/i.test(lab)) ev.playButtons += 1;
+      }
+      const leaves = root.querySelectorAll("span, div");
+      for (const el of leaves) {
+        if (el.children && el.children.length) continue;
+        if (/^\d{1,2}:\d{2}$/.test(String(el.textContent || "").trim())) {
+          ev.durationBadges += 1;
+        }
+        if (ev.durationBadges > 9) break;
+      }
+    } catch (e) { /* all-zero evidence: the verdict is "none" */ }
+    return ev;
+  }
+
+  // The editor verify passed (the reopened editor's
+  // counter read >= 1 after Save): for a gate-chain
+  // attach, that is NOT the verdict — the verdict is
+  // the live listing. Divert this tab to the listing
+  // page (its id rides the editor's own URL) with the
+  // listing check armed on the stored job; the item
+  // page's incarnation runs the check. No id — the
+  // check cannot be aimed, and the attach fails as a
+  // listing-verify failure rather than guessing.
+  // v2.1.141 (header note 91): a second caller enters
+  // with trigger "counter_zero" - the counter read 0
+  // after a landed save, which proves nothing about
+  // the listing; the same patient listing read decides.
+  async function divertToGateChainListingVerify(trigger341) {
+    const parsed = parseEditorUrl(window.location.href);
+    const id = parsed && parsed.id;
+    // Seeded aim (v2.1.124, background note 75): a job
+    // that arrived with its listing id diverts to THAT
+    // listing; an editor URL naming a different one is
+    // a contradiction, not a retarget.
+    const aimId324 = (job.attachVideo &&
+      job.attachVideo.listingId) || null;
+    // v2.1.125 (background note 76): the contradiction
+    // fires only against a SEEDED aim — an adopted
+    // scan_editor target is this editor's own id and
+    // can never contradict.
+    const aimSeeded325 = !!(job.attachVideo &&
+      job.attachVideo.aimSeeded324 === true);
+    if (aimSeeded325 && aimId324 && id &&
+        String(id) !== String(aimId324)) {
+      recordStepNote("attach_aim_contradiction",
+        "editor:" + id + " aim:" + aimId324);
+      await fail("The editor that opened is a different listing than the one this video belongs to — nothing was changed, and the listing was left up for a human to check.", "attach_aim_contradicted");
+      return;
+    }
+    const useId324 = aimId324 || id;
+    recordStepNote("attach_listing_verify",
+      (trigger341 === "counter_zero"
+        ? "editor counter read 0 — the live listing decides "
+        : "editor counter verified — diverting to the live listing ") + (useId324 || "(id unreadable)"));
+    if (!useId324) {
+      await fail("The video saved in the editor, but the live listing's address could not be read — it was NOT counted as attached.", "attach_listing_verify_failed");
+      return;
+    }
+    await setAttachVideoStage("verify",
+      { listingCheck: "pending", listingId: useId324 });
+    await waitForGateVerifyOpen328();
+    window.location.href =
+      "https://www.facebook.com/marketplace/item/" + useId324;
+  }
+
+  // The gate chain's verdict (v2.1.121): read on a
+  // FRESH load of the published listing page itself.
+  // Positive video evidence (decideListingVideoEvidence)
+  // reports the attach; anything else — no evidence
+  // after the bounded wait, the wrong listing, a
+  // checkpoint — fails it as a listing-verify failure,
+  // and the worker's chain deletes the bare listing.
+  // A helper log, the editor's saved state, or a
+  // cleared input is never consulted here.
+  async function runGateChainListingVerify() {
+    sayJobStart("Confirming the video on your live listing");
+    // Patient verify (v2.1.122, background note 73):
+    // the verdict moved to a grace clock — fresh reads
+    // of the live listing at +2/+5 minutes after the
+    // save. The single immediate read that followed in
+    // 3.21 is superseded below and never runs for a
+    // chained job (this function's only callers).
+    await runGateChainPatientListingVerify322();
+    return;
+    await sleep(3000);
+    const pageText = (document.body.innerText || "").toLowerCase();
+    if (window.location.href.includes("/login") ||
+        pageText.includes("checkpoint") ||
+        pageText.includes("confirm your identity") ||
+        pageText.includes("log in to facebook")) {
+      recordStepNote("attach_listing_verify",
+        "facebook_checkpoint — no evidence could be read");
+      await fail("Facebook is asking for login or an identity check — the video could not be verified on the live listing.", "attach_listing_verify_failed");
+      return;
+    }
+    const wantId = (job.attachVideo && job.attachVideo.listingId) || null;
+    const hereId = parseListingIdFromItemHref(window.location.href);
+    if (wantId && hereId && String(wantId) !== String(hereId)) {
+      recordStepNote("attach_listing_verify",
+        "wrong_listing want:" + wantId + " here:" + hereId);
+      await fail("This is a different listing than the one the video was attached to — the attach was NOT counted.", "attach_listing_verify_failed");
+      return;
+    }
+    let ev = listingVideoEvidence();
+    const deadline = Date.now() + 30000;
+    while (decideListingVideoEvidence(ev) !== "video" &&
+           Date.now() < deadline) {
+      await sleep(1500);
+      ev = listingVideoEvidence();
+    }
+    const verdict = decideListingVideoEvidence(ev);
+    recordStepNote("attach_listing_verify",
+      "videoEls:" + ev.videoEls + " labelled:" + ev.labelledItems +
+      " play:" + ev.playButtons + " duration:" + ev.durationBadges +
+      " verdict:" + verdict);
+    if (verdict === "video") {
+      await setAttachVideoStage("verify", { listingCheck: "passed" });
+      await report("AUTOLAUNCH_JOB_VIDEO_ATTACHED", {
+        alreadyHadVideo: ((job.attachVideo && job.attachVideo.outcome) || "") === "already",
+        listingVerified: true
+      });
+      return;
+    }
+    recordAttachDiag({ attempts: 0, skip: "listing_unproven",
+      attemptLog: [], downloaded: false, blobSize: 0,
+      budgetMs: 0 }, "verify");
+    await fail("The video does not show on the live listing — it was NOT counted as attached.", "attach_listing_verify_failed");
+  }
+
+  // The divert landed somewhere that is not the item
+  // page (a bounce home, an SPA redirect): recover the
+  // listing's own address from its strictly matched
+  // Selling-page card — the harvest (a) link — and try
+  // once more from there. No unique card, no link: the
+  // check cannot be aimed and the attach fails as a
+  // listing-verify failure.
+  // 3.24 (background note 75): this recovery is the
+  // NO-AIM last resort only — a pending check with a
+  // durable aim re-navigates to the listing instead
+  // (the router decides; see
+  // decideGateChainPendingRoute324), and this
+  // failure's text says the address was never there,
+  // distinct from an aimed read that came back
+  // negative.
+  async function runGateChainListingVerifyRecover() {
+    sayJobStart("Confirming the video on your live listing");
+    await sleep(3000);
+    const plan = attachVideoPlan(job);
+    if (!plan.ok) {
+      await fail("This video attach job is incomplete — nothing was changed.", plan.reason);
+      return;
+    }
+    const matcher = t => listingTextMatches(t, plan.matcherCar);
+    await searchAssistRender(() => listingCardsIn(null, matcher).length > 0,
+      { titleFirst: true });
+    if (scanSearchPath === "none") await settleSellingList();
+    const matches = listingCardsIn(null, matcher);
+    let itemUrl = null;
+    if (matches.length === 1) {
+      try {
+        const a = matches[0].querySelector('a[href*="/marketplace/item/"]');
+        const href = a && ((typeof a.getAttribute === "function" &&
+          a.getAttribute("href")) || a.href);
+        if (href) itemUrl = new URL(href, window.location.href).href;
+      } catch (e) { /* no usable item link */ }
+    }
+    recordStepNote("attach_listing_verify",
+      "recover matches:" + matches.length + " url:" + (itemUrl ? "yes" : "no"));
+    if (!itemUrl) {
+      await fail("The video could not be verified: this attach never received the listing's address, and the Selling page could not supply one — it was NOT counted as attached.", "attach_listing_verify_failed");
+      return;
+    }
+    const id = parseListingIdFromItemHref(itemUrl);
+    if (id) {
+      await setAttachVideoStage("verify",
+        { listingCheck: "pending", listingId: id });
+    }
+    window.location.href = itemUrl;
+  }
+  // [REEL321-END]
+  // [REEL322-BEGIN]
+  // PATIENT LISTING VERIFY (v2.1.122, background note
+  // 73): the chained verdict is read on the LIVE listing
+  // on a grace clock — fresh loads at +2 and +5 minutes
+  // after the editor save (the +5 read is final). The
+  // 3.21 desk proof's delete fired ~1 min post-save off
+  // a stale reopened-editor counter; a lab test proved
+  // the video reaches the live listing minutes later.
+  // Presence of the video ITEM is the verdict; playback
+  // state is recorded at each read and never gates.
+  // [PURE-REEL-VERIFY-C-BEGIN]
+  const GATE_LISTING_VERIFY_READ_OFFSETS_MS = [120000, 300000];
+  // Settle delay (v2.1.128, background note 79):
+  // how long after the editor save the patient
+  // verify must wait before it may open or read
+  // the live listing — Facebook's ingest/bind of
+  // the just-saved video needs its minute AFTER
+  // the upload, not before the editor opens (the
+  // v2.1.127 build put this minute between the
+  // post and the attach; Matt moved it here).
+  const GATE_CHAIN_VERIFY_SETTLE_DELAY_MS328 = 60000;
+  // gateVerifyNotBeforeWaitMs328: the wait read of
+  // the verify state's not-before stamp
+  // (verifyNotBefore328, stamped at the arm as
+  // saveAt + the settle delay). A state written
+  // before 3.28 carries no stamp and never waits
+  // (fail-open — the v2.1.127 behavior exactly);
+  // a passed stamp waits zero.
+  function gateVerifyNotBeforeWaitMs328(lv, now) {
+    const until = Number(lv && lv.verifyNotBefore328);
+    if (!isFinite(until) || until <= 0) return 0;
+    const n = Number(now) || 0;
+    return n >= until ? 0 : until - n;
+  }
+  // Early-success exit (v2.1.129, background note
+  // 80): when may a read settle the patient verify
+  // as a SUCCESS? gateVerifyPlaybackConfirmed329:
+  // the recorded playback string proves the video
+  // is really there — the player is playing
+  // ("playing@Ns"), or it carries the file's real
+  // duration ("dur:Ns", N > 0 — loaded and
+  // playable; a listing video at rest is paused,
+  // not absent). A still-transcoding shell reads
+  // "spinner" / "ready_nodur", and label-only
+  // evidence reads "no_player": present, but not
+  // confirmed. decideGateVerifyReadSettles329: a
+  // read settles only on a "video" verdict; the
+  // FINAL scheduled read settles on presence alone
+  // (the standing rule — presence persisted across
+  // two fresh loads minutes apart is the proof),
+  // while any earlier read must also carry
+  // confirmed playback. An absent read never
+  // settles here — the delete direction keeps its
+  // own, untouched proofs (both reads, all
+  // "none", offsets) in the background's
+  // decideGateChainDelete327.
+  function gateVerifyPlaybackConfirmed329(playback) {
+    const p = String(playback || "");
+    if (/^playing@/.test(p)) return true;
+    const m = p.match(/^dur:(\d+)s$/);
+    return !!m && Number(m[1]) > 0;
+  }
+  function decideGateVerifyReadSettles329(read, isFinalRead) {
+    if (!read || read.verdict !== "video") return false;
+    if (isFinalRead) return true;
+    return gateVerifyPlaybackConfirmed329(read.playback);
+  }
+  // decideGateListingVerifyPlan: the whole schedule as
+  // a pure function of the persisted state, so every
+  // incarnation (first load, own reload, watchdog
+  // reload) computes the same next step from saveAt.
+  // A read is only ever taken on a page loaded at or
+  // after its target (or on the reload persisted for
+  // it): a stale document can delay a read, never
+  // fake one.
+  function decideGateListingVerifyPlan(input) {
+    const o = input || {};
+    const saveAt = Number(o.saveAt);
+    if (!isFinite(saveAt) || saveAt <= 0) {
+      return { action: "fail", why: "no_save_clock" };
+    }
+    const reads = Array.isArray(o.reads) ? o.reads : [];
+    if (reads.length >=
+        GATE_LISTING_VERIFY_READ_OFFSETS_MS.length) {
+      return { action: "fail", why: "reads_exhausted" };
+    }
+    // Settle delay (v2.1.128, background note 79):
+    // a read never executes before the state's
+    // not-before stamp either — the effective
+    // target is the later of the read's own +2/+5
+    // target and the stamp. The stamp (save + 60s)
+    // sits below both read targets in the standard
+    // shape, so the schedule itself is unchanged;
+    // the stamp binds the OPEN, and any state whose
+    // stamp outruns a target defers that read to
+    // the first fresh load at/after the stamp (its
+    // recorded offset only grows — the delete
+    // gate's +2/+5 offset proofs still hold).
+    const nb328 = Number(o.notBefore);
+    const target = Math.max(saveAt +
+      GATE_LISTING_VERIFY_READ_OFFSETS_MS[reads.length],
+      isFinite(nb328) && nb328 > 0 ? nb328 : 0);
+    const now = Number(o.now) || 0;
+    if (now < target) {
+      return { action: "wait", waitMs: target - now,
+        readIndex: reads.length };
+    }
+    const loadedAt = Number(o.pageLoadedAt) || 0;
+    if (loadedAt > 0 && loadedAt < target &&
+        o.reloadedForRead !== true) {
+      return { action: "reload", readIndex: reads.length };
+    }
+    return { action: "read", readIndex: reads.length,
+      offsetS: Math.max(0, Math.round((now - saveAt) / 1000)) };
+  }
+  // decideGateChainPendingRoute324: where a pending
+  // chained listing check goes from the page it landed
+  // on (v2.1.124, background note 75). On the item page
+  // the patient verify runs. Anywhere else, a job WITH
+  // a durable aim re-navigates to the listing (bounded
+  // by the persisted renav counter, reset by every
+  // recorded read) — the card scan is demoted to the
+  // no-aim case on the Selling page, and an unaimed
+  // landing anywhere else fails as before.
+  function decideGateChainPendingRoute324(input) {
+    const o = input || {};
+    if (o.onItem === true) return { action: "verify" };
+    const renavs = Number(o.renavs) || 0;
+    if (o.hasAim === true) {
+      return renavs < 2
+        ? { action: "renav", renav: renavs + 1 }
+        : { action: "fail", why: "renav_exhausted" };
+    }
+    if (o.onSelling === true) return { action: "recover" };
+    return { action: "fail", why: "unaimed_off_item" };
+  }
+  // [PURE-REEL-VERIFY-C-END]
+
+  // Playback state on the live listing: recorded in
+  // the trace at every read, NEVER a verdict input —
+  // a video item can be present while Facebook is
+  // still transcoding it (the Nov 14 lab read: item
+  // present at +3, still buffering at +10).
+  function listingVideoPlaybackState322() {
+    try {
+      const scope =
+        document.querySelector('[role="main"]') || document;
+      const v = scope.querySelector("video");
+      if (!v) return "no_player";
+      const dur = Number(v.duration);
+      if (isFinite(dur) && dur > 0) {
+        return (!v.paused && v.currentTime > 0)
+          ? "playing@" + Math.round(v.currentTime) + "s"
+          : "dur:" + Math.round(dur) + "s";
+      }
+      if (v.readyState >= 2) return "ready_nodur";
+      return "spinner";
+    } catch (e) {
+      return "unknown";
+    }
+  }
+
+  // Aim the patient verify from the verify phase: the
+  // listing's address comes from the id the save path
+  // harvested when it could; otherwise the listing's
+  // own strictly matched card provides it (the 3.21
+  // recovery's harvest). The editor is never reopened.
+  async function armGateChainVerifyFromCard322() {
+    const av = job.attachVideo || {};
+    if (av.listingId) {
+      await setAttachVideoStage("verify", {
+        listingCheck: "pending",
+        listingVerify: av.listingVerify || {
+          saveAt: Date.parse(av.stageAt || "") || Date.now(),
+          reads: []
+        }
+      });
+      await waitForGateVerifyOpen328();
+      window.location.href =
+        "https://www.facebook.com/marketplace/item/" +
+        av.listingId;
+      return;
+    }
+    await runGateChainListingVerifyRecover();
+  }
+
+  // Settle delay (v2.1.128, background note 79):
+  // the wait every verify-phase incarnation sits
+  // out before it may open, navigate to, or read
+  // the live listing. The stamp lives on the
+  // persisted verify state, so the hold survives
+  // incarnation death: whichever incarnation lands
+  // first waits out the remainder in the runner's
+  // own chunked-sleep pattern, refreshing the
+  // stage marker once (the phase watchdog then
+  // costs at most one harmless reload, whose
+  // successor waits out what is left). No stamp —
+  // a state armed before 3.28, or on a path that
+  // never armed one — never waits.
+  async function waitForGateVerifyOpen328() {
+    const lv = (job.attachVideo &&
+      job.attachVideo.listingVerify) || null;
+    let waitMs = gateVerifyNotBeforeWaitMs328(lv, Date.now());
+    if (waitMs <= 0) return;
+    recordStepNote("attach_listing_verify",
+      "verify_not_before wait:" +
+      Math.ceil(waitMs / 1000) + "s (note 79)");
+    await setAttachVideoStage("verify",
+      { listingVerify: lv });
+    while (waitMs > 0) {
+      const chunk = Math.min(waitMs, 20000);
+      await sleep(chunk);
+      waitMs = gateVerifyNotBeforeWaitMs328(
+        (job.attachVideo &&
+          job.attachVideo.listingVerify) || null,
+        Date.now());
+    }
+  }
+
+  // The patient listing verify itself. Runs on the
+  // live listing page under the listingCheck routing.
+  // Waits are wall-clock from saveAt, slept in chunks
+  // and ended by a reload, so timer throttling on a
+  // background tab can only delay a read, never
+  // corrupt one — the plan is recomputed from the
+  // persisted state by every incarnation. The stage
+  // marker refreshes at arm, at every read, and before
+  // every reload, keeping the 150s phase watchdog to
+  // at most one harmless extra reload per gap; the
+  // job's stale limit is the attach-class 45 minutes,
+  // far beyond this ~5.5-minute window.
+  async function runGateChainPatientListingVerify322() {
+    await sleep(3000);
+    const pageText = (document.body.innerText || "").toLowerCase();
+    if (window.location.href.includes("/login") ||
+        pageText.includes("checkpoint") ||
+        pageText.includes("confirm your identity") ||
+        pageText.includes("log in to facebook")) {
+      recordStepNote("attach_listing_verify",
+        "facebook_checkpoint \u2014 no evidence could be read");
+      await fail("Facebook is asking for login or an identity check \u2014 the video could not be verified on the live listing.", "attach_listing_verify_failed");
+      return;
+    }
+    const wantId = (job.attachVideo && job.attachVideo.listingId) || null;
+    const hereId = parseListingIdFromItemHref(window.location.href);
+    if (wantId && hereId && String(wantId) !== String(hereId)) {
+      recordStepNote("attach_listing_verify",
+        "wrong_listing want:" + wantId + " here:" + hereId);
+      await fail("This is a different listing than the one the video was attached to \u2014 the attach was NOT counted.", "attach_listing_verify_failed");
+      return;
+    }
+    let lv = (job.attachVideo && job.attachVideo.listingVerify) || null;
+    if (!lv || typeof lv.saveAt !== "number" ||
+        !isFinite(lv.saveAt)) {
+      lv = {
+        saveAt: Date.parse(
+          (job.attachVideo && job.attachVideo.stageAt) || "") ||
+          Date.now(),
+        reads: []
+      };
+      await setAttachVideoStage("verify", { listingVerify: lv });
+    }
+    if (!Array.isArray(lv.reads)) lv.reads = [];
+    for (;;) {
+      const plan = decideGateListingVerifyPlan({
+        saveAt: lv.saveAt,
+        reads: lv.reads,
+        now: Date.now(),
+        pageLoadedAt: (window.performance &&
+          window.performance.timeOrigin) || 0,
+        reloadedForRead: lv.reloadedForRead === true,
+        notBefore: lv.verifyNotBefore328
+      });
+      if (plan.action === "fail") {
+        recordAttachDiag({
+          attempts: 0, skip: "listing_unproven",
+          attemptLog: [], downloaded: false,
+          blobSize: 0, budgetMs: 0
+        }, "verify");
+        await fail("The video does not show on the live listing \u2014 it was NOT counted as attached.", "attach_listing_verify_failed");
+        return;
+      }
+      if (plan.action === "wait" ||
+          plan.action === "reload") {
+        // Persist the reload marker first: the next
+        // incarnation must read, never reload twice
+        // for the same read. The write also refreshes
+        // the phase watchdog's stage marker.
+        lv.reloadedForRead = true;
+        await setAttachVideoStage("verify",
+          { listingVerify: lv });
+        if (plan.action === "wait") {
+          let remaining = plan.waitMs;
+          while (remaining > 0) {
+            const chunk = Math.min(remaining, 20000);
+            await sleep(chunk);
+            remaining -= chunk;
+          }
+        }
+        window.location.reload();
+        return;
+      }
+      // plan.action === "read": poll the evidence for
+      // up to ~30s — materialization can complete
+      // mid-read.
+      let ev = listingVideoEvidence();
+      const readDeadline = Date.now() + 30000;
+      while (decideListingVideoEvidence(ev) !== "video" &&
+             Date.now() < readDeadline) {
+        await sleep(1500);
+        ev = listingVideoEvidence();
+      }
+      const verdict = decideListingVideoEvidence(ev);
+      const playback = listingVideoPlaybackState322();
+      const readRec = {
+        at: new Date().toISOString(),
+        offsetS: Math.max(0,
+          Math.round((Date.now() - lv.saveAt) / 1000)),
+        videoEls: ev.videoEls,
+        labelledItems: ev.labelledItems,
+        playButtons: ev.playButtons,
+        durationBadges: ev.durationBadges,
+        playback: playback,
+        verdict: verdict
+      };
+      lv.reads = lv.reads.concat([readRec]);
+      lv.reloadedForRead = false;
+      recordStepNote("attach_listing_verify",
+        "read" + lv.reads.length + " @+" + readRec.offsetS +
+        "s videoEls:" + ev.videoEls +
+        " labelled:" + ev.labelledItems +
+        " play:" + ev.playButtons +
+        " duration:" + ev.durationBadges +
+        " playback:" + playback +
+        " verdict:" + verdict);
+      await setAttachVideoStage("verify",
+        { listingVerify: lv, verifyRenavs324: 0 });
+      // Early-success exit (v2.1.129, background
+      // note 80): a NON-final read settles the
+      // verify only when the video is present AND
+      // its playback is confirmed (decideGate-
+      // VerifyReadSettles329) — a present player
+      // that is not demonstrably playing (still
+      // transcoding: spinner, no duration, no
+      // player element yet) holds for the final
+      // read as tiebreaker instead of settling.
+      // The FINAL read settles on presence exactly
+      // as every build before. The empty direction
+      // is untouched: an absent read still just
+      // loops, and the delete proofs (both reads
+      // recorded, all "none", offsets) are exactly
+      // 3.27's.
+      const finalRead329 = lv.reads.length >=
+        GATE_LISTING_VERIFY_READ_OFFSETS_MS.length;
+      if (decideGateVerifyReadSettles329(readRec,
+          finalRead329)) {
+        if (!finalRead329) {
+          lv.earlySuccess329 = {
+            atRead: lv.reads.length,
+            skippedReads:
+              GATE_LISTING_VERIFY_READ_OFFSETS_MS.length -
+              lv.reads.length
+          };
+          recordStepNote("attach_listing_verify",
+            "early_success read" + lv.reads.length +
+            " verdict:video playback:" + playback +
+            " — remaining read(s) skipped (note 80)");
+          await setAttachVideoStage("verify",
+            { listingVerify: lv });
+        }
+        await setAttachVideoStage("verify",
+          { listingCheck: "passed" });
+        await report("AUTOLAUNCH_JOB_VIDEO_ATTACHED", {
+          alreadyHadVideo: !!(
+            job.attachVideo &&
+            job.attachVideo.outcome === "already"),
+          listingVerified: true
+        });
+        return;
+      }
+      if (verdict === "video") {
+        recordStepNote("attach_listing_verify",
+          "read" + lv.reads.length +
+          " present but playback unconfirmed (" +
+          playback + ") — holding for the final read (note 80)");
+      }
+      // Negative (or present-but-unconfirmed) read:
+      // loop — the plan now waits for the +5 read
+      // or, after it, fails the job into the
+      // chain's delete path.
+    }
+  }
+  // [REEL322-END]
+
   async function runAttachVideoEditor() {
+    // Listing-memory failed landing (2.91 build, Design A):
+    // the price editor wrapper's guard, twin for twin —
+    // armed for the editor by a direct navigation but not
+    // on an editor page: clear the memory, run the listing
+    // phase. Inert for every non-memory job.
+    if (job.listingNav && job.listingNav.via === "memory" &&
+        !job.listingNav.fallbackUsed &&
+        !/facebook\.com\/(marketplace\/edit|edit\/listing)/.test(window.location.href)) {
+      await abandonListingNav("landed_off_editor");
+      await runAttachVideoListing();
+      return;
+    }
     const timeout = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("attach_editor_timeout")), 120000));
+      setTimeout(() => reject(new Error("attach_editor_timeout")), 1200000));
     await Promise.race([runAttachVideoEditorBody(), timeout]);
   }
 
   async function runAttachVideoEditorBody() {
     sayJobStart("Adding this listing's video");
-    recordStepNote("attach_editor_enter",
+    const enterEntry324 = recordStepNote("attach_editor_enter",
       window.location.href.slice(0, 100));
+    // Listing-ID harvest (2.91 build, Design A): this tab
+    // provably landed on an editor — refresh the memory
+    // with the ID (and URL pattern) it landed on.
+    harvestListingIdFromEditorUrl();
     const plan = attachVideoPlan(job);
     if (!plan.ok) {
       recordStepNote("attach_plan", plan.reason,
@@ -7605,22 +13387,65 @@
     // price field must read back the POSTED price before
     // anything is attached (a field showing anything else is
     // a different listing — abort having changed nothing).
+    // Stability (v2.1.129, background note 80): a verdict —
+    // either way — is acted on only once the candidate has
+    // shown the SAME money-shaped value for the stability
+    // window (decideGateIdentityAction329). The pre-3.29
+    // hunt judged the first candidate it found, and on the
+    // scan -> menu -> Edit route that candidate can be a
+    // not-yet-rendered page's stray control (the Nov 15
+    // ZT7042A attempt 1: the Selling search box, whose text
+    // reads as a phantom price) — a wrong verdict in ~0s
+    // against the right listing. The hunt's own 25s
+    // deadline remains the bound: a candidate that never
+    // stabilizes is never judged, and the hunt ends
+    // unproven exactly as before.
     let field = null;
     let identity = "unproven";
+    let sigValue329 = null;
+    let sigSince329 = 0;
+    let sigNoted329 = false;
     const huntDeadline = Date.now() + 25000;
     for (let miss = 0; identity !== "ok" && Date.now() < huntDeadline; miss++) {
       field = findPriceFieldInEditor(plan.postedPrice);
       if (field) {
-        identity = attachEditorIdentityVerdict(
-          moneyNumber(extractValue(field)), plan.postedPrice);
-        if (identity === "wrong_listing") {
+        const shown329 = String(extractValue(field));
+        if (shown329 !== sigValue329) {
+          sigValue329 = shown329;
+          sigSince329 = Date.now();
+          sigNoted329 = false;
+        }
+        const action329 = decideGateIdentityAction329({
+          value: shown329,
+          verdict: attachEditorIdentityVerdict(
+            moneyNumber(shown329), plan.postedPrice),
+          stableMs: Date.now() - sigSince329
+        });
+        if (action329 === "wrong_listing") {
           recordStepNote("attach_identity",
-            "shown " + String(extractValue(field)).slice(0, 40) +
+            "shown " + shown329.slice(0, 40) +
+            " price:" + moneyNumber(shown329) +
             " | expect " + plan.postedPrice);
           await fail("This editor is showing a different listing — nothing was changed.", "attach_wrong_listing");
           return;
         }
-        if (identity === "ok" && findVideoInput()) break;
+        if (action329 === "ok") {
+          identity = "ok";
+          if (findVideoInput()) break;
+        } else if (!sigNoted329 &&
+            gateIdentityValueShape329(shown329) !== "money") {
+          // No price could be extracted from this
+          // candidate: leave its own text in the trace
+          // (once per distinct value), so a future trip
+          // is diagnosable from the row alone (note 80).
+          sigNoted329 = true;
+          recordStepNote("attach_identity",
+            "shown " + shown329.slice(0, 40) +
+            " price:none | expect " + plan.postedPrice);
+        }
+      } else {
+        sigValue329 = null;
+        sigSince329 = 0;
       }
       if (miss % 10 === 9) {
         recordStepNote("attach_editor_hunting", "miss " + (miss + 1));
@@ -7633,14 +13458,85 @@
       await fail("The editor's price could not be verified against this listing — nothing was changed.", "attach_editor_identity_unproven");
       return;
     }
+    // Gate chain (v2.1.124, background note 75;
+    // v2.1.125, background note 76): the editor is
+    // proven to be A listing at the posted price —
+    // for a SEEDED job it must also be THE listing
+    // the aim names. A different listing id in this
+    // editor's own URL breaks the chain's premise:
+    // hard stop, nothing saved, nothing retargeted;
+    // the background settles the parent
+    // needs-attention rather than deleting on a
+    // corrupted aim. The hard stop fires ONLY
+    // against a seeded aim (aimSeeded324 — an aim
+    // from this post's confirmation). An UNSEEDED
+    // chained job instead ADOPTS this editor's id —
+    // the strict scan already proved this editor is
+    // this car's listing — as its verify target,
+    // persisted on the stored job through the stage
+    // write + cross-phase stash, so successor
+    // incarnations inherit it; an adopted target
+    // can never contradict.
+    if (job.gateChain === true && job.attachVideo) {
+      const editorId325 =
+        (parseEditorUrl(window.location.href) || {}).id;
+      if (job.attachVideo.aimSeeded324 === true &&
+          job.attachVideo.listingId) {
+        if (editorId325 &&
+            String(editorId325) !== String(job.attachVideo.listingId)) {
+          recordStepNote("attach_aim_contradiction",
+            "editor:" + editorId325 +
+            " aim:" + job.attachVideo.listingId);
+          await fail("The editor that opened is a different listing than the one this video belongs to — nothing was changed, and the listing was left up for a human to check.", "attach_aim_contradicted");
+          return;
+        }
+      } else if (!job.attachVideo.listingId && editorId325) {
+        const adoptEntry325 = recordStepNote("attach_listing_verify",
+          "adopted id:" + editorId325 + " src:scan_editor");
+        await setAttachVideoStage("edit", {
+          listingId: editorId325,
+          listingUrl: "https://www.facebook.com/marketplace/item/" +
+            editorId325,
+          aimAdopted325: true
+        });
+        await stashAttachCrossPhase324(
+          [enterEntry324, adoptEntry325]);
+      }
+    }
     // Already carrying a video: the no-op success path —
     // nothing is attached, nothing is saved; the verify
     // phase re-reads the counter before anything reports.
     const next0 = decideAttachEditorNext(
       { counter: videoAttachedCount(), outcome: null });
     if (next0 === "already") {
-      recordStepNote("attach_already_present", "counter:" + videoAttachedCount());
+      const alreadyEntry324 = recordStepNote("attach_already_present", "counter:" + videoAttachedCount());
       await setAttachVideoStage("verify", { outcome: "already" });
+      if (job.gateChain === true) {
+        await stashAttachCrossPhase324(
+          [enterEntry324, alreadyEntry324]);
+      }
+      // Gate chain (v2.1.122, background note 73): no
+      // save happened on this path, so the patient
+      // verify's clock starts at this arming — the
+      // verdict is still only ever the live-listing
+      // read. Without a harvestable id the job keeps
+      // the Selling-page route and the verify phase
+      // aims it from the listing's own card.
+      if (job.gateChain === true) {
+        const idAlready322 =
+          (job.attachVideo && job.attachVideo.listingId) ||
+          (parseEditorUrl(window.location.href) || {}).id;
+        if (idAlready322) {
+          await setAttachVideoStage("verify", {
+            listingCheck: "pending", listingId: idAlready322,
+            listingVerify: { saveAt: Date.now(), reads: [] }
+          });
+          window.location.href =
+            "https://www.facebook.com/marketplace/item/" +
+            idAlready322;
+          return;
+        }
+      }
       window.location.href = "https://www.facebook.com/marketplace/you/selling";
       return; // the fresh incarnation runs the verify phase
     }
@@ -7649,34 +13545,71 @@
       return;
     }
     const outcome = await attachReelInEditor(plan.reelUrl);
+    // v2.1.126 (background note 77): the network
+    // witness closes with the delivery verdict — its
+    // summary is recorded BEFORE the outcome's diag,
+    // so both ride the same field_diag on a failure.
+    await netWitnessStop326();
     recordAttachDiag(outcome, "edit");
     const next = decideAttachEditorNext(
       { counter: videoAttachedCount(), outcome });
+    // Notes parity (v2.1.124, background note 75): the
+    // settle record is kept in a named slot so the
+    // save path can stash it on the stored job (the
+    // crossPhaseDiags write at the arm, below).
+    let settleEntry324 = null;
     if (next === "save") {
-      // The settle beat (v2.1.89, header note 44): a
-      // verified clip must still read on the form ~10s
-      // later before Save may be clicked — polled here,
-      // decided purely by decideAttachSettle. A drop
-      // inside the window is unverified: exit WITHOUT
-      // saving, exactly like any other unverified attach.
+      // The ingest dwell (v2.1.93, header note 46): the
+      // note-44 settle beat widened — before Save may be
+      // clicked, the clip must sit FINISHED on the form:
+      // ATTACH_DWELL_CLEAN_SAMPLES consecutive ~1s samples
+      // with the counter >= 1, the Remove-video control
+      // present, and no loading notice (decideAttachDwell).
+      // A counter drop inside the dwell is unverified:
+      // exit WITHOUT saving, exactly like any other
+      // unverified attach. A dwell that never turns clean
+      // inside its cap also exits without saving — the
+      // upload may still be ingesting, and a save raced
+      // against ingest is how 2.88-2.92 lost clips that
+      // read 1 in the editor and 0 after the save.
       const samples = [];
-      const settleDeadline = Date.now() + ATTACH_SETTLE_WINDOW_MS;
+      const dwellDeadline = Date.now() + ATTACH_DWELL_CAP_MS;
+      let dwellVerdict = "waiting";
       for (;;) {
-        samples.push(videoAttachedCount());
-        if (decideAttachSettle(samples) === "dropped") break;
-        if (Date.now() >= settleDeadline) break;
+        samples.push({ count: videoAttachedCount(),
+          remove: !!removeVideoButton(),
+          loading: videoLoadingNotice() });
+        dwellVerdict = decideAttachDwell(samples);
+        if (dwellVerdict !== "waiting") break;
+        if (Date.now() >= dwellDeadline) break;
         await sleep(ATTACH_SETTLE_POLL_MS);
       }
-      recordStepNote("attach_settle",
-        decideAttachSettle(samples) + " samples:" + samples.join(","));
-      if (decideAttachSettle(samples) !== "stable") {
+      settleEntry324 = recordStepNote("attach_settle",
+        "dwell:" + dwellVerdict + " samples:" +
+        samples.map(s => String(s.count) +
+          (s.remove ? "R" : "-") + (s.loading ? "L" : "-")).join(","));
+      if (dwellVerdict === "dropped") {
+        // [ENV-DEFER-339-HOOK-ATTACH-NET-1-BEGIN]
+        envStarveAttachNote339(outcome);
+        // [ENV-DEFER-339-HOOK-ATTACH-NET-1-END]
         await fail("The attached video vanished before saving — nothing was saved.", "attach_settle_dropped");
+        return;
+      }
+      if (dwellVerdict !== "stable") {
+        // [ENV-DEFER-339-HOOK-ATTACH-NET-2-BEGIN]
+        envStarveAttachNote339(outcome);
+        // [ENV-DEFER-339-HOOK-ATTACH-NET-2-END]
+        await fail("The video was still finishing on Facebook's side when the wait ran out — nothing was saved.", "attach_dwell_unproven");
         return;
       }
     }
     if (next !== "save") {
-      // Unverified: exit WITHOUT saving. The unsaved editor
-      // tab stays open as evidence; the reel stays ready.
+      // Unverified: exit WITHOUT saving. The reel stays ready;
+      // the failure's diagnostics ride the job record, and the
+      // background finish closes the editor tab (2.92).
+      // [ENV-DEFER-339-HOOK-ATTACH-NET-3-BEGIN]
+      envStarveAttachNote339(outcome);
+      // [ENV-DEFER-339-HOOK-ATTACH-NET-3-END]
       await fail("The video did not attach in the editor — nothing was saved.", "attach_unverified");
       return;
     }
@@ -7685,8 +13618,24 @@
       await fail("The editor's Save control could not be found — nothing was saved.", "attach_save_button_not_found");
       return;
     }
-    recordStepNote("attach_save_click", save.t);
+    // Gate chain (v2.1.123, background note 74): the
+    // listing ID the arm below needs is captured NOW,
+    // from the editor URL while the editor is
+    // certainly still open — a successful save
+    // navigates this tab back to the Selling page,
+    // whose URL carries no ID, and the 3.22 arm read
+    // the URL only after its leave-the-editor wait
+    // loop, when the ID was already gone (the Nov 14
+    // 3.22 desk failure: the arm never fired, the
+    // verify fell into the card recovery, url:no).
+    // Non-chained jobs capture nothing and run
+    // exactly as before.
+    const idAtSave323 = job.gateChain === true
+      ? ((parseEditorUrl(window.location.href) || {}).id || null)
+      : null;
+    const saveClickEntry324 = recordStepNote("attach_save_click", save.t);
     await realisticClick(save.el);
+    const saveAt322 = Date.now();
     // Wait for the editor to close or the tab to come home;
     // the verdict itself is the verify phase's, never this
     // click's.
@@ -7696,6 +13645,56 @@
       if (/facebook\.com\/marketplace\/you\/(selling|dashboard)/.test(window.location.href)) break;
     }
     await setAttachVideoStage("verify", { outcome: "attached" });
+    // Gate chain (v2.1.122, background note 73): a
+    // chained attach skips the reopened-editor verify
+    // whole — the counter there is a stale witness and
+    // decides nothing. Arm the patient listing verify
+    // with the save's own timestamp and go straight to
+    // the live listing. Without a harvestable id the
+    // job keeps the Selling-page route below and the
+    // verify phase aims it from the listing's card.
+    if (job.gateChain === true) {
+      // Seeded aim (v2.1.124, background note 75): a
+      // job that arrived WITH its listing id is already
+      // aimed — the arm confirms the aim and never
+      // replaces it with a URL parse (the entry check
+      // above has already hard-stopped any editor that
+      // contradicts it). No seed: the 3.23 captures
+      // decide, exactly as before.
+      const aimId324 = (job.attachVideo &&
+        job.attachVideo.listingId) || null;
+      const idSaved322 = aimId324 || idAtSave323 ||
+        (parseEditorUrl(window.location.href) || {}).id;
+      if (idSaved322) {
+        const armEntry324 = recordStepNote("attach_listing_verify",
+          "armed id:" + idSaved322 + " src:" +
+          ((job.attachVideo && job.attachVideo.aimSeeded324 === true)
+            ? "seeded_aim"
+            : ((job.attachVideo && job.attachVideo.aimAdopted325 === true)
+              ? "scan_editor"
+              : (aimId324 ? "seeded_aim" : (idAtSave323 ? "pre_save_url" : "post_save_url")))));
+        await setAttachVideoStage("verify", {
+          listingCheck: "pending", listingId: idSaved322,
+          listingVerify: { saveAt: saveAt322, reads: [],
+            verifyNotBefore328: saveAt322 +
+              GATE_CHAIN_VERIFY_SETTLE_DELAY_MS328 }
+        });
+        await stashAttachCrossPhase324(
+          [enterEntry324, settleEntry324,
+           saveClickEntry324, armEntry324]);
+        // Settle delay (v2.1.128, background note
+        // 79): the save has landed — the verify does
+        // not open the listing until the stamp on
+        // the state just armed has passed.
+        await waitForGateVerifyOpen328();
+        window.location.href =
+          "https://www.facebook.com/marketplace/item/" +
+          idSaved322;
+        return;
+      }
+      await stashAttachCrossPhase324(
+        [enterEntry324, settleEntry324, saveClickEntry324]);
+    }
     if (!/facebook\.com\/marketplace\/you\/(selling|dashboard)/.test(window.location.href)) {
       window.location.href = "https://www.facebook.com/marketplace/you/selling";
       return; // the fresh incarnation runs the verify phase
@@ -7710,6 +13709,16 @@
   // hand off to the verify editor (this incarnation on a
   // soft navigation, the next on a hard one).
   async function runAttachVideoVerify() {
+    // Gate chain (v2.1.122, background note 73): a
+    // chained attach never reopens the editor to
+    // verify — the verdict is the patient live-listing
+    // read, aimed from the listing's own card (or its
+    // already-harvested id). Non-chained jobs keep the
+    // exact race below, byte for byte.
+    if (job.gateChain === true) {
+      await armGateChainVerifyFromCard322();
+      return;
+    }
     const timeout = new Promise((_, reject) =>
       setTimeout(() => reject(new Error("attach_verify_timeout")), 120000));
     await Promise.race([runAttachVideoVerifyBody(), timeout]);
@@ -7727,7 +13736,8 @@
     const card = await findAttachCard(plan, "attach_verify",
       () => recoverToSellingPageForAttach("verify_scan"));
     if (!card) return;
-    const matcher = t => listingTextMatches(t, plan.matcherCar);
+    const matcher = plan.cardMatcher ||
+      (t => listingTextMatches(t, plan.matcherCar));
     await openAttachEditor(card, matcher, plan, "verify",
       () => runAttachVideoVerifyEditor());
   }
@@ -7777,9 +13787,12 @@
       return;
     }
     // The counter can lag the form's render by a beat; give
-    // it a bounded 10s to read >= 1 before concluding 0.
+    // it a bounded 30s to read >= 1 before concluding 0
+    // (v2.1.93, header note 46: a just-saved video can take
+    // longer than the old 10s to read back on the reopened
+    // form — the read is read-only, so patience is free).
     let counter = videoAttachedCount();
-    for (let i = 0; i < 10 && counter < 1; i++) {
+    for (let i = 0; i < 30 && counter < 1; i++) {
       await sleep(1000);
       counter = videoAttachedCount();
     }
@@ -7789,8 +13802,35 @@
     const next = decideAttachVerifyNext({ counter });
     if (next === "report") {
       recordStepNote("attach_verified", "counter:" + counter);
+      // Gate chain (v2.1.121, background note 72): the
+      // reopened editor's counter is the attach's
+      // evidence, not the listing's — a chained attach
+      // still owes the live-listing read, and only that
+      // read may report. Unchained attach jobs report
+      // here exactly as before.
+      if (job.gateChain === true) {
+        await divertToGateChainListingVerify();
+        return;
+      }
       await report("AUTOLAUNCH_JOB_VIDEO_ATTACHED",
         { alreadyHadVideo: outcomeWas === "already" });
+      return;
+    }
+    // v2.1.141 (header note 91): a counter of 0 is the
+    // editor caption's absence, not the listing's - the
+    // live listing renders the verdict through the same
+    // patient read the chain path uses. The divert arms
+    // the listing check and navigates; the item page's
+    // incarnation reports on evidence or fails on
+    // completed empty reads. An adopted job carries no
+    // chain record, so an empty verdict fails the row
+    // and can never escalate to a delete. The pre-141
+    // fail stays below as the fail-safe tail should the
+    // rescue decider's contract ever change.
+    if (decideAttachVerifyRescue341({ counter }) === "listing_verify") {
+      recordStepNote("attach_verify_rescue",
+        "counter:0 - editor caption absent; the live listing decides");
+      await divertToGateChainListingVerify("counter_zero");
       return;
     }
     recordAttachDiag({ attempts: 0, skip: "saved_unproven",
@@ -7798,6 +13838,331 @@
     await fail("The video was saved but does not show on the listing — it was NOT counted as attached.", "attach_verify_failed");
   }
 
+  // §4E (v2.1.130, header note 54): aim a delete by
+  // identity when the strict title+price match cannot.
+  // The memory ID names this VIN's card outright (among
+  // the strict set when there is one, else among the
+  // title matches); under a stock-filtered render
+  // (scanSearchPath === "stock") a unique title card is
+  // this car, because the stock query only surfaces
+  // listings whose own text carries this car's stock
+  // number. Returns a one-card array, or null when
+  // identity cannot be resolved — the caller keeps
+  // today's outcome either way.
+  // [MENU-GUARD-388-RESOLVE-BEGIN] — the resolve
+  // also reports which matcher produced its card
+  // (v2.1.188): a card out of the strict pool keeps
+  // the strict menu guard; a card out of the title
+  // pool is a title-only element and carries the
+  // title guard. Returns { cards, guard } or null.
+  function deleteIdentityResolve(strictCards) {
+    const titleCards = findListingCardsByTitle();
+    if (listingMemory && listingMemory.listingId) {
+      const fromStrict = !!(strictCards && strictCards.length);
+      const pool = fromStrict ? strictCards : titleCards;
+      const byId = pool.filter(c =>
+        noteListingIdFromCard(c) === listingMemory.listingId);
+      if (byId.length === 1) {
+        recordStepNote("Delete", "delete_identity_resolved",
+          "memory id match", "1");
+        return { cards: byId, guard: fromStrict ? "strict" : "title" };
+      }
+    }
+    if ((!strictCards || !strictCards.length) &&
+        scanSearchPath === "stock" && titleCards.length === 1) {
+      recordStepNote("Delete", "delete_identity_resolved",
+        "unique title card under stock render", "1");
+      return { cards: titleCards, guard: "title" };
+    }
+    return null;
+  }
+  // [MENU-GUARD-388-RESOLVE-END]
+
+  // [LOCATOR-354-BEGIN] — the fallback locator runner
+  // (v2.1.154, header note 94). Rung 1 (the stock-number
+  // search + the strict scan + the §4E resolve) stays
+  // exactly as it was. When it finds nothing, this
+  // runner works rung 2: candidates are collected off
+  // the settled Selling list by title + the listing's
+  // known price, each is opened in turn, and its
+  // description's VIN is read (reconcileReadListing336,
+  // the verify runner's own reader). State rides
+  // extension storage (locator354_state) across the
+  // navigations, exactly like verify_listing_state. The
+  // runner NEVER acts: it files an outcome for the
+  // owning flow's hook, and only a unique exact-VIN
+  // outcome may be adopted — after which the flow's own
+  // path (the card menu, the editor identity gate) runs
+  // unchanged. Any lesser evidence fails safe with the
+  // decider's named condition on the row.
+  const LOCATOR354_KEY = "locator354_state";
+  const LOCATOR354_SELLING_URL = "https://www.facebook.com/marketplace/you/selling";
+  const LOCATOR354_DEADLINE_MS = 6 * 60 * 1000;
+  // Whether rung 2 completed its traversal in this
+  // incarnation. A delete may conclude "already gone"
+  // only over a complete traversal of BOTH rungs; an
+  // incomplete rung 2 vetoes the conclusion (the flow
+  // then fails honestly, as an unsettled scan does).
+  let locatorComplete354 = true;
+  async function locator354StateFor(jobLike) {
+    try {
+      const got = await chrome.storage.local.get([LOCATOR354_KEY]);
+      const st = got && got[LOCATOR354_KEY];
+      if (st && jobLike && st.queueId === jobLike.queueId) return st;
+    } catch (e) { /* no state is a normal read */ }
+    return null;
+  }
+  async function locator354Save(st) {
+    try { await chrome.storage.local.set({ [LOCATOR354_KEY]: st }); }
+    catch (e) { /* the deadline/bounce guards still bound the run */ }
+  }
+  async function locator354Clear() {
+    try { await chrome.storage.local.remove([LOCATOR354_KEY]); } catch (e) {}
+  }
+  // Consume a finished locator outcome (the state is
+  // cleared exactly once, here).
+  async function locator354Consume(st) {
+    await locator354Clear();
+    return (st && st.outcome) || { kind: "incomplete" };
+  }
+  function locatorFailText354(condition, verb) {
+    const title = `${car.year || ""} ${car.make || ""} ${car.model || ""}`.trim() || "vehicle";
+    switch (condition) {
+      case "locator_no_vin_evidence":
+        return `Found listings matching the ${title}'s title and price, but none of them shows a VIN to prove it is this car — nothing was ${verb}.`;
+      case "locator_no_vin_match":
+        return `The listings matching the ${title}'s title and price carry other cars' VINs — nothing was ${verb}.`;
+      case "locator_multiple_vin_matches":
+        return `More than one listing carries this ${title}'s VIN — nothing was ${verb}, rather than risk the wrong one.`;
+      case "locator_checkpoint":
+        return `Facebook is asking for login or an identity check — nothing was ${verb}. Sign in normally in this browser, then try again.`;
+      case "locator_card_lost":
+        return `The ${title} listing was VIN-confirmed but its card could not be re-located on your selling page — nothing was ${verb}.`;
+      default:
+        return `The exact ${title} listing could not be VIN-confirmed — nothing was ${verb}.`;
+    }
+  }
+  // Collect + nominate. Resolves "navigating" (the tab
+  // is on its way to the first candidate; this
+  // incarnation is done), "absent" (a complete
+  // traversal nominated nobody), or "incomplete" (the
+  // collection never settled — nothing may be
+  // concluded from it).
+  async function locator354Start(action, knownPrice) {
+    const scan = await verifyCollectCards343();
+    if (!scan.settled) return "incomplete";
+    const candidates = locatorCandidates354(
+      (scan.cards || []).map(c => ({
+        listingId: c.listingId, price: c.price,
+        titleOk: listingTitleMatches(c.title, car)
+      })), knownPrice);
+    if (!candidates.length) return "absent";
+    const st = {
+      v: 354, queueId, action, phase: "read", idx: 0,
+      candidates, reads: [], startedAt: Date.now(), bounces: 0,
+      outcome: null
+    };
+    await locator354Save(st);
+    say(`Checking ${candidates.length} possible listing${candidates.length > 1 ? "s" : ""} by VIN…`);
+    try {
+      window.location.href = "https://www.facebook.com/marketplace/item/" +
+        candidates[0].listingId;
+    } catch (e) { /* the read step's bounce guard re-aims */ }
+    return "navigating";
+  }
+  // One read-step incarnation: the tab should be
+  // standing on candidates[idx]'s listing page. Reads
+  // its VIN, advances, and after the last candidate
+  // files the decider's ruling as the outcome and heads
+  // back to the Selling page. Returns true when this
+  // incarnation is consumed (it read and/or navigated);
+  // false when the outcome is filed and the tab is
+  // already on the Selling page, so the owning flow's
+  // own routing proceeds and its hook consumes the
+  // outcome in this same incarnation.
+  async function runLocator354Read(st, jobLike) {
+    const vin = String((jobLike.car && jobLike.car.vin) || jobLike.vin || "")
+      .trim().toUpperCase();
+    const onSelling = /\/marketplace\/you\/selling/.test(window.location.href);
+    const finishWith = async outcome => {
+      st.phase = "done";
+      st.outcome = outcome;
+      await locator354Save(st);
+      if (!onSelling) {
+        try { window.location.href = LOCATOR354_SELLING_URL; } catch (e) {}
+        return true;
+      }
+      return false;
+    };
+    const ruleAndFinish = async () => {
+      const ruling = decideLocator354({
+        vin, totalCandidates: st.candidates.length, reads: st.reads });
+      if (ruling.state === "act") {
+        return finishWith({ kind: "act", listingId: ruling.listingId });
+      }
+      if (ruling.state === "absent") return finishWith({ kind: "absent" });
+      return finishWith({ kind: "fail",
+        condition: ruling.condition || "locator_no_vin_evidence" });
+    };
+    if (!vin) {
+      return finishWith({ kind: "fail", condition: "locator_no_vin_evidence" });
+    }
+    if (Date.now() - (Number(st.startedAt) || 0) > LOCATOR354_DEADLINE_MS) {
+      return finishWith({ kind: "incomplete" });
+    }
+    const cand = st.candidates[st.idx];
+    if (!cand) return ruleAndFinish();
+    const itemIdHere = reconcileListingId336(window.location.href);
+    if (!itemIdHere || String(itemIdHere) !== String(cand.listingId)) {
+      // Bounced (a dead listing's URL lands back on
+      // Selling; a redirect lands elsewhere): re-aim at
+      // the current candidate a bounded number of times,
+      // then file incomplete rather than rule on a
+      // stranger's page.
+      if ((Number(st.bounces) || 0) >= 2) {
+        return finishWith({ kind: "incomplete" });
+      }
+      st.bounces = (Number(st.bounces) || 0) + 1;
+      await locator354Save(st);
+      try {
+        window.location.href = "https://www.facebook.com/marketplace/item/" +
+          cand.listingId;
+      } catch (e) { /* the next incarnation re-aims or gives up */ }
+      return true;
+    }
+    const pageText = (document.body && document.body.innerText) || "";
+    if (/\/login|checkpoint/.test(window.location.href) ||
+        /confirm your identity|log in to facebook/i.test(pageText)) {
+      return finishWith({ kind: "fail", condition: "locator_checkpoint" });
+    }
+    const read = await reconcileReadListing336();
+    st.reads.push({
+      listingId: cand.listingId,
+      readOk: !!(read && read.readOk),
+      vin: read && read.vin ? String(read.vin).toUpperCase() : null
+    });
+    st.idx += 1;
+    if (st.idx < st.candidates.length) {
+      await locator354Save(st);
+      try {
+        window.location.href = "https://www.facebook.com/marketplace/item/" +
+          st.candidates[st.idx].listingId;
+      } catch (e) { /* the next incarnation re-aims */ }
+      return true;
+    }
+    return ruleAndFinish();
+  }
+  // The VIN-confirmed candidate's card, back on the
+  // Selling page: the title search renders it, the
+  // patient settle is the fallback, and the card is the
+  // one whose own item link carries the confirmed ID
+  // (the §4E memory discipline, aimed by the read
+  // instead of the map). From here the owning flow's
+  // path is identical to a rung-1 match.
+  async function findCardByListingId354(listingId) {
+    const id = String(listingId || "");
+    if (!id) return null;
+    const pool = () => {
+      const seenEls = new Set();
+      const out = [];
+      for (const c of findListingCards().concat(findListingCardsByTitle())) {
+        if (seenEls.has(c)) continue;
+        seenEls.add(c);
+        if (noteListingIdFromCard(c) === id) out.push(c);
+      }
+      return out;
+    };
+    await searchAssistRender(() => pool().length > 0, { deleteChain: true });
+    if (scanSearchPath === "none") await settleSellingListPatient354();
+    const hits = pool();
+    return hits.length === 1 ? hits[0] : null;
+  }
+  // The delete flow's rung-2 hook. Outcomes:
+  // "navigating" (the locator owns the tab now), "act"
+  // (a VIN-confirmed card to adopt), "fail" (a named
+  // condition for the row), "none" (rung 2 has nothing
+  // to add — the flow's own outcome stands; an
+  // incomplete rung 2 also vetoes the goal-achieved
+  // conclusion via locatorComplete354).
+  async function deleteLocatorHook354() {
+    const st = await locator354StateFor(job);
+    if (st && st.phase === "done") {
+      const out = await locator354Consume(st);
+      if (out.kind === "act") {
+        const card = await findCardByListingId354(out.listingId);
+        if (card) {
+          recordStepNote("Delete", "locator_vin_confirmed",
+            "rung 2: title+price candidate VIN-confirmed as listing " +
+            String(out.listingId), "1");
+          return { kind: "act", card };
+        }
+        return { kind: "fail", condition: "locator_card_lost",
+          text: locatorFailText354("locator_card_lost", "deleted") };
+      }
+      if (out.kind === "fail") {
+        return { kind: "fail", condition: out.condition,
+          text: locatorFailText354(out.condition, "deleted") };
+      }
+      if (out.kind === "incomplete") locatorComplete354 = false;
+      return { kind: "none" };
+    }
+    if (st) return { kind: "none" }; // mid-flight; the read hook owns it
+    const knownPrice = moneyNumber(car.price);
+    if (knownPrice == null || knownPrice <= 0 || !car.vin) {
+      return { kind: "none" }; // rung 2 cannot form; today's flow stands
+    }
+    const started = await locator354Start("delete", knownPrice);
+    if (started === "navigating") return { kind: "navigating" };
+    if (started === "incomplete") locatorComplete354 = false;
+    return { kind: "none" };
+  }
+  // The price flow's rung-2 hook: the same contract,
+  // aimed by the plan's FROM price (the listing's
+  // current known price), with the stage marker armed
+  // before the tab ever leaves — the price dispatcher
+  // hands the job back to the listing phase when the
+  // locator files its outcome, and this hook consumes
+  // it. An adopted card still faces the editor phase's
+  // identity gate, exactly like a Design B title
+  // adoption.
+  async function priceLocatorHook354(plan) {
+    const st = await locator354StateFor(job);
+    if (st && st.phase === "done") {
+      const out = await locator354Consume(st);
+      if (out.kind === "act") {
+        const card = await findCardByListingId354(out.listingId);
+        if (card) {
+          recordStepNote("price_match_locator",
+            "rung 2: title+price candidate VIN-confirmed as listing " +
+            String(out.listingId));
+          return { kind: "act", card };
+        }
+        return { kind: "fail", condition: "locator_card_lost",
+          text: locatorFailText354("locator_card_lost", "changed") };
+      }
+      if (out.kind === "fail") {
+        return { kind: "fail", condition: out.condition,
+          text: locatorFailText354(out.condition, "changed") };
+      }
+      return { kind: "none" };
+    }
+    if (st) return { kind: "none" }; // mid-flight; the read hook owns it
+    const knownPrice = plan && plan.fromPrice != null
+      ? Number(plan.fromPrice) : null;
+    if (knownPrice == null || !isFinite(knownPrice) || knownPrice <= 0 ||
+        !car.vin) {
+      return { kind: "none" }; // rung 2 cannot form; today's flow stands
+    }
+    await setPriceUpdateStage("locator");
+    const started = await locator354Start("update_price", knownPrice);
+    if (started === "navigating") return { kind: "navigating" };
+    // The locator never left (absent / incomplete): the
+    // stage marker returns to the phase-less state and
+    // today's outcome proceeds.
+    await setPriceUpdateStage("");
+    return { kind: "none" };
+  }
+  // [LOCATOR-354-END]
   async function runDeleteListing() {
     try {
       sayJobStart("Removing your listing from Facebook");
@@ -7817,13 +14182,19 @@
       if (!(await recoverToSellingPage("attempt_start"))) return;
 
       const title = `${car.year || ""} ${car.make || ""} ${car.model || ""}`.trim() || "vehicle";
-      if (!car.price) {
-        // Strict matching needs the price. Without it there is no
-        // safe way to tell this car from a twin — delete nothing.
-        recordStepNote("Delete", "delete_price_unavailable",
-          "no price on the job payload — a strict title+price match is impossible", "");
+      if (!car.price && !car.vin &&
+          !(car.stock_num || car.stock_number) && !listingMemory) {
+        // §4E (v2.1.130, header note 54): a delete is aimed by
+        // identity — the VIN, the stock number, or the
+        // listing-address memory. With none of those on the
+        // payload there is no safe way to tell this car from
+        // a twin — delete nothing. (Before §4E this branch
+        // demanded the price; the price is no longer the
+        // identity, so a price-less job with an anchor runs.)
+        recordStepNote("Delete", "delete_identity_unavailable",
+          "no price, VIN, stock or listing memory on the job payload", "");
         await fail(
-          `Could not verify the exact ${title} listing (no price to match it by) — nothing was deleted.`,
+          `Could not verify the exact ${title} listing (nothing to identify it by) — nothing was deleted.`,
           "listing_not_found");
         return;
       }
@@ -7841,14 +14212,94 @@
       // Search-assist first (v2.1.78, header note 38): the
       // list's own search renders the target card; the settle
       // remains the fallback when search yields nothing.
+      // [DELETE-CHAIN-398-CALL] the delete chain (posted-as
+      // stock, current stock, VIN, title) drives this scan.
       await searchAssistRender(() =>
-        findListingCards().length > 0 || findListingCardsByTitle().length > 0);
-      if (scanSearchPath === "none") await settleSellingList();
-      let cards = findListingCards();
+        findListingCards().length > 0 || findListingCardsByTitle().length > 0,
+        { deleteChain: true });
+      if (scanSearchPath === "none") await settleSellingListPatient354();
+      // [DELETE-PRICE-FREE-389-BEGIN] — the primary
+      // delete match is the identity chain (v2.1.189;
+      // Matthew, 2026-12-04: delete even if the price
+      // is wrong, as long as the VIN and the vehicle
+      // name match): the stock-filtered search render
+      // above, plus the TITLE match. The price is not
+      // compared at any stage of the delete match —
+      // a listing whose price drifted from the job's
+      // price (the $500 gate gap) is still this car.
+      // The queue row names the car (stock <-> VIN,
+      // 1:1 in inventory); listing cards print no
+      // VIN, so the identity here is the stock render
+      // plus the vehicle title. The strict title +
+      // price scan survives as the resolve's
+      // disambiguation pool (below) and in every
+      // other flow, untouched.
+      let cards = findListingCardsByTitle();
       recordStepNote("Delete", "delete_match_scan",
-        `strict matches: ${cards.length} for ${title} @ $${Number(car.price).toLocaleString()} vis:${settleVisibility.state || "unknown"} search:${scanSearchPath} assist:${scanAssistStage} card:${scanCardState}`,
+        `identity matches: ${cards.length} for ${title} (price not compared) vis:${settleVisibility.state || "unknown"} search:${scanSearchPath} assist:${scanAssistStage} card:${scanCardState}`,
         String(cards.length));
+      // [DELETE-PRICE-FREE-389-END]
+      // [DELETE-PRICE-FREE-389-NOTE-BEGIN]
+      // §4E identity resolution (v2.1.130, header note 54),
+      // re-aimed by v2.1.189: the identity pool above is
+      // the primary match now, so the resolve is the
+      // DISAMBIGUATOR. It is called with the strict
+      // title+price pool whenever the identity pool does
+      // not return exactly one card — twins share the
+      // title, or the identity scan found nothing the
+      // strict pool can name. The memory ID names this
+      // VIN's card outright, in whichever pool carries
+      // it, and under the stock-filtered render a unique
+      // title card is this car. A resolved card replaces
+      // the identity set; an unresolved one leaves the
+      // flow untouched — two or more indistinguishable
+      // cards still refuse below rather than guess.
+      // [DELETE-PRICE-FREE-389-NOTE-END]
+      // [MENU-GUARD-388-BEGIN] — which matcher
+      // produced the final card (v2.1.188). The
+      // strict set keeps the strict guard; a
+      // §4E-resolved card carries its pool's guard
+      // and a locator-adopted card the title guard,
+      // into the menu step below — the price,
+      // share and attach flows' own discipline.
+      // (Before .188 the delete menu step always
+      // guarded strict, so a title-only card
+      // counted ZERO strict matches inside itself
+      // and its menu could never open:
+      // menu_button_not_found on live listings,
+      // the 2026-12-04 morning batch.)
+      let menuGuard388 = "title";
+      // [MENU-GUARD-388-END]
+      if (cards.length !== 1) {
+        const resolved = deleteIdentityResolve(findListingCards());
+        if (resolved) {
+          cards = resolved.cards;
+          menuGuard388 = resolved.guard;
+        }
+      }
       if (!cards.length) {
+        // [LOCATOR-354-DELETE-HOOK-BEGIN] — rung 2
+        // (v2.1.154, header note 94): with rung 1 empty,
+        // the fallback locator nominates title+price
+        // candidates and VIN-confirms one before
+        // anything may be concluded. A confirmed card is
+        // adopted into cards[] and the flow below runs
+        // exactly as for a rung-1 match; a named
+        // condition fails safe; a navigating outcome
+        // hands the tab to the locator's read steps.
+        let locatorAdopted354 = false;
+        const loc354 = await deleteLocatorHook354();
+        if (loc354.kind === "navigating") return;
+        if (loc354.kind === "fail") {
+          await fail(loc354.text, loc354.condition);
+          return;
+        }
+        if (loc354.kind === "act") {
+          cards = [loc354.card];
+          locatorAdopted354 = true;
+          menuGuard388 = "locator";
+        }
+        // [LOCATOR-354-DELETE-HOOK-END]
         // GOAL-ACHIEVED (v2.1.7, header note 18): the desired end
         // state of a delete job is "this car is not listed". When
         // the scan genuinely ran — the listings region rendered,
@@ -7873,25 +14324,36 @@
         const rendered = sellingRenderedFromSignals(signals);
         const fired = Object.keys(signals).filter(k => signals[k]);
         recordStepNote("Delete", "delete_zero_match_probe",
-          (`strict:0 title:${titleCards.length} rendered:${rendered} ` +
+          (`identity:0 title:${titleCards.length} rendered:${rendered} ` +
            `signals:${fired.length ? fired.join(",") : "none"}`).slice(0, 200),
           String(titleCards.length));
-        if (!titleCards.length && rendered) {
+        if (!titleCards.length && rendered && !locatorAdopted354) { // [LOCATOR-354-SKIP]
           // DELAYED SECOND LOOK: give a just-published listing
           // time to reach the selling list, then settle + rescan.
           // If the card shows up, fall through and delete it for
           // real; only a second settled zero earns "already gone".
           await sleep(20000);
           await searchAssistRender(() =>
-            findListingCards().length > 0 || findListingCardsByTitle().length > 0);
-          if (scanSearchPath === "none") await settleSellingList();
-          cards = findListingCards();
+            findListingCards().length > 0 || findListingCardsByTitle().length > 0,
+            { deleteChain: true });
+          if (scanSearchPath === "none") await settleSellingListPatient354();
+          cards = findListingCardsByTitle();
           titleCards = findListingCardsByTitle();
           recordStepNote("Delete", "delete_zero_match_second_look",
-            `strict:${cards.length} title:${titleCards.length} after settle + 20s wait search:${scanSearchPath} assist:${scanAssistStage} card:${scanCardState}`,
+            `identity:${cards.length} title:${titleCards.length} after settle + 20s wait search:${scanSearchPath} assist:${scanAssistStage} card:${scanCardState}`,
             String(cards.length));
+          // §4E (v2.1.130, header note 54): a card the second
+          // look surfaces at a moved price is identified the
+          // same way as on the first look.
+          if (cards.length !== 1) {
+            const resolved2 = deleteIdentityResolve(findListingCards());
+            if (resolved2) {
+              cards = resolved2.cards;
+              menuGuard388 = resolved2.guard;
+            }
+          }
         }
-        if (!cards.length && !titleCards.length && rendered) {
+        if (!cards.length && !titleCards.length && rendered && sellingSettle354.settled && locatorComplete354) { // [LOCATOR-354-GATE]
           recordStepNote("Delete", "delete_already_gone",
             `no listing for ${title} on the settled selling page after two looks — ` +
             `the removal goal looks met on this page; fresh-load proof decides`, "0");
@@ -7899,6 +14361,12 @@
           return;
         }
         if (!cards.length) {
+          // [ENV-DEFER-339-HOOK-DELETE-BEGIN]
+          envStarveScanNote339({ vis: settleVisibility.state,
+            sawHidden: settleVisibility.sawHidden,
+            census: countSellingCards(), strict: 0,
+            title: titleCards.length });
+          // [ENV-DEFER-339-HOOK-DELETE-END]
           await fail(
             `Could not find the ${title} listing on your selling page — nothing was deleted. It may already be gone.`,
             settleNotFoundReason());
@@ -7909,7 +14377,7 @@
       }
       if (cards.length > 1) {
         await fail(
-          `Found ${cards.length} listings matching ${title} at that price — deleting nothing rather than risk the wrong car. Delete the right one from Facebook's Your listings page.`,
+          `Found ${cards.length} listings matching ${title} — deleting nothing rather than risk the wrong car. Delete the right one from Facebook's Your listings page.`,
           "listing_ambiguous");
         return;
       }
@@ -7923,10 +14391,19 @@
       try { card.scrollIntoView({ block: "center" }); } catch (e) {}
       await sleep(600);
       await humanPause();
-      const menuBtn = listingMenuButton(card);
+      // [MENU-GUARD-388-CALL-BEGIN]
+      const menuMatcher388 = menuGuard388 === "strict"
+        ? listingTextMatches : listingTitleMatches;
+      recordStepNote("Delete", "delete_menu_guard",
+        `guard:${menuGuard388}`, "");
+      const menuBtn = listingMenuButton(card, menuMatcher388);
+      // [MENU-GUARD-388-CALL-END]
       if (!menuBtn) {
         recordStepNote("Delete", "menu_button_not_found",
           "listingMenuButton returned null for the matched card", "0", card);
+        // [MENU-DEFER-388-HOOK-BUTTON-BEGIN]
+        envStarveMenuNote388("menu_button");
+        // [MENU-DEFER-388-HOOK-BUTTON-END]
         await fail("Found the listing but not its options (⋯) menu — nothing was deleted.",
           "delete_menu_not_found");
         return;
@@ -7963,6 +14440,9 @@
         recordStepNote("Delete", "menu_never_opened",
           "realistic, cdpClick and cdpClickSeq each polled ~3s — no visible menu, no delete item",
           "0", menuBtn);
+        // [MENU-DEFER-388-HOOK-OPEN-BEGIN]
+        envStarveMenuNote388("menu_open");
+        // [MENU-DEFER-388-HOOK-OPEN-END]
         await fail("The listing's menu did not open — nothing was deleted.",
           "delete_menu_not_found");
         return;
@@ -8208,11 +14688,26 @@
         `strict matches: ${cards.length} (live ${scan.live.length}, shells ${scan.shells.length}) for ${title} @ $${Number(car.price || 0).toLocaleString()}`,
         String(cards.length));
       if (scan.live.length) {
+        // Listing-ID harvest (2.91 build, Design A): this
+        // card was strictly matched to the car just posted —
+        // its own item link teaches the memory the listing
+        // ID for every later price update / video attach.
+        const confirmId325 = noteListingIdFromCard(scan.live[0]);
         recordStepNote("Verify", "posted_verified_on_selling_page",
           `${title} found live on the Selling page after Publish`,
           String(scan.live.length));
         say("Listing confirmed live ✓", "#15803d");
-        await report("AUTOLAUNCH_JOB_POSTED", { listingUrl: window.location.href });
+        // Confirmation harvest (v2.1.125, background
+        // note 76): the matched card's own id rides
+        // the posted message as the finish's
+        // authoritative listingId — the chain seeds
+        // from THIS post's confirmation, never from
+        // the memory. No item link on the card: no
+        // id is sent, and no other source is
+        // substituted.
+        await report("AUTOLAUNCH_JOB_POSTED",
+          Object.assign({ listingUrl: window.location.href },
+            confirmId325 ? { listingId: confirmId325 } : {}));
         return;
       }
       if (scan.shells.length) {
@@ -8260,7 +14755,1753 @@
     }
   }
 
+  // [ORPHAN-VERIFY-304-BEGIN]
+  // Orphan recovery for update_price / delete (v2.1.104,
+  // header note 57): until this build the pre-fail
+  // Selling-page verification covered orphaned POSTS only —
+  // an orphaned price update or delete failed blind
+  // (job_orphaned) even when Facebook had already taken
+  // the change. The worker now arms the same recovery for
+  // those two actions, and the verdict here is a fresh
+  // settled scan of the Selling page, run with the same
+  // machinery the live flows verify with: for a price
+  // update, the strike-aware FROM/TO census of the grid
+  // verify (plan from priceUpdatePlan); for a delete, the
+  // fresh-proof census (identity-grade strict card
+  // only since v2.1.181 — a title-only card is a
+  // twin, never presence; the .167 standard).
+  // Verified -> the ordinary completion report, and the
+  // worker's bookkeeping settles the row (the price stamp
+  // advances ONLY on that report, exactly as for a post).
+  // Anything else -> the orphan failure stands
+  // (job_orphaned) with the scan's evidence in the step
+  // notes. This function VERIFIES; it never re-drives the
+  // edit or the delete.
+  async function runOrphanVerify() {
+    const isUpdate = jobAction === "update_price";
+    try {
+      // Routed here from any page the job's tab sits on; the
+      // scan itself only ever runs on the Selling page.
+      if (!/facebook\.com\/marketplace\/you\/(selling|dashboard)/.test(window.location.href)) {
+        try { window.location.href = SELLING_PAGE_URL; } catch (e) { /* no-op */ }
+        return;
+      }
+      sayJobStart(isUpdate
+        ? "Confirming the interrupted price update"
+        : "Confirming the interrupted removal");
+      await sleep(3000); // let the selling page render
+
+      const pageText = (document.body.innerText || "").toLowerCase();
+      if (window.location.href.includes("/login") ||
+          pageText.includes("checkpoint") ||
+          pageText.includes("confirm your identity") ||
+          pageText.includes("log in to facebook")) {
+        recordStepNote("Verify", "orphan_recovery_scan_inconclusive",
+          "facebook checkpoint during the orphan recovery scan",
+          "facebook_checkpoint");
+        await fail(
+          "An earlier run was interrupted and Facebook is asking for login or an identity check — marked failed (job_orphaned).",
+          "job_orphaned");
+        return;
+      }
+
+      if (isUpdate) {
+        const uplan = priceUpdatePlan(job);
+        if (!uplan.ok) {
+          recordStepNote("Verify", "orphan_recovery_scan_inconclusive",
+            "price plan unusable: " + uplan.reason, uplan.reason);
+          await fail(
+            "An earlier price update was interrupted and its target price could not be read — marked failed (job_orphaned).",
+            "job_orphaned");
+          return;
+        }
+        // The strike-aware census, mirrored from the grid
+        // verify (runUpdatePriceVerifyBody): a price DROP
+        // keeps the old price on the card struck through
+        // forever, so the FROM count only counts cards
+        // whose old price appears in NON-struck text.
+        const cardTextSansStrike = el => {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          let out = "";
+          let n;
+          while ((n = walker.nextNode())) {
+            let struck = false;
+            let p = n.parentElement;
+            while (p) {
+              try {
+                const cs = window.getComputedStyle(p);
+                if (cs && /line-through/.test(
+                  (cs.textDecorationLine || "") + " " + (cs.textDecoration || ""))) {
+                  struck = true;
+                }
+              } catch (e) { /* style read is best-effort */ }
+              if (struck || p === el) break;
+              p = p.parentElement;
+            }
+            if (!struck) out += (n.nodeValue || "") + " ";
+          }
+          return out;
+        };
+        const scan = () => ({
+          atNew: listingCardsIn(null, t => listingTextMatches(t, uplan.toCar)).length,
+          atOld: listingCardsIn(null, t => listingTextMatches(t, uplan.fromCar))
+            .filter(c => listingTextMatches(cardTextSansStrike(c), uplan.fromCar)).length
+        });
+        // Search-assist first, exactly like the grid
+        // verify; the settle is the fallback.
+        await searchAssistRender(() => {
+          const s0 = scan();
+          return s0.atNew > 0 || s0.atOld > 0;
+        });
+        if (scanSearchPath === "none") await settleSellingList();
+        if (!countSellingCards()) {
+          await fail(
+            "An earlier price update was interrupted and the Selling page never finished loading — marked failed.",
+            settleNotFoundReason());
+          return;
+        }
+        let s = scan();
+        recordStepNote("Verify", "orphan_price_verify_scan",
+          `new:${s.atNew} old:${s.atOld} cards:${countSellingCards()} search:${scanSearchPath}`,
+          "");
+        if (s.atOld > 0 && s.atNew <= 1) {
+          // Facebook can lag the card paint after an edit;
+          // one patient re-look, like the grid verify.
+          await sleep(15000);
+          await settleSellingList();
+          s = scan();
+          recordStepNote("Verify", "orphan_price_verify_rescan",
+            `new:${s.atNew} old:${s.atOld}`, "");
+        }
+        if (s.atNew === 1 && s.atOld === 0) {
+          recordStepNote("Verify", "orphan_price_update_verified",
+            uplan.fromPrice + " -> " + uplan.toPrice);
+          say("Price change confirmed on Facebook ✓", "#15803d");
+          await report("AUTOLAUNCH_JOB_PRICE_UPDATED", {});
+          return;
+        }
+        recordStepNote("Verify", "orphan_price_update_not_verified",
+          `new:${s.atNew} old:${s.atOld}`, "");
+        await fail(
+          "An earlier price update was interrupted and the new price is not on the listing — marked failed (job_orphaned).",
+          "job_orphaned");
+        return;
+      }
+
+      // Delete: the fresh-proof census (runDeleteProof's
+      // own): search-assist, settle, strict card with the
+      // Design-B title fallback.
+      await searchAssistRender(() =>
+        findListingCards().length > 0 || findListingCardsByTitle().length > 0,
+        { deleteChain: true });
+      if (scanSearchPath === "none") await settleSellingList();
+      const strict = findListingCards();
+      const titleOnly = strict.length ? [] : findListingCardsByTitle();
+      recordStepNote("Verify", "orphan_delete_verify_scan",
+        `strict:${strict.length} title:${titleOnly.length} search:${scanSearchPath} card:${scanCardState}`,
+        String(strict.length));
+      // Verdict (v2.1.181): the .167 standard, held by
+      // the same pure decider as the delayed delete
+      // proof ([PURE-DELETE-367]) at its final-check
+      // row — "still listed" may only be declared on
+      // an identity-grade (strict title + exact price)
+      // card. This branch used to count a title-only
+      // card as presence — strict card, title fallback:
+      // the PT10534 bug transplanted — a delete that
+      // DID complete could never verify while a
+      // same-title twin stayed listed, and the orphan
+      // failure stood over a removal Facebook had
+      // already taken. A title-only remainder here is
+      // a twin: the removal is confirmed below, with
+      // the twin named in the notes.
+      const orphanVerdict381 = delayedProofVerdict367(
+        strict.length, titleOnly.length, 2);
+      if (orphanVerdict381 === "present") {
+        // Still listed: the removal provably did not
+        // complete. (No second attempt — recovery verifies;
+        // it does not re-drive the action.)
+        await fail(
+          "An earlier removal was interrupted and the listing is still live on the Selling page — marked failed (job_orphaned).",
+          "job_orphaned");
+        return;
+      }
+      if (orphanVerdict381 === "twin") {
+        recordStepNote("Verify", "orphan_delete_verify_twin",
+          `identity scan clean; title-only twin remains (strict:0 title:${titleOnly.length}) — the removal itself is confirmed`,
+          "0");
+      }
+      if (!sellingPageRendered()) {
+        await fail(
+          "An earlier removal was interrupted and the Selling page never finished loading, so the removal could not be confirmed — marked failed.",
+          settleNotFoundReason());
+        return;
+      }
+      await cdpDetach();
+      say("Listing already gone on Facebook ✓", "#15803d");
+      await report("AUTOLAUNCH_JOB_DELETED", {});
+    } catch (err) {
+      console.error("[AutoLaunch] orphan verify error:", err);
+      await fail(
+        "Unexpected error while verifying an interrupted run: " +
+          (err && err.message ? err.message : "unknown"),
+        "job_orphaned");
+    }
+  }
+  // [ORPHAN-VERIFY-304-END]
+
+  // [RECONCILE-YIELD-339-BEGIN] — sweep card-yield
+  // instrumentation (v2.1.139, header note 89).
+  // [PURE-RECONCILE-YIELD-339-BEGIN] — extracted and
+  // unit-exercised by the test harness; keep free of
+  // DOM/chrome references. The yield ruling for one
+  // rendered card (v2.1.139, header note 89): why the
+  // sweep's harvest could not take a listing ID from
+  // it. The 337 collector counted every such card as
+  // one undifferentiated "unidentified" — on the
+  // 2026-11-16 visible-tab run the census grew to 25
+  // while ids and anchors read 0 on every check, and
+  // the tally could not say whether the cards were
+  // never located, located without an item anchor, or
+  // anchored with an unparseable href. The three
+  // causes have three different fixes, so they are
+  // counted apart from here on. (Clean alignment with
+  // the delete/price scans was not possible: those
+  // flows identify cards by TEXT matching and use the
+  // item anchor only as a best-effort memory address —
+  // the sweep has no target car to match text against,
+  // so the anchor is its only road to an ID. What the
+  // sweep can do is say, per card, exactly where that
+  // road ended.)
+  function reconcileCardYield339(f) {
+    const o = f || {};
+    if (o.idParsed) return "ok";
+    if (!o.cardFound) {
+      return "card_not_found:" + String(o.climbExit || "unknown");
+    }
+    if (!o.anchorFound) return "no_anchor";
+    return "bad_href";
+  }
+  // [PURE-RECONCILE-YIELD-339-END]
+  // The climb probe (note 89): reconcileCardFromButton337
+  // reports only node-or-null, so when it returns null
+  // this probe re-walks the same climb (same DOM, same
+  // rules, synchronous — the same exit) purely to NAME
+  // the exit: no_parent / too_big / two_buttons /
+  // no_price. Diagnostic only; it locates nothing the
+  // harvest uses.
+  function reconcileCardClimbProbe339(btn) {
+    let node = btn;
+    for (let depth = 0; depth < 8 && node; depth++) {
+      node = node.parentElement;
+      if (!node) return "no_parent";
+      const text = node.textContent || "";
+      if (text.length > 1500) return "too_big";
+      const inner = Array.from(node.querySelectorAll('[role="button"], button'))
+        .filter(x => /^\s*mark as (sold|available)\b/i.test(x.textContent || ""));
+      if (inner.length > 1) return "two_buttons";
+      if (inner.length === 1 && /\$/.test(text)) return "found";
+    }
+    return "no_price";
+  }
+  // The run's yield tally, reset at the top of every
+  // harvest pass (so it describes the final pass, the
+  // same page state the unidentified count describes):
+  // counts by reason, plus the face (title/price) of
+  // the first few cards that yielded no ID — an
+  // unidentified card the report can at least describe.
+  let reconcileYieldState339 = null;
+  function reconcileYieldReset339() {
+    reconcileYieldState339 = { byReason: {}, faces: [] };
+  }
+  function reconcileYieldTally339(reason, face) {
+    if (!reconcileYieldState339) reconcileYieldReset339();
+    const t = reconcileYieldState339;
+    t.byReason[reason] = (t.byReason[reason] || 0) + 1;
+    if (face && t.faces.length < 3) {
+      t.faces.push({
+        title: face.title || "",
+        price: face.price != null ? face.price : null
+      });
+    }
+  }
+  function reconcileYieldSummary339() {
+    const t = reconcileYieldState339;
+    if (!t) return null;
+    const reasons = Object.keys(t.byReason).sort();
+    const unidentified = reasons.reduce(
+      (n, k) => n + (k === "ok" ? 0 : t.byReason[k]), 0);
+    let summary = reasons.map(k => k + ":" + t.byReason[k]).join(" ");
+    if (t.faces.length) {
+      summary += " — unseen: " + t.faces.map(f =>
+        (f.title ? "\"" + f.title.slice(0, 40) + "\"" : "(untitled)") +
+        (f.price != null ? " $" + f.price : "")).join("; ");
+    }
+    return {
+      unidentified, byReason: t.byReason, faces: t.faces,
+      summary: summary.slice(0, 260)
+    };
+  }
+  // [RECONCILE-YIELD-339-END]
+  // [RECONCILE-336-BEGIN] — reconciliation sweep content
+  // side (v2.1.136, header note 86). REPORT-ONLY: this
+  // block scrolls the Selling page, opens listings in
+  // this job tab, and reads text. It never clicks a
+  // control, never submits a form, never edits anything —
+  // its only writes are its own scan state in extension
+  // storage and the single result message to the worker,
+  // which owns every database write. Self-contained on
+  // purpose: the sweep entry sits above the shared
+  // helpers' initialization, so nothing here references a
+  // const declared elsewhere in this file.
+  //
+  // Note 87 (v2.1.137) — the first desk run's fix round.
+  // That run settled in seconds on a page whose list had
+  // not rendered and filed 215 phantoms from zero cards:
+  // the note-86 collector counted only item anchors and
+  // let three unchanged counts declare a settle, so an
+  // unrendered page read as an empty one. The collector
+  // below is rebuilt on the listing flows' proven
+  // discipline (this same file: the note 18/19b rendered
+  // gate, the note 36 visibility sampling, the v2.1.75
+  // bottom-chase): positive Selling chrome signals
+  // before any zero is believed, the per-card "Mark as
+  // sold" census as the settle signal, stepped scroll
+  // rounds with a bottom dwell, cards enumerated from
+  // that census with the item anchor harvested from
+  // inside the card (harvest (a)'s shape), and a pure
+  // settle reducer that can never settle on an unproven
+  // zero. Every run also reports what the scan actually
+  // saw — final URL, title, per-check ids/census/
+  // anchors, the chrome signals that fired, tab
+  // visibility, login suspicion — and the worker files
+  // it in the run note, so a bad run diagnoses itself.
+  function sleep336(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+  // [PURE-RECONCILE-EXTRACT-336-BEGIN] — extracted and
+  // unit-exercised by the test harness; keep free of
+  // DOM/chrome references. The identity a listing's own
+  // description text carries: the first VIN-shaped token
+  // and the first "Stock #:" value — the same shapes the
+  // §4E identity gate (listingIdentityInText) trusts,
+  // read from the description block the sweep scopes to.
+  function reconcileIdentityFromText336(text) {
+    const t = String(text == null ? "" : text).toUpperCase();
+    const vinMatch = t.match(/\b[A-HJ-NPR-Z0-9]{17}\b/);
+    let stock = null;
+    const sm = /STOCK\s*#?\s*:?\s*([A-Z0-9][A-Z0-9\-]{1,})/.exec(t);
+    if (sm) stock = sm[1];
+    return { vin: vinMatch ? vinMatch[0] : null, stock };
+  }
+  // [PURE-RECONCILE-EXTRACT-336-END]
+
+  function reconcileMoney336(text) {
+    const m = String(text || "").match(/\$\s*([0-9][0-9,]*)/);
+    if (!m) return null;
+    const n = Number(m[1].replace(/,/g, ""));
+    return isFinite(n) && n > 0 ? n : null;
+  }
+
+  function reconcileListingId336(href) {
+    const m = String(href || "").match(/\/marketplace\/item\/(\d+)/);
+    return m ? m[1] : null;
+  }
+
+  // The description's own text: from the "Seller's
+  // description" heading onward (the block AutoLaunch's
+  // VIN / Stock lines live in), or the page's head when
+  // the heading never renders.
+  function reconcileScopeText336(fullText) {
+    const t = String(fullText || "");
+    const idx = t.search(/seller'?s description/i);
+    if (idx >= 0) return t.slice(idx, idx + 15000);
+    return t.slice(0, 30000);
+  }
+
+  // A Selling-page card's face: climb from the item
+  // anchor to the first ancestor whose text carries a
+  // price and still reads like a card — its first line
+  // is the title, its first $ figure the shown price.
+  function reconcileCardMeta336(anchor) {
+    let node = anchor;
+    for (let depth = 0; depth < 7 && node; depth++) {
+      const text = (node.textContent || "").trim();
+      if (text && text.length <= 800 && /\$/.test(text)) {
+        const lines = text.split(/\n+/).map(s => s.trim()).filter(Boolean);
+        return {
+          title: lines.length ? lines[0].slice(0, 120) : "",
+          price: reconcileMoney336(text)
+        };
+      }
+      node = node.parentElement;
+    }
+    return { title: "", price: null };
+  }
+
+  // [PURE-RECONCILE-SETTLE-337-BEGIN] — extracted and
+  // unit-exercised by the test harness; keep free of
+  // DOM/chrome references. The settle reducer (v2.1.137,
+  // note 87): one step per scan check, fed the check's
+  // {rendered, emptyProven, login, ids, census}. A check
+  // settles the scan only when the page has PROVEN
+  // itself rendered (chrome signals) and the growth key
+  // (ids|census) then holds across 3 consecutive
+  // unchanged checks. A zero key settles ONLY on a
+  // proven-empty page (the empty-state signals) — an
+  // unproven zero never settles, however long it sits
+  // there; the caller's bound ends the scan incomplete
+  // instead. A login-shaped page is terminal at once.
+  function reconcileSettleStep337(state, sample) {
+    const prev = state || {};
+    const smp = sample || {};
+    const s = {
+      checks: (Number(prev.checks) || 0) + 1,
+      stable: 0,
+      lastKey: prev.lastKey != null ? prev.lastKey : null,
+      settled: false,
+      reason: "",
+      terminal: false
+    };
+    if (smp.login) { s.reason = "login"; s.terminal = true; return s; }
+    if (!smp.rendered) { s.reason = "unrendered"; return s; }
+    const ids = Number(smp.ids) || 0;
+    const census = Number(smp.census) || 0;
+    const key = ids + "|" + census;
+    if (key === s.lastKey) s.stable = (Number(prev.stable) || 0) + 1;
+    else { s.stable = 0; s.lastKey = key; }
+    const zero = ids === 0 && census === 0;
+    if (zero && !smp.emptyProven) { s.reason = "zero-unproven"; return s; }
+    if (s.stable >= 3) {
+      s.settled = true;
+      s.reason = zero ? "empty-proven" : "stable";
+      return s;
+    }
+    s.reason = zero ? "empty-stabilizing" : "stabilizing";
+    return s;
+  }
+  // [PURE-RECONCILE-SETTLE-337-END]
+
+  // The listing flows' visibility test (isVisibleEl),
+  // mirrored for this block's self-containment.
+  function reconcileVisible337(el) {
+    if (!el) return false;
+    if (el.offsetParent !== null) return true;
+    if (typeof el.getClientRects === "function" && el.getClientRects().length) return true;
+    return false;
+  }
+
+  // The proven card census (countSellingCards, mirrored):
+  // one "Mark as sold / available" button per rendered
+  // listing card — the count the listing flows settle by.
+  function reconcileCardButtons337() {
+    return Array.from(document.querySelectorAll('[role="button"], button'))
+      .filter(b => reconcileVisible337(b) &&
+        /^\s*mark as (sold|available)\b/i.test(b.textContent || ""));
+  }
+
+  // One scan check's raw observation (note 87): where
+  // the tab is, what the page calls itself, whether it
+  // looks like a login/checkpoint wall, the Selling
+  // chrome signals (sellingChromeSignals' set, mirrored)
+  // that prove the page rendered, the empty-state
+  // signals that prove an empty page, the card census,
+  // the raw item-anchor count, and tab visibility.
+  function reconcileScanSample337() {
+    const url = window.location.href;
+    const text = ((document.body && document.body.innerText) || "")
+      .toLowerCase().replace(/[’‘]/g, "'");
+    const inputs = Array.from(document.querySelectorAll("input"));
+    const signals = {
+      yourListings: text.includes("your listings"),
+      sellerDashboard: text.includes("seller dashboard"),
+      yourPayouts: text.includes("your payouts"),
+      createNewListing: text.includes("create new listing"),
+      listingsSearch: inputs.some(i =>
+        String((typeof i.getAttribute === "function" && i.getAttribute("placeholder")) || "")
+          .toLowerCase().includes("listings")),
+      emptyStartSelling: text.includes("when you start selling"),
+      emptyWillAppear: text.includes("your listings will appear here"),
+      emptyDontHave: text.includes("you don't have any listings"),
+      emptyNoListingsYet: text.includes("no listings yet")
+    };
+    const rendered = Object.keys(signals).some(k => signals[k]);
+    const emptyProven = signals.emptyStartSelling || signals.emptyWillAppear ||
+      signals.emptyDontHave || signals.emptyNoListingsYet;
+    const login = /\/login/.test(url) ||
+      text.includes("log in to facebook") ||
+      text.includes("checkpoint") ||
+      text.includes("confirm your identity");
+    let vis = null;
+    try { vis = document.visibilityState || null; } catch (e) {}
+    return {
+      url, title: document.title || "", login, signals, rendered,
+      emptyProven,
+      census: reconcileCardButtons337().length,
+      anchors: document.querySelectorAll('a[href*="/marketplace/item/"]').length,
+      vis
+    };
+  }
+
+  // The card a census button belongs to: the first
+  // ancestor (the listing flows' 1500-char card cap)
+  // whose subtree holds exactly that one census button
+  // and a price — climbing past the card reaches a
+  // wrapper holding a second card's button, which ends
+  // the climb unproven rather than misfiling a wrapper.
+  function reconcileCardFromButton337(btn) {
+    let node = btn;
+    for (let depth = 0; depth < 8 && node; depth++) {
+      node = node.parentElement;
+      if (!node) return null;
+      const text = node.textContent || "";
+      if (text.length > 1500) return null;
+      const inner = Array.from(node.querySelectorAll('[role="button"], button'))
+        .filter(x => /^\s*mark as (sold|available)\b/i.test(x.textContent || ""));
+      if (inner.length > 1) return null;
+      if (inner.length === 1 && /\$/.test(text)) return node;
+    }
+    return null;
+  }
+
+  // Harvest every card the page currently renders into
+  // `seen` (listingId -> card). Two passes, both proven
+  // shapes: the raw item anchors (note 86's pass, kept),
+  // then the census pass — each card located by its own
+  // "Mark as sold" button, its listing ID harvested
+  // from the item anchor INSIDE the card (harvest (a)).
+  // A rendered card that yields no ID either way is
+  // counted unidentified: it is a listing the sweep can
+  // see but cannot open, so it rides the report as an
+  // unread orphan and the run stays incomplete.
+  function reconcileHarvestCards337(seen) {
+    // [RECONCILE-YIELD-339-HARVEST-0-BEGIN]
+    reconcileYieldReset339();
+    // [RECONCILE-YIELD-339-HARVEST-0-END]
+    document.querySelectorAll('a[href*="/marketplace/item/"]').forEach(a => {
+      const id = reconcileListingId336(
+        (typeof a.getAttribute === "function" && a.getAttribute("href")) || a.href || "");
+      if (id && !seen.has(id)) {
+        const meta = reconcileCardMeta336(a);
+        seen.set(id, { listingId: id, title: meta.title, price: meta.price });
+      }
+    });
+    let unidentified = 0;
+    for (const b of reconcileCardButtons337()) {
+      const cardEl = reconcileCardFromButton337(b);
+      // [RECONCILE-YIELD-339-HARVEST-1-BEGIN]
+      if (!cardEl) {
+        reconcileYieldTally339(reconcileCardYield339({
+          cardFound: false,
+          climbExit: reconcileCardClimbProbe339(b)
+        }), null);
+      }
+      // [RECONCILE-YIELD-339-HARVEST-1-END]
+      if (!cardEl) { unidentified++; continue; }
+      const a = cardEl.querySelector('a[href*="/marketplace/item/"]');
+      const id = a ? reconcileListingId336(
+        (typeof a.getAttribute === "function" && a.getAttribute("href")) || a.href || "") : null;
+      // [RECONCILE-YIELD-339-HARVEST-2-BEGIN]
+      if (!id) {
+        const faceText339 = (cardEl.textContent || "").trim();
+        const faceLines339 = faceText339.split(/\n+/).map(s => s.trim()).filter(Boolean);
+        reconcileYieldTally339(reconcileCardYield339({
+          cardFound: true, anchorFound: !!a, idParsed: false
+        }), { title: faceLines339.length ? faceLines339[0].slice(0, 120) : "",
+              price: reconcileMoney336(faceText339) });
+      } else {
+        reconcileYieldTally339("ok", null);
+      }
+      // [RECONCILE-YIELD-339-HARVEST-2-END]
+      if (!id) { unidentified++; continue; }
+      if (!seen.has(id)) {
+        const text = (cardEl.textContent || "").trim();
+        const lines = text.split(/\n+/).map(s => s.trim()).filter(Boolean);
+        seen.set(id, {
+          listingId: id,
+          title: lines.length ? lines[0].slice(0, 120) : "",
+          price: reconcileMoney336(text)
+        });
+      }
+    }
+    return { unidentified };
+  }
+
+  // Scroll-settle (note 87, replacing note 86's): the
+  // listing flows' settle shape — stepped scrolls
+  // through the page height with a dwell at the true
+  // bottom each round, the census harvested as it
+  // renders, stability ruled by the pure reducer above.
+  // Bounded at 110 checks (~3 minutes); a scan that
+  // never settles files its phantoms as unconfirmed, by
+  // the run note the worker writes. The returned diag is
+  // the scan's own flight recorder (note 87).
+  async function reconcileCollectCards337() {
+    const seen = new Map();
+    const trace = [];
+    let settle = null;
+    let unidentified = 0;
+    let lastSample = null;
+    let sawHidden = false;
+    for (let i = 0; i < 110; i++) {
+      const sample = reconcileScanSample337();
+      lastSample = sample;
+      if (sample.vis === "hidden") sawHidden = true;
+      if (sample.login) {
+        trace.push(seen.size + "/" + sample.census + "/" + sample.anchors);
+        settle = reconcileSettleStep337(settle, sample);
+        break;
+      }
+      unidentified = reconcileHarvestCards337(seen).unidentified;
+      trace.push(seen.size + "/" + sample.census + "/" + sample.anchors);
+      settle = reconcileSettleStep337(settle, {
+        rendered: sample.rendered, emptyProven: sample.emptyProven,
+        login: false, ids: seen.size, census: sample.census
+      });
+      if (settle.settled) break;
+      try {
+        const H = Math.max(
+          document.body ? document.body.scrollHeight : 0,
+          document.documentElement ? document.documentElement.scrollHeight : 0);
+        const steps = Math.max(2, Math.min(10, Math.ceil(H / 1100) + 1));
+        window.scrollTo(0, Math.floor((H * (i % steps)) / Math.max(1, steps - 1)));
+      } catch (e) {}
+      await sleep336(450);
+      try {
+        window.scrollTo(0, document.body ? document.body.scrollHeight : 0);
+      } catch (e) {}
+      await sleep336(1000);
+    }
+    unidentified = reconcileHarvestCards337(seen).unidentified;
+    const s = lastSample || {};
+    return {
+      cards: Array.from(seen.values()),
+      settled: !!(settle && settle.settled),
+      unidentified,
+      emptyProven: s.emptyProven === true,
+      diag: {
+        url: s.url || "",
+        title: s.title || "",
+        login: s.login === true,
+        rendered: s.rendered === true,
+        signals: s.signals || {},
+        vis: s.vis || null,
+        sawHidden,
+        checks: settle ? settle.checks : 0,
+        settleReason: settle ? settle.reason : "no-checks",
+        trace: trace.slice(-14)
+      }
+    };
+  }
+
+  // One listing page's read: poll until the description
+  // yields an identity, or its scoped text stops growing
+  // with the section rendered (a foreign listing — read,
+  // simply not one of ours), or the 15s budget ends
+  // unread. readOk separates "read, no identity" from
+  // "never read" — the decider trusts only the former.
+  async function reconcileReadListing336() {
+    const deadline = Date.now() + 15000;
+    let lastLen = -1;
+    while (Date.now() < deadline) {
+      const bodyText = (document.body && document.body.innerText) || "";
+      const scoped = reconcileScopeText336(bodyText);
+      const id = reconcileIdentityFromText336(scoped);
+      if (id.vin || id.stock) return { vin: id.vin, stock: id.stock, readOk: true };
+      if (/seller'?s description/i.test(bodyText) &&
+          scoped.length === lastLen && scoped.length > 80) {
+        return { vin: null, stock: null, readOk: true };
+      }
+      lastLen = scoped.length;
+      await sleep336(600);
+    }
+    return { vin: null, stock: null, readOk: false };
+  }
+
+  // [PURE-VERIFY-OUTCOME-342-BEGIN]
+  // The verify outcome (v2.1.142, header note 92): a
+  // pure ruling on the verify runner's reads. A
+  // VIN-confirmed listing IS the car's listing
+  // (identity_ok); its video and price ride along. A
+  // settled Selling page whose title candidates all
+  // VIN-missed (or never appeared) is an honest
+  // absence — the collector's settle is the patient
+  // standard, so one pass suffices. Anything less
+  // (unsettled page, unread listing) composes NO
+  // verdict: the runner reports an error instead, and
+  // the repair stays unverified rather than guessed.
+  function decideVerifyOutcome342(obs) {
+    const o = obs || {};
+    if (o.found === true) {
+      return {
+        identity_ok: true,
+        listing_present: true,
+        video_present: o.videoVerdict === "video",
+        live_price: (typeof o.livePrice === "number" && isFinite(o.livePrice)) ? o.livePrice : null
+      };
+    }
+    if (o.settledAbsence === true) {
+      return {
+        identity_ok: false,
+        listing_present: false,
+        video_present: false,
+        live_price: null
+      };
+    }
+    return null;
+  }
+  // [PURE-VERIFY-OUTCOME-342-END]
+
+  // [VERIFY-COLLECT-343-BEGIN]
+  // Luna's own Selling-page collector (v2.1.144):
+  // the verify runner cannot use the sweep's 337
+  // collector — its harvest path assigns a state
+  // variable declared far below the verify hook, and
+  // that declaration never evaluates on the verify
+  // path, so every call died on a TDZ ReferenceError
+  // (proven live 2026-11-17 on helper 2.1.143:
+  // "Cannot access 'reconcileYieldState339' before
+  // initialization"). This collector is
+  // self-contained: it samples the page with the
+  // pure 337 scan sample, harvests listing IDs
+  // straight from the item anchors, reads each
+  // card's price with the pure 336 money parser,
+  // and settles with the pure 337 settle step — the
+  // same patient standard, none of the shared
+  // mutable state. Read-only, like everything in
+  // the verify path.
+  async function verifyCollectCards343() {
+    const seen = new Map();
+    let settle = null;
+    let lastSample = null;
+    for (let i = 0; i < 80; i++) {
+      const sample = reconcileScanSample337();
+      lastSample = sample;
+      if (sample.login) {
+        settle = reconcileSettleStep337(settle, sample);
+        break;
+      }
+      const anchors = document.querySelectorAll('a[href*="/marketplace/item/"]');
+      for (const a of Array.from(anchors)) {
+        const id = reconcileListingId336(a && a.href);
+        if (!id || seen.has(id)) continue;
+        let node = a;
+        let text = "";
+        for (let depth = 0; depth < 8 && node; depth++) {
+          node = node.parentElement;
+          if (!node) break;
+          const t = node.textContent || "";
+          if (t.length > 1500) break;
+          if (/\$/.test(t)) { text = t; break; }
+        }
+        if (!text) continue;
+        seen.set(id, {
+          listingId: id,
+          title: text.replace(/\s+/g, " ").trim().slice(0, 300),
+          price: reconcileMoney336(text)
+        });
+      }
+      settle = reconcileSettleStep337(settle, {
+        rendered: sample.rendered, emptyProven: sample.emptyProven,
+        login: false, ids: seen.size, census: sample.census
+      });
+      if (settle.settled) break;
+      try {
+        const H = Math.max(
+          document.body ? document.body.scrollHeight : 0,
+          document.documentElement ? document.documentElement.scrollHeight : 0);
+        const steps = Math.max(2, Math.min(10, Math.ceil(H / 1100) + 1));
+        window.scrollTo(0, Math.floor((H * (i % steps)) / Math.max(1, steps - 1)));
+      } catch (e) {}
+      await sleep336(450);
+      try {
+        window.scrollTo(0, document.body ? document.body.scrollHeight : 0);
+      } catch (e) {}
+      await sleep336(1000);
+    }
+    const s = lastSample || {};
+    return {
+      cards: Array.from(seen.values()),
+      settled: !!(settle && settle.settled),
+      unidentified: 0,
+      emptyProven: s.emptyProven === true,
+      diag: { login: s.login === true }
+    };
+  }
+  // [VERIFY-COLLECT-343-END]
+
+  // [VERIFY-ADDR-345-BEGIN]
+  // The direct read's live price (v2.1.145, note
+  // 93): an address-first candidate carries no
+  // Selling-page card, so its price must come from
+  // the listing page itself. The price renders in
+  // the page's head — title, price, location — well
+  // before the "Seller's description" scope the
+  // identity reader uses (that scope starts past
+  // the price), so the first money amount in the
+  // first 2500 chars of body text is the listing's
+  // own price, read with the pure 336 money parser.
+  // Similar-listing prices live far below the fold
+  // of the description and never reach the head.
+  function verifyPagePrice345(pageText) {
+    return reconcileMoney336(String(pageText || "").slice(0, 2500));
+  }
+  // [VERIFY-ADDR-345-END]
+  // The verify runner (v2.1.142, note 92): Luna
+  // Repairs' read-only ground-truth read. State rides
+  // extension storage (verify_listing_state) across
+  // the tab's navigations: Selling page (collect the
+  // census, pick title-matching candidates) -> each
+  // candidate listing in turn (VIN-confirm it, read
+  // its video) -> one result message. It never clicks
+  // a control, never edits, never deletes; the worst
+  // it can do is report no verdict. A 6-minute
+  // deadline bounds the whole run.
+  async function runVerifyListing342(job) {
+    const VKEY = "verify_listing_state";
+    const SELLING_URL = "https://www.facebook.com/marketplace/you/selling";
+    const DEADLINE_MS = 6 * 60 * 1000;
+    const sendResult = payload => new Promise(resolve => {
+      try {
+        chrome.runtime.sendMessage(Object.assign(
+          { type: "AUTOLAUNCH_VERIFY_RESULT", queueId: job.queueId },
+          payload || {}), () => { void chrome.runtime.lastError; resolve(); });
+      } catch (e) { resolve(); }
+    });
+    const finishWith = async payload => {
+      try { await chrome.storage.local.remove([VKEY]); } catch (e) {}
+      await sendResult(payload);
+    };
+    // [VERIFY-ADDR-345-BEGIN]
+    // Address-first fallback (v2.1.145): the stored
+    // address proved stale — the page at that ID is
+    // a different car, carries no identity, never
+    // renders, or bounces away. Clear the read-phase
+    // state and let the find phase's scan rule,
+    // exactly as .144: only a scan miss may conclude
+    // the listing is absent.
+    const addrFallback345 = async st => {
+      st.phase = "find";
+      st.candidates = [];
+      st.idx = 0;
+      await chrome.storage.local.set({ [VKEY]: st });
+      window.location.href = SELLING_URL;
+    };
+    // [VERIFY-ADDR-345-END]
+    try {
+      const got = await chrome.storage.local.get([VKEY]);
+      let state = (got[VKEY] && got[VKEY].queueId === job.queueId) ? got[VKEY] : null;
+      if (!state) {
+        state = { queueId: job.queueId, phase: "find", idx: 0,
+          candidates: [], startedAt: Date.now(), bounces: 0 };
+        // [VERIFY-ADDR-345-BEGIN]
+        // Address-first seed (v2.1.145): the launch
+        // remembered a listing ID for this VIN and
+        // opened the tab on it, so the run starts in
+        // the read phase aimed at that one candidate
+        // (marked direct, no card price — its price
+        // is read off the page). Any direct failure
+        // falls back to the find phase (addrFallback345).
+        if (job.listingId) {
+          state.phase = "read";
+          state.candidates = [{ listingId: String(job.listingId),
+            price: null, direct: true }];
+        }
+        // [VERIFY-ADDR-345-END]
+        await chrome.storage.local.set({ [VKEY]: state });
+      }
+      if (Date.now() - state.startedAt > DEADLINE_MS) {
+        await finishWith({ ok: false, error: "deadline" });
+        return;
+      }
+      const href = window.location.href;
+      const onSelling = /\/marketplace\/you\/selling/.test(href);
+      const itemIdHere = reconcileListingId336(href);
+
+      if (state.phase === "read" && itemIdHere) {
+        const cand = state.candidates[state.idx];
+        // [VERIFY-ADDR-345-BEGIN]
+        // Landed on a different listing than the
+        // stored address promised (a redirect): the
+        // address did not deliver its page — fall
+        // back to the scan rather than rule on a
+        // stranger's listing.
+        if (cand && cand.direct &&
+            String(cand.listingId) !== String(itemIdHere)) {
+          await addrFallback345(state);
+          return;
+        }
+        // [VERIFY-ADDR-345-END]
+        if (!cand || String(cand.listingId) !== String(itemIdHere)) {
+          if (state.bounces >= 1) {
+            await finishWith({ ok: false, error: "unexpected_listing" });
+            return;
+          }
+          state.bounces += 1;
+          await chrome.storage.local.set({ [VKEY]: state });
+          window.location.href = SELLING_URL;
+          return;
+        }
+        const pageText = (document.body && document.body.innerText) || "";
+        if (/\/login|checkpoint/.test(href) ||
+            /confirm your identity|log in to facebook/i.test(pageText)) {
+          await finishWith({ ok: false, error: "checkpoint" });
+          return;
+        }
+        const idRead = await reconcileReadListing336();
+        if (!idRead.readOk) {
+          // [VERIFY-ADDR-345-BEGIN]
+          // The address page never rendered a readable
+          // listing (a deleted listing's shell does
+          // this): not a ruling — fall back to the scan.
+          if (cand.direct) { await addrFallback345(state); return; }
+          // [VERIFY-ADDR-345-END]
+          await finishWith({ ok: false, error: "listing_unread" });
+          return;
+        }
+        const vinHit = !!(idRead.vin && job.vin &&
+          String(idRead.vin).toUpperCase() === String(job.vin).toUpperCase());
+        if (vinHit) {
+          let ev = listingVideoEvidence();
+          const vDeadline = Date.now() + 30000;
+          while (decideListingVideoEvidence(ev) !== "video" &&
+                 Date.now() < vDeadline) {
+            await sleep336(1500);
+            ev = listingVideoEvidence();
+          }
+          const verdict = decideVerifyOutcome342({
+            found: true,
+            videoVerdict: decideListingVideoEvidence(ev),
+            livePrice: cand.price != null ? cand.price
+              : verifyPagePrice345(pageText)
+          });
+          await finishWith({ ok: true, verdict });
+          return;
+        }
+        // [VERIFY-ADDR-345-BEGIN]
+        // The direct read ruled: this address is a
+        // different car (or carries no identity) —
+        // the address is stale, not the listing
+        // absent. Fall back to the scan.
+        if (cand.direct) { await addrFallback345(state); return; }
+        // [VERIFY-ADDR-345-END]
+        // Read fine, wrong car (a twin): move on.
+        state.idx += 1;
+        state.phase = state.idx < state.candidates.length ? "read" : "exhausted";
+        await chrome.storage.local.set({ [VKEY]: state });
+        if (state.phase === "read") {
+          window.location.href = "https://www.facebook.com/marketplace/item/" +
+            state.candidates[state.idx].listingId;
+        } else {
+          window.location.href = SELLING_URL;
+        }
+        return;
+      }
+
+      if (onSelling) {
+        if (state.phase === "exhausted") {
+          const verdict = decideVerifyOutcome342({ settledAbsence: true });
+          await finishWith({ ok: true, verdict });
+          return;
+        }
+        if (state.phase === "read") {
+          // Bounced back mid-read (a redirect): re-aim
+          // at the current candidate once, then stop.
+          const cand = state.candidates[state.idx];
+          if (cand && state.bounces < 1) {
+            state.bounces += 1;
+            await chrome.storage.local.set({ [VKEY]: state });
+            window.location.href = "https://www.facebook.com/marketplace/item/" + cand.listingId;
+            return;
+          }
+          // [VERIFY-ADDR-345-BEGIN]
+          // The stored address keeps bouncing back to
+          // Selling (a deleted listing's URL does
+          // this): fall back to the scan instead of
+          // ending the run unruled.
+          if (cand && cand.direct) { await addrFallback345(state); return; }
+          // [VERIFY-ADDR-345-END]
+          await finishWith({ ok: false, error: "bounced" });
+          return;
+        }
+        // phase "find": collect + pick candidates.
+        const scan = await verifyCollectCards343();
+        if (scan.diag && scan.diag.login) {
+          await finishWith({ ok: false, error: "checkpoint" });
+          return;
+        }
+        // [LOCATOR-354-VERIFY-ORDER-BEGIN] — the
+        // fallback locator's price key reaches verify
+        // as an ORDER (v2.1.154, header note 94):
+        // stamp-price candidates are read first, but
+        // every title candidate is still read before
+        // any absence may be concluded — a listing live
+        // at a moved price is present, and only a VIN
+        // read may rule it out (verify's rule since
+        // v2.1.142, and Luna Repairs acts on these
+        // verdicts).
+        const cands = locatorOrderVerify354(
+          (scan.cards || []).filter(c => listingTitleMatches(c.title, job)),
+          job.price);
+        // [LOCATOR-354-VERIFY-ORDER-END]
+        if (!cands.length) {
+          if (scan.settled || scan.emptyProven) {
+            const verdict = decideVerifyOutcome342({ settledAbsence: true });
+            await finishWith({ ok: true, verdict });
+          } else {
+            await finishWith({ ok: false, error: "selling_not_settled" });
+          }
+          return;
+        }
+        state.candidates = cands.map(c => ({ listingId: c.listingId, price: c.price }));
+        state.idx = 0;
+        state.phase = "read";
+        await chrome.storage.local.set({ [VKEY]: state });
+        window.location.href = "https://www.facebook.com/marketplace/item/" + cands[0].listingId;
+        return;
+      }
+
+      // Neither Selling nor an item page: aim at Selling.
+      if (state.bounces >= 1) {
+        await finishWith({ ok: false, error: "unexpected_page" });
+        return;
+      }
+      state.bounces += 1;
+      await chrome.storage.local.set({ [VKEY]: state });
+      window.location.href = SELLING_URL;
+    } catch (e) {
+      await finishWith({ ok: false, error: "runner_exception:" +
+        String((e && e.message) || e || "unknown").replace(/\s+/g, " ").slice(0, 80) });
+    }
+  }
+
+  // The sweep itself. State rides extension storage
+  // (reconcile_scan_state) across the tab's navigations:
+  // Selling page (collect cards) -> each listing page in
+  // turn (read it) -> one result message. A listing that
+  // bounces the tab twice without ever being read is
+  // filed unread rather than chased forever, and a
+  // 12-minute overall deadline ends the sweep with
+  // whatever it holds — partial, and marked incomplete.
+  async function runReconcileSweep336(job) {
+    const SWEEP_KEY = "reconcile_scan_state";
+    const SELLING_URL = "https://www.facebook.com/marketplace/you/selling";
+    const DEADLINE_MS = 12 * 60 * 1000;
+    const sendResult = payload => new Promise(resolve => {
+      try {
+        chrome.runtime.sendMessage(Object.assign(
+          { type: "AUTOLAUNCH_RECONCILE_RESULT", queueId: job.queueId, runId: job.reconcileRunId || null },
+          payload || {}), () => { void chrome.runtime.lastError; resolve(); });
+      } catch (e) { resolve(); }
+    });
+    const finishWith = async (state, complete) => {
+      try { await chrome.storage.local.remove([SWEEP_KEY]); } catch (e) {}
+      // Cards the census saw but no item anchor could
+      // identify (note 87) ride as unread orphans: real
+      // listings, unproven identity — never silently
+      // dropped from the count, never matched.
+      const scanned = state.results.slice();
+      for (let u = 0; u < (state.unidentified || 0); u++) {
+        scanned.push({ listingId: null, title: "", price: null,
+          vin: null, stock: null, readOk: false });
+      }
+      // [RECONCILE-YIELD-339-FACES-BEGIN]
+      try {
+        const faces339 = (state.diag && state.diag.yield339 &&
+          Array.isArray(state.diag.yield339.faces))
+          ? state.diag.yield339.faces : [];
+        let fi339 = 0;
+        for (const entry339 of scanned) {
+          if (fi339 >= faces339.length) break;
+          if (entry339 && entry339.listingId === null) {
+            entry339.title = faces339[fi339].title || "";
+            entry339.price = faces339[fi339].price != null
+              ? faces339[fi339].price : null;
+            fi339++;
+          }
+        }
+      } catch (e) { /* faces are report garnish, never a gate */ }
+      // [RECONCILE-YIELD-339-FACES-END]
+      await sendResult({
+        ok: true,
+        scanComplete: complete === true,
+        settled: state.settled === true,
+        cardsSeen: state.cards.length + (state.unidentified || 0),
+        scanned,
+        scanDiag: state.diag || null
+      });
+    };
+    try {
+      const got = await chrome.storage.local.get([SWEEP_KEY]);
+      let state = got[SWEEP_KEY];
+      if (!state || state.queueId !== job.queueId) state = null;
+      const onSelling = /facebook\.com\/marketplace\/you\/(selling|dashboard)/.test(window.location.href);
+      const onItem = /facebook\.com\/marketplace\/item\//.test(window.location.href);
+      if (!state) {
+        if (!onSelling) { window.location.href = SELLING_URL; return; }
+        const banner336 = document.createElement("div");
+        banner336.id = "autolaunch-status-banner";
+        banner336.style.cssText =
+          "position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#1d4ed8;" +
+          "color:#fff;font:600 14px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;" +
+          "padding:10px 16px;text-align:center;box-shadow:0 2px 12px rgba(0,0,0,.3)";
+        banner336.textContent =
+          "AutoLaunch: Checking your listings against the app — read-only, nothing will be changed…";
+        document.documentElement.appendChild(banner336);
+        const collected = await reconcileCollectCards337();
+        // [RECONCILE-YIELD-339-DIAG-BEGIN]
+        if (collected.diag) {
+          collected.diag.yield339 = reconcileYieldSummary339();
+        }
+        // [RECONCILE-YIELD-339-DIAG-END]
+        state = {
+          queueId: job.queueId,
+          runId: job.reconcileRunId || null,
+          cards: collected.cards,
+          settled: collected.settled,
+          unidentified: collected.unidentified || 0,
+          emptyProven: collected.emptyProven === true,
+          diag: collected.diag || null,
+          results: [],
+          attempted: {},
+          startedAt: Date.now()
+        };
+        await chrome.storage.local.set({ [SWEEP_KEY]: state });
+      }
+      if (Date.now() - (state.startedAt || 0) > DEADLINE_MS) {
+        await finishWith(state, false);
+        return;
+      }
+      const hasResult = id => state.results.some(r => r.listingId === id);
+      if (onItem) {
+        const listingId = reconcileListingId336(window.location.href);
+        const card = state.cards.find(c => c.listingId === listingId);
+        if (card && !hasResult(listingId)) {
+          await sleep336(900 + Math.random() * 1200);
+          const read = await reconcileReadListing336();
+          state.results.push({
+            listingId, title: card.title, price: card.price,
+            vin: read.vin, stock: read.stock, readOk: read.readOk
+          });
+          await chrome.storage.local.set({ [SWEEP_KEY]: state });
+        }
+      }
+      // A card the tab was sent to twice and never read
+      // (its listing bounced the tab away) is filed
+      // unread — the sweep moves on instead of looping.
+      let settledAttempts = false;
+      for (const c of state.cards) {
+        if (!hasResult(c.listingId) && (state.attempted[c.listingId] || 0) >= 2) {
+          state.results.push({
+            listingId: c.listingId, title: c.title, price: c.price,
+            vin: null, stock: null, readOk: false
+          });
+          settledAttempts = true;
+        }
+      }
+      if (settledAttempts) await chrome.storage.local.set({ [SWEEP_KEY]: state });
+      const next = state.cards.find(c =>
+        !hasResult(c.listingId) && (state.attempted[c.listingId] || 0) < 2);
+      if (next) {
+        state.attempted[next.listingId] = (state.attempted[next.listingId] || 0) + 1;
+        await chrome.storage.local.set({ [SWEEP_KEY]: state });
+        await sleep336(800 + Math.random() * 900);
+        window.location.href =
+          "https://www.facebook.com/marketplace/item/" + next.listingId;
+        return;
+      }
+      // Completeness (note 87): settled, every card
+      // read, no unidentified cards — and never vacuous:
+      // an empty scan is complete only on a page that
+      // proved itself empty. The worker's zero-card
+      // guard independently refuses a zero-card complete
+      // whenever the app believes cars are posted.
+      const complete = state.settled === true &&
+        state.results.length === state.cards.length &&
+        state.results.every(r => r.readOk) &&
+        (state.unidentified || 0) === 0 &&
+        (state.cards.length > 0 || state.emptyProven === true);
+      await finishWith(state, complete);
+    } catch (e) {
+      try { await chrome.storage.local.remove([SWEEP_KEY]); } catch (_) {}
+      await sendResult({
+        ok: false,
+        error: "reconcile_content_error: " +
+          String((e && e.message) || e || "unknown").slice(0, 200)
+      });
+    }
+  }
+  // [RECONCILE-336-END]
+
+  // [SWEEP-390-BEGIN] — Marketplace reconciliation sweep
+  // (v2.1.190, header note 99): the scheduled, settings-
+  // gated sibling of the 336 sweep. The worker owns the
+  // schedule, the believed set, the ruling and every
+  // database write; this runner only walks the page —
+  // collects the Selling list, reads the listings whose
+  // identity the cards cannot prove, confirms absences
+  // through the page's own search — and reports what it
+  // saw. READ-ONLY like the 336 sweep: it never clicks a
+  // listing control, never edits, never deletes; the one
+  // field it types in is the listings search box, the
+  // same surface the delete flow's search assist uses.
+  // Self-contained on purpose (the 343 lesson): the
+  // sweep hook routes before the shared helpers'
+  // initialization completes, so nothing here touches a
+  // let/const declared elsewhere in this file — only
+  // function declarations, its own locals, and the
+  // 336/337 block's pure readers.
+  function sweepNorm390(text) {
+    return String(text || "").toLowerCase().replace(/\s+/g, " ").trim();
+  }
+  // [PACE-391] human pacing (v2.1.191, header note
+  // 100): the .190 walk strung its scrolls and
+  // targeted searches together at machine tempo, and
+  // Facebook answered with a "You're Temporarily
+  // Blocked — going too fast" notice on 2026-12-05.
+  // Every pause in this runner is now randomized
+  // inside its band, so the rhythm is not a
+  // metronome either.
+  function sweepPaceMs391(minMs, maxMs) {
+    const lo = Math.max(0, Number(minMs) || 0);
+    const hi = Math.max(lo, Number(maxMs) || lo);
+    return lo + Math.floor(Math.random() * (hi - lo + 1));
+  }
+  async function sweepPaceSleep391(minMs, maxMs) {
+    await sleep336(sweepPaceMs391(minMs, maxMs));
+  }
+  // [WINDOW-391] the off-peak window (v2.1.191,
+  // header note 100): a pass may only START between
+  // 22:00 and 05:00 local. The worker gates starts;
+  // this runner-side copy gates continuations — a
+  // pass the window closes on finishes the check in
+  // flight, starts no new targeted search, and
+  // yields as windowPaused391 so the worker resumes
+  // it at the next window.
+  function sweepWindowOpen391() {
+    const h = new Date().getHours();
+    return h >= 22 || h < 5;
+  }
+  async function sweepYieldWindow391(state, saveState, sendResult) {
+    state.windowPaused391 = true;
+    state.pausedAt391 = Date.now();
+    await saveState(state);
+    await sendResult({ ok: false, yielded: true, reason: "window_closed" });
+  }
+  function sweepFirstLine390(text) {
+    const lines = String(text || "").split(/\n+/).map(s => s.trim()).filter(Boolean);
+    return lines.length ? lines[0].slice(0, 160) : null;
+  }
+  function sweepIsShell390(text) {
+    // A card whose own text carries a hold/duplicate
+    // signal is a needs-attention shell, never a priced
+    // listing. The signal list is local to this runner
+    // (the shared SHELL_TEXT_SIGNALS const is off-limits
+    // from an early hook — TDZ).
+    if (!text) return false;
+    const t = sweepNorm390(text);
+    return [
+      "needs attention", "looks like a duplicate",
+      "didn't post it", "did not post it",
+      "delete it and try again", "wasn't posted", "was not posted"
+    ].some(s => t.includes(s));
+  }
+  function sweepStatusText390(text) {
+    if (!text) return null;
+    const lines = String(text).split(/\n+/).map(s => s.trim()).filter(Boolean);
+    for (const ln of lines) {
+      if (sweepIsShell390(ln)) return ln.slice(0, 200);
+    }
+    return null;
+  }
+  function sweepCardFace390(anchor) {
+    // The 343 climb: the first priced ancestor within
+    // seven levels is the card's face.
+    let el = anchor, text = "";
+    for (let depth = 0; el && depth < 7; depth++) {
+      const t = (el.textContent || "").trim();
+      if (t && t.length <= 1500) text = t;
+      if (t && t.includes("$") && t.length <= 1500) { text = t; break; }
+      el = el.parentElement;
+    }
+    if (!text) return null;
+    return {
+      title: sweepFirstLine390(text),
+      price: reconcileMoney336(text),
+      text: text.slice(0, 1500),
+      shell: sweepIsShell390(text),
+      statusText: sweepStatusText390(text)
+    };
+  }
+  async function sweepCollectCards390() {
+    // The 343-shaped collector over the 337 settle
+    // machine: stepped scrolls until the shared sample
+    // proves the list stopped growing, capturing every
+    // card the census sees (precise faces) and then any
+    // the item anchors add (shells may carry no census
+    // button).
+    const seen = new Map();
+    let settle = null, lastSample = null, sawHidden = false;
+    for (let i = 0; i < 80; i++) {
+      const sample = reconcileScanSample337();
+      lastSample = sample;
+      if (sample.vis === "hidden") sawHidden = true;
+      if (sample.login) {
+        settle = reconcileSettleStep337(settle, sample);
+        break;
+      }
+      for (const b of reconcileCardButtons337()) {
+        const cardEl = reconcileCardFromButton337(b);
+        if (!cardEl) continue;
+        const a = cardEl.querySelector('a[href*="/marketplace/item/"]');
+        const id = a ? reconcileListingId336(
+          (typeof a.getAttribute === "function" && a.getAttribute("href")) || a.href || "") : null;
+        if (!id || seen.has(id)) continue;
+        const text = (cardEl.textContent || "").trim();
+        if (!text) continue;
+        seen.set(id, {
+          listingId: id,
+          title: sweepFirstLine390(text),
+          price: reconcileMoney336(text),
+          text: text.slice(0, 1500),
+          shell: sweepIsShell390(text),
+          statusText: sweepStatusText390(text)
+        });
+      }
+      document.querySelectorAll('a[href*="/marketplace/item/"]').forEach(a => {
+        const id = reconcileListingId336(
+          (typeof a.getAttribute === "function" && a.getAttribute("href")) || a.href || "");
+        if (!id || seen.has(id)) return;
+        const meta = sweepCardFace390(a);
+        if (meta) seen.set(id, Object.assign({ listingId: id }, meta));
+      });
+      settle = reconcileSettleStep337(settle, {
+        rendered: sample.rendered, emptyProven: sample.emptyProven,
+        login: false, ids: seen.size, census: sample.census
+      });
+      if (settle.settled) break;
+      try {
+        const beforeY = window.scrollY;
+        const step = Math.max(500, Math.floor(window.innerHeight * 0.85));
+        window.scrollBy(0, step);
+        await sweepPaceSleep391(500, 900);
+        const doc = document.scrollingElement || document.documentElement;
+        if (doc && window.scrollY === beforeY) {
+          doc.scrollTop = doc.scrollHeight;
+        }
+      } catch (e) { /* the next sample re-reads reality */ }
+      await sweepPaceSleep391(1600, 3000);
+    }
+    const s = lastSample || {};
+    return {
+      cards: Array.from(seen.values()),
+      settled: !!(settle && settle.settled),
+      sawHidden,
+      login: s.login === true
+    };
+  }
+  function sweepPlanReads390(cards, believed) {
+    // A listing gets opened only when the cards cannot
+    // prove its identity: its title matches zero or 2+
+    // believed rows, or its uniquely-matched row is also
+    // claimed by another card (twins/duplicates — the
+    // read's VIN settles which card is which).
+    const rows = Array.isArray(believed) ? believed : [];
+    const plan = [];
+    const claimCount = new Map();
+    const cardRows = (Array.isArray(cards) ? cards : []).map(card => {
+      const cands = [];
+      rows.forEach((r, i) => {
+        if (listingTitleMatches(card.text || card.title || "", r)) cands.push(i);
+      });
+      return cands;
+    });
+    cardRows.forEach(cands => {
+      if (cands.length === 1) {
+        claimCount.set(cands[0], (claimCount.get(cands[0]) || 0) + 1);
+      }
+    });
+    (Array.isArray(cards) ? cards : []).forEach((card, ci) => {
+      if (!card || card.listingId == null) return;
+      const cands = cardRows[ci];
+      const contested = cands.length === 1 && claimCount.get(cands[0]) > 1;
+      if (cands.length !== 1 || contested) {
+        plan.push({ listingId: String(card.listingId) });
+      }
+    });
+    return plan;
+  }
+  function sweepPlanConfirms390(state, believed) {
+    // Rows no card accounted for get a targeted search
+    // confirmation before anyone calls them missing.
+    // Assignment mirrors the worker's ruling: read
+    // identity first, then unique title.
+    const rows = Array.isArray(believed) ? believed : [];
+    const assigned = new Set();
+    const reads = new Map();
+    for (const rd of (state.reads || [])) {
+      if (rd && rd.listingId != null) reads.set(String(rd.listingId), rd);
+    }
+    for (const card of (state.cards || [])) {
+      if (!card) continue;
+      const read = card.listingId != null ? reads.get(String(card.listingId)) : null;
+      let done = false;
+      if (read && read.readOk !== false) {
+        rows.forEach((r, i) => {
+          if (done) return;
+          const rv = String(read.vin || "").toUpperCase();
+          const rs = String(read.stock || "").trim().toUpperCase();
+          const rowVin = String(r.vin || "").toUpperCase();
+          const rowStock = String(r.stock_number || "").trim().toUpperCase();
+          if ((rv && rowVin && rv === rowVin) || (rs && rowStock && rs === rowStock)) {
+            assigned.add(i); done = true;
+          }
+        });
+        if (done) continue;
+        continue; // read-proven but unmatched: untracked, not a confirm target
+      }
+      const cands = [];
+      rows.forEach((r, i) => {
+        if (listingTitleMatches(card.text || card.title || "", r)) cands.push(i);
+      });
+      if (cands.length === 1) assigned.add(cands[0]);
+    }
+    const plan = [];
+    rows.forEach((r, i) => {
+      if (assigned.has(i)) return;
+      const stock = String(r.stock_number || "").trim();
+      if (stock) {
+        plan.push({
+          stock_number: stock, vin: r.vin || null,
+          year: r.year || null, make: r.make || null, model: r.model || null
+        });
+      }
+    });
+    return plan;
+  }
+  function sweepFindSearchInput390() {
+    const inputs = Array.from(document.querySelectorAll(
+      'input[type="search"], input[placeholder], input[aria-label]'));
+    const byHint = inputs.find(el => {
+      const hint = sweepNorm390(
+        (el.getAttribute && (el.getAttribute("placeholder") || "")) + " " +
+        (el.getAttribute && (el.getAttribute("aria-label") || "")));
+      return hint.includes("search your listings") || hint.includes("search listings");
+    });
+    if (byHint) return byHint;
+    const generic = inputs.find(el => {
+      const hint = sweepNorm390(
+        (el.getAttribute && (el.getAttribute("placeholder") || "")) + " " +
+        (el.getAttribute && (el.getAttribute("aria-label") || "")));
+      return hint.includes("search");
+    });
+    return generic || null;
+  }
+  async function sweepTypeSearch390(input, value) {
+    try {
+      const setter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype, "value").set;
+      input.focus();
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await sleep336(150);
+      return (input.value || "") === value;
+    } catch (e) { return false; }
+  }
+  function sweepDomSignature390() {
+    const ids = [];
+    document.querySelectorAll('a[href*="/marketplace/item/"]').forEach(a => {
+      const id = reconcileListingId336(
+        (typeof a.getAttribute === "function" && a.getAttribute("href")) || a.href || "");
+      if (id) ids.push(id);
+    });
+    return ids.length + ":" + ids.slice(0, 6).join(",");
+  }
+  function sweepProbeTitle390(row) {
+    let found = false;
+    document.querySelectorAll('a[href*="/marketplace/item/"]').forEach(a => {
+      if (found) return;
+      const meta = sweepCardFace390(a);
+      if (meta && listingTitleMatches(meta.text || "", row)) found = true;
+    });
+    return found;
+  }
+  async function sweepSearchConfirm390(cand) {
+    // Type the stock into the page's own search and watch
+    // what renders. "absent" is earned only when the
+    // results demonstrably re-rendered without the car;
+    // anything murkier is inconclusive, and inconclusive
+    // suppresses the missing report entirely.
+    const input = sweepFindSearchInput390();
+    if (!input) return "inconclusive";
+    const row = { year: cand.year, make: cand.make, model: cand.model };
+    const sig0 = sweepDomSignature390();
+    const typed = await sweepTypeSearch390(input, cand.stock_number);
+    if (!typed) { await sweepTypeSearch390(input, ""); return "inconclusive"; }
+    const deadline = Date.now() + 10000;
+    let rendered = false;
+    while (Date.now() < deadline) {
+      if (sweepProbeTitle390(row)) {
+        await sweepTypeSearch390(input, "");
+        await sleep336(500);
+        return "found";
+      }
+      if (sweepDomSignature390() !== sig0) rendered = true;
+      await sleep336(700);
+    }
+    await sweepTypeSearch390(input, "");
+    await sleep336(600);
+    return rendered ? "absent" : "inconclusive";
+  }
+  function sweepBanner390() {
+    try {
+      let banner = document.getElementById("autolaunch-status-banner");
+      if (!banner) {
+        banner = document.createElement("div");
+        banner.id = "autolaunch-status-banner";
+        banner.style.cssText =
+          "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;" +
+          "background:#1d4ed8;color:#fff;padding:10px 18px;border-radius:10px;" +
+          "font:600 14px/1.4 system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35);";
+        document.body.appendChild(banner);
+      }
+      banner.textContent =
+        "AutoLaunch: Checking your listings against the app — read-only, nothing will be changed.";
+    } catch (e) { /* the banner is a courtesy, never a gate */ }
+  }
+  async function runMarketplaceSweep390(sweepJob) {
+    const SKEY = "al_sweep390_state";
+    const AKEY = "al_sweep390_abort";
+    const SELLING_URL = "https://www.facebook.com/marketplace/you/selling";
+    const token = sweepJob && sweepJob.token;
+    if (!token) return;
+    const sendResult = payload => new Promise(resolve => {
+      try {
+        chrome.runtime.sendMessage(Object.assign(
+          { type: "AUTOLAUNCH_SWEEP390_RESULT", token }, payload || {}),
+          () => { void chrome.runtime.lastError; resolve(); });
+      } catch (e) { resolve(); }
+    });
+    const loadState = async () => {
+      try {
+        const g = await chrome.storage.local.get([SKEY]);
+        return g[SKEY] || null;
+      } catch (e) { return null; }
+    };
+    const saveState = async st => {
+      try { await chrome.storage.local.set({ [SKEY]: st }); } catch (e) {}
+    };
+    const aborted = async () => {
+      try {
+        const g = await chrome.storage.local.get([AKEY]);
+        return g[AKEY] === token;
+      } catch (e) { return false; }
+    };
+    const myTabId = () => new Promise(resolve => {
+      try {
+        chrome.runtime.sendMessage({ type: "AUTOLAUNCH_SWEEP390_WHOAMI" }, r => {
+          void chrome.runtime.lastError;
+          resolve(r && typeof r.tabId === "number" ? r.tabId : null);
+        });
+      } catch (e) { resolve(null); }
+    });
+    try {
+      let state = await loadState();
+      if (!state || state.token !== token) {
+        // The worker seeds the state before navigating
+        // here; without it there is nothing to resume.
+        await sendResult({ ok: false, reason: "no_state" });
+        return;
+      }
+      // Tab proof: only the sweep's own tab may walk. A
+      // stray Facebook tab that loads while a sweep is
+      // armed stays silent.
+      const mine = await myTabId();
+      if (mine === null || mine !== state.tabId) return;
+      const href = window.location.href;
+      const onSelling = /facebook\.com\/marketplace\/you\/(selling|dashboard)/.test(href);
+      const onItem = /facebook\.com\/marketplace\/item\//.test(href);
+      if (Date.now() > (state.deadlineAt || 0)) {
+        await sendResult({
+          ok: true, complete: false, reason: "deadline",
+          cards: state.cards || [], reads: state.reads || [],
+          confirms: state.confirms || []
+        });
+        return;
+      }
+      if (await aborted()) {
+        await sendResult({ ok: false, yielded: true });
+        return;
+      }
+      if (state.phase === "collect") {
+        if (!onSelling) { window.location.href = SELLING_URL; return; }
+        // The delete flow's rule: a hidden tab proves
+        // nothing. Leave silently; the worker backs off
+        // and a later idle window retries.
+        let vis = null;
+        try { vis = document.visibilityState || null; } catch (e) {}
+        if (vis === "hidden") {
+          await sendResult({ ok: false, reason: "env_hidden" });
+          return;
+        }
+        if (!sweepWindowOpen391()) {
+          await sweepYieldWindow391(state, saveState, sendResult);
+          return;
+        }
+        sweepBanner390();
+        const collected = await sweepCollectCards390();
+        if (collected.login) {
+          await sendResult({ ok: false, reason: "checkpoint" });
+          return;
+        }
+        state.cards = collected.cards;
+        state.settled = collected.settled;
+        state.readPlan = sweepPlanReads390(state.cards, sweepJob.believed || []);
+        state.readIdx = 0;
+        state.phase = "read";
+        await saveState(state);
+        // fall through into the read phase in this incarnation
+      }
+      if (state.phase === "read") {
+        if (onItem) {
+          const read = await reconcileReadListing336();
+          state.reads.push({
+            listingId: sweepListingIdFromUrl390(window.location.href),
+            vin: read.vin, stock: read.stock, readOk: read.readOk
+          });
+          state.readIdx += 1;
+          state.readAimed = null;
+          const nextRead = (state.readPlan || [])[state.readIdx];
+          if (nextRead) {
+            await saveState(state);
+            await sweepPaceSleep391(2000, 4000);
+            window.location.href =
+              "https://www.facebook.com/marketplace/item/" + nextRead.listingId;
+          } else {
+            state.phase = "confirm";
+            state.confirmPlan = sweepPlanConfirms390(state, sweepJob.believed || []);
+            state.confirmIdx = 0;
+            await saveState(state);
+            window.location.href = SELLING_URL;
+          }
+          return;
+        }
+        const nextRead = (state.readPlan || [])[state.readIdx];
+        if (nextRead) {
+          if (!sweepWindowOpen391()) {
+            await sweepYieldWindow391(state, saveState, sendResult);
+            return;
+          }
+          if (!onSelling) { window.location.href = SELLING_URL; return; }
+          // A listing that bounces back to the Selling
+          // page unread twice is recorded as a failed read
+          // (its card falls back to title matching)
+          // instead of looping on it forever.
+          const aimed = state.readAimed;
+          if (aimed && aimed.listingId === nextRead.listingId && aimed.count >= 2) {
+            state.reads.push({
+              listingId: nextRead.listingId, vin: null, stock: null, readOk: false
+            });
+            state.readIdx += 1;
+            state.readAimed = null;
+            await saveState(state);
+            window.location.reload();
+            return;
+          }
+          state.readAimed = {
+            listingId: nextRead.listingId,
+            count: (aimed && aimed.listingId === nextRead.listingId)
+              ? aimed.count + 1 : 1
+          };
+          await saveState(state);
+          await sweepPaceSleep391(2000, 4000);
+          window.location.href =
+            "https://www.facebook.com/marketplace/item/" + nextRead.listingId;
+          return;
+        }
+        state.phase = "confirm";
+        state.confirmPlan = sweepPlanConfirms390(state, sweepJob.believed || []);
+        state.confirmIdx = 0;
+        await saveState(state);
+        // fall through into the confirm phase
+      }
+      if (state.phase === "confirm") {
+        if (!onSelling) { window.location.href = SELLING_URL; return; }
+        sweepBanner390();
+        while (state.confirmIdx < (state.confirmPlan || []).length) {
+          if (await aborted()) {
+            await sendResult({ ok: false, yielded: true });
+            return;
+          }
+          if (Date.now() > (state.deadlineAt || 0)) break;
+          // [PACE-391] the window gate + human pacing
+          // between targeted searches (v2.1.191,
+          // header note 100): the search in flight
+          // when the window closes finishes; no new
+          // one starts. Between searches the walk
+          // rests 5-10s, and after every third search
+          // of the pass it rests 25-45s — the .190
+          // back-to-back search string is what
+          // Facebook's speed block saw on 2026-12-05.
+          if (!sweepWindowOpen391()) {
+            await sweepYieldWindow391(state, saveState, sendResult);
+            return;
+          }
+          if (state.confirmIdx > 0) {
+            if (state.confirmIdx % 3 === 0) {
+              await sweepPaceSleep391(25000, 45000);
+            } else {
+              await sweepPaceSleep391(5000, 10000);
+            }
+            if (await aborted()) {
+              await sendResult({ ok: false, yielded: true });
+              return;
+            }
+            if (!sweepWindowOpen391()) {
+              await sweepYieldWindow391(state, saveState, sendResult);
+              return;
+            }
+            if (Date.now() > (state.deadlineAt || 0)) break;
+          }
+          const cand = state.confirmPlan[state.confirmIdx];
+          const outcome = await sweepSearchConfirm390(cand);
+          state.confirms.push({ stock_number: cand.stock_number, outcome });
+          state.confirmIdx += 1;
+          await saveState(state);
+        }
+        const complete = state.settled === true &&
+          state.confirmIdx >= (state.confirmPlan || []).length;
+        await sendResult({
+          ok: true, complete,
+          reason: complete ? "done" : (state.settled ? "deadline" : "not_settled"),
+          cards: state.cards || [], reads: state.reads || [],
+          confirms: state.confirms || [],
+          sweptAt: new Date().toISOString()
+        });
+        return;
+      }
+    } catch (e) {
+      await sendResult({
+        ok: false,
+        reason: "content_error:" +
+          String((e && e.message) || e || "unknown").slice(0, 120)
+      });
+    }
+  }
+  function sweepListingIdFromUrl390(url) {
+    return reconcileListingId336(url || "");
+  }
+  // [SWEEP-390-END]
+
   // ---- main flow ----------------------------------------------------------
+  // Orphan recovery (v2.1.104, note 57): an update_price
+  // or delete job the worker armed with orphanRecovery is
+  // settled by the fresh-scan verdict BEFORE any per-action
+  // branch can re-drive the action — the interrupted
+  // attempt's own stage/proof markers are not evidence.
+  if (jobAction !== "post" && job.verifyPublished && job.verifyPublished.orphanRecovery) {
+    await runOrphanVerify();
+    return;
+  }
   if (jobAction === "delete") {
     // A delete whose confirm click may have executed on a delay
     // (v2.1.20) routes to the delayed proof, which only ever
@@ -8284,6 +16525,46 @@
     return;
   }
   if (jobAction === "update_price") {
+    // [LOCATOR-354-PRICE-ROUTE-BEGIN] — the fallback
+    // locator filed its outcome while the stage marker
+    // read "locator" (v2.1.154, header note 94): hand
+    // the job back to the listing phase, whose rung-2
+    // hook consumes the outcome. Any other stage routes
+    // exactly as before.
+    try {
+      const loc354 = await locator354StateFor(job);
+      if (loc354 && loc354.phase === "done" &&
+          ((job.priceUpdate || {}).stage || "") === "locator") {
+        await setPriceUpdateStage("");
+      }
+    } catch (e) { /* the listing phase's hook still consumes */ }
+    // [LOCATOR-354-PRICE-ROUTE-END]
+    // [PRICE-RECOVERY-338-ROUTE-BEGIN] — escalation ladder
+    // routing (v2.1.138, header note 88): an armed
+    // escalation goes to its VIN-identity step before any
+    // price phase; a retry (attempts already spent, no
+    // phase in progress) goes to the verify-before-retry
+    // read before the listing phase. First attempts and
+    // mid-phase resumes route exactly as before.
+    try {
+      if (job.priceEscalation && job.priceEscalation.stage === "identity") {
+        await runPriceEscalationIdentity338();
+        return;
+      }
+      if (job.priceRecovery && Number(job.priceRecovery.attempts) > 0 &&
+          !job.priceRecovery.preverifyDone && !job.priceEscalation &&
+          (((job.priceUpdate || {}).stage) || "") === "") {
+        await runPricePreverify338();
+        return;
+      }
+    } catch (err) {
+      await fail("The price update hit an unexpected error (" +
+        ((err && err.message) || err || "unknown") +
+        ") — the listing was left unchanged.", "price_update_crash",
+        JSON.stringify({ phase: "recovery338" })).catch(() => {});
+      return;
+    }
+    // [PRICE-RECOVERY-338-ROUTE-END]
     // Phase routing (v2.1.62, header note 35): the stored job's
     // priceUpdate marker says where the flow left off — the
     // attempt on the Selling page, the editor (this tab may
@@ -8309,6 +16590,78 @@
     return;
   }
   if (jobAction === "attach_video") {
+    // Incarnation breadcrumb (v2.1.124, background note
+    // 75): every incarnation that routes a chained
+    // attach records where it landed, the phase it
+    // found, and whether the job carries its aim — the
+    // .123 desk failure was undiagnosable because the
+    // witnesses lived only in a dead incarnation's
+    // memory. Rides recordStepNote's channels (the
+    // job's diags + the FIELD_DIAG stream).
+    if (job.gateChain === true) {
+      const avBc324 = job.attachVideo || {};
+      const pageKind324 =
+        /facebook\.com\/marketplace\/item\//.test(pageUrl) ? "item" :
+        /facebook\.com\/marketplace\/you\/(selling|dashboard)/.test(pageUrl) ? "selling" :
+        /facebook\.com\/(marketplace\/edit|edit\/listing)/.test(pageUrl) ? "edit" : "other";
+      recordStepNote("attach_incarnation",
+        "page:" + pageKind324 +
+        " stage:" + (avBc324.stage || "none") +
+        " check:" + (avBc324.listingCheck || "none") +
+        " aim:" + (avBc324.listingId ? "yes" : "no"));
+    }
+    // Gate-chain listing check (v2.1.121, background note
+    // 72): the editor verdict is in and the stored job is
+    // armed for the live-listing read. On the item page
+    // the check runs; on the Selling page (a bounced
+    // divert) it recovers the listing's address from its
+    // card; anywhere else the check cannot be aimed and
+    // the attach fails as a listing-verify failure.
+    if (job.gateChain === true && job.attachVideo &&
+        job.attachVideo.listingCheck === "pending") {
+      try {
+        // Settle delay (v2.1.128, background note
+        // 79): a verify armed at the editor save
+        // carries a not-before stamp (save + 60s) —
+        // this landing neither opens, re-navigates
+        // to, nor reads the listing until the stamp
+        // passes, whichever route below it takes.
+        await waitForGateVerifyOpen328();
+        // Route decision (v2.1.124, background note 75):
+        // a pending check WITH a durable aim re-navigates
+        // to the listing when it lands anywhere else
+        // (bounded) — the card scan is the no-aim last
+        // resort only, never the first move.
+        const route324 = decideGateChainPendingRoute324({
+          onItem: /facebook\.com\/marketplace\/item\//.test(pageUrl),
+          onSelling: /facebook\.com\/marketplace\/you\/(selling|dashboard)/.test(pageUrl),
+          hasAim: !!job.attachVideo.listingId,
+          renavs: Number(job.attachVideo.verifyRenavs324) || 0
+        });
+        if (route324.action === "verify") {
+          await runGateChainListingVerify();
+        } else if (route324.action === "renav") {
+          recordStepNote("attach_listing_verify",
+            "renav " + route324.renav + "/2 -> item " +
+            job.attachVideo.listingId);
+          await setAttachVideoStage("verify",
+            { verifyRenavs324: route324.renav });
+          window.location.href =
+            "https://www.facebook.com/marketplace/item/" +
+            job.attachVideo.listingId;
+        } else if (route324.action === "recover") {
+          await runGateChainListingVerifyRecover();
+        } else {
+          await fail("The live listing page could not be reached to verify the video — it was NOT counted as attached.", "attach_listing_verify_failed");
+        }
+      } catch (e) {
+        await fail("The live-listing video check hit an unexpected error (" +
+          ((e && e.message) || e || "unknown") +
+          ") — the attach was NOT counted.", "attach_listing_verify_failed"
+        ).catch(() => {});
+      }
+      return;
+    }
     // Phase routing (v2.1.88, header note 43): the stored
     // job's attachVideo marker says where the flow left
     // off — the Selling-page attempt, the editor (this tab
@@ -8402,10 +16755,33 @@
       say(`Uploading ${dealerPlan.length} photo(s)…`);
       const res = await attachPhotos(dealerPlan);
       if (!res.ok) {
-        await fail(`Photo upload failed (${res.reason}).`);
+        // [PWV351-PHOTOFAIL-OUTCOME] — when the classic
+        // path ran as the staged fallback's last stage,
+        // its outcome closes the stage chain on the diag
+        // before the terminal failure is reported
+        // (v2.1.151). The stored reason already names
+        // this stage: res.reason is the classic path's
+        // own, not the staged partial code.
+        if (pwv351FallbackStage === "classic-running") {
+          recordStepNote("pwv348_photos",
+            "pwv351 fallback stage 4/classic-outcome: classic path failed (" +
+            res.reason + ") — terminal");
+          pwv351FallbackStage = null;
+        }
+        await fail(`Photo upload failed (${res.reason}).`,
+          pwv348 ? "pwv350_photo_failed:" + res.reason : undefined);
         return;
       }
       photoOk = true;
+      // [PWV351-CLASSIC-OUTCOME-OK] — the classic path
+      // completed as the staged fallback's last stage:
+      // close the stage chain on the diag (v2.1.151).
+      if (pwv351FallbackStage === "classic-running") {
+        recordStepNote("pwv348_photos",
+          "pwv351 fallback stage 4/classic-outcome: classic path completed the photo set");
+        pwv351FallbackStage = null;
+      }
+      // [PWV351-CLASSIC-OUTCOME-OK-END]
       if (res.warning) {
         // Soft warning only (v3.1): Facebook is showing more previews
         // than we sent (its uploader merged leftovers), still within
@@ -8431,11 +16807,116 @@
     // before the step walk — and only when the worker resolved
     // one onto this job. Strictly fail-open: any skip leaves
     // the post exactly as it was before this version.
-    if (introVideo) {
+    // 3.21 (background note 72): a GATED job's introVideo
+    // slot carries the poster reel, and gated posts no
+    // longer attach at creation at all — Facebook drops a
+    // create-flow video before the listing ever goes live
+    // (proven Nov 14), so the reel now rides the
+    // post-then-attach chain through the listing's editor.
+    // The block below is skipped whole for gated jobs:
+    // the post runs exactly as an unflagged post, and the
+    // chain's verdict is read on the live listing. The
+    // end-card JPG still rides the photo list above — it
+    // is a photo, not the video attach.
+    if (reelGate) {
+      recordStepNote("reel_chain", "create-flow attach skipped (gated) — the editor chain carries the reel");
+    }
+    // [PWV348-VIDEO-BEGIN] — post-with-video
+    // (v2.1.148, header note 95): the photos are on;
+    // now the reel goes through the SEPARATE "Add
+    // video" control from the staged file, and
+    // Facebook's loading gate must clear before the
+    // form walk. A video that cannot land aborts the
+    // post BEFORE Publish — never bare. A poster
+    // reel's abort routes through the worker's gate
+    // settle (re-hold, bounded); a manual reel's abort
+    // is terminal with its diagnostic.
+    if (pwv348) {
+      reelAttachOutcome = await attachVideoStaged348();
+      if (reelAttachOutcome.frontDeferred380) { // [PWV380-CALL]
+        await deferFront380(reelAttachOutcome); // [PWV380-CALL]
+        return; // [PWV380-CALL]
+      } // [PWV380-CALL]
+      if (!reelAttachOutcome.verified) {
+        const pwvStage348 = reelAttachOutcome.finalStage || "pwv348_failed";
+        if (job.pwvGate348 === true) {
+          // [PWV350-BANNER-TEXT] — the outcome clause lives
+          // in fail() now (v2.1.150): it reads the job's
+          // projected settle, so this banner cannot claim
+          // FAILED on a re-hold, nor held-and-retry on the
+          // final retry.
+          await fail(
+            "The staged reel could not be included (" + pwvStage348 + "), so this post was NOT submitted.",
+            "reel_gate_abort:" + pwvStage348);
+        } else {
+          await fail(
+            "The staged reel could not be included (" + pwvStage348 + "), so this post was NOT submitted rather than posted without its video.",
+            "pwv348_abort:" + pwvStage348);
+        }
+        return;
+      }
+      await humanPause();
+    }
+    // [PWV348-VIDEO-END]
+    if (introVideo && !reelGate) {
       reelAttachOutcome = await attachIntroVideo();
+      // Ready-only gate (v2.1.118, background note 69): a
+      // GATED poster job whose clip did not register does
+      // not post bare — abort BEFORE the step walk; the
+      // worker returns the row to held (bounded retries,
+      // then needs-attention). A clip that registered but
+      // is still ingesting proceeds: the form itself will
+      // not advance while it loads, and the binding
+      // pre-Publish verdict below decides.
+      if (reelGate) {
+        const gate = decideReelGateContinue(reelAttachOutcome);
+        if (!gate.proceed) {
+          await fail(
+            "The reel video could not be included (" + gate.stage + "), so this post was NOT submitted — the car stays held and will retry (ready-only rule).",
+            "reel_gate_abort:" + gate.stage);
+          return;
+        }
+      }
       await humanPause();
     }
 
+    // [PWV350-WALKSETTLE-BEGIN] — form-walk parity
+    // (v2.1.150): the payload the pwv path fills from is
+    // the classic payload (same jobCarWithStock assembly;
+    // the staged-media conversion never touches the car),
+    // but the pwv walk enters on a composer that is still
+    // settling after the video ingest, where the classic
+    // walk enters a quiet form. Wait for the media state
+    // to stop moving before the fill ladder runs, so the
+    // fills meet the same settled form the classic path
+    // meets — bounded and fail-open (a timeout proceeds).
+    // The entry snapshot also records which fields are
+    // present, so the next live run's row shows exactly
+    // what the walk met.
+    if (pwv348) {
+      try {
+        let lastMedia350 = -1, stableMedia350 = 0;
+        for (let i350 = 0; i350 < 16; i350++) {
+          const nowMedia350 = photoPreviewCount() * 10 +
+            (videoAttachedCount() || 0);
+          if (nowMedia350 === lastMedia350 && lastMedia350 >= 0) {
+            stableMedia350++;
+            if (stableMedia350 >= 2) break;
+          } else stableMedia350 = 0;
+          lastMedia350 = nowMedia350;
+          await sleep(1500);
+        }
+        recordStepNote("pwv350_walk",
+          "walk entry: media settled at " + photoPreviewCount() +
+          " photo(s), " + (videoAttachedCount() || 0) +
+          " video(s); fields present — year:" + fieldPresent(["year"]) +
+          " make:" + fieldPresent(["make"]) +
+          " model:" + fieldPresent(["model"]) +
+          " price:" + fieldPresent(["price"]) +
+          " body:" + fieldPresent(["body style", "body type"]));
+      } catch (e) { /* the walk's own verify decides */ }
+    }
+    // [PWV350-WALKSETTLE-END]
     // Walk the steps: fill + verify each step, then click Next (in BOTH
     // modes — advancing a step is navigation, not publishing; confirm
     // mode stops only at the Publish button, when the form is complete).
@@ -8537,12 +17018,35 @@
     // reelAttachOutcome is null and the step returns at once.
     await finalizeReelAttachBeforePublish();
 
+    // Ready-only binding gate (v2.1.118, background note
+    // 69): the pre-Publish verdict is the last word for a
+    // gated poster job. If the clip is not verified on
+    // the form NOW — dropped at a step transition, ingest
+    // never completed — the post does NOT submit in
+    // either mode: it aborts back to held instead of
+    // reaching Marketplace bare.
+    if (reelGate && reelAttachOutcome &&
+        reelAttachOutcome.verified !== true) {
+      await fail(
+        "The reel video is not on the listing form, so this post was NOT submitted — the car stays held and will retry (ready-only rule).",
+        "reel_gate_abort:prepublish_unverified");
+      return;
+    }
+
     // The fill sequence is over and everything verified — end the
     // trusted-input session (Chrome's debugging infobar goes with it)
     // before the confirm watch / publish step.
     await cdpDetach();
 
     const already = detectPublished();
+    if (already && publishHitNeedsScan381(already)) {
+      // (v2.1.181): the tab is sitting on the Selling
+      // page — arrival there is not proof of life (a
+      // held duplicate parks on that very page). The
+      // scan settles it.
+      await escalateToSellingVerification();
+      return;
+    }
     if (already) {
       say("Listing confirmed live ✓", "#15803d");
       await report("AUTOLAUNCH_JOB_POSTED", { listingUrl: already });
@@ -8553,7 +17057,11 @@
       say("Everything is filled in. Review it, then click Publish — AutoLaunch will confirm the post for you.", "#b45309");
       traceReelCount("pre-publish");
       const watch = await watchForPublishClick(10 * 60 * 1000);
-      if (watch.hit) {
+      if (watch.hit && publishHitNeedsScan381(watch.hit)) {
+        // (v2.1.181): a Selling-page landing is not
+        // proof of life — the scan settles it.
+        await escalateToSellingVerification();
+      } else if (watch.hit) {
         say("Listing confirmed live ✓", "#15803d");
         await report("AUTOLAUNCH_JOB_POSTED", { listingUrl: watch.hit });
       } else if (watch.clickLikely) {
@@ -8628,10 +17136,13 @@
           "Publish button still present but the submission state is ambiguous — no second click; Selling-page verification decides", "");
       }
     }
-    if (hit) {
+    if (hit && !publishHitNeedsScan381(hit)) {
       say("Listing confirmed live ✓", "#15803d");
       await report("AUTOLAUNCH_JOB_POSTED", { listingUrl: hit });
     } else {
+      // No passive hit — or (v2.1.181) the hit is a
+      // Selling-page landing, which is not proof of
+      // life: the scan settles posted-vs-held.
       await escalateToSellingVerification();
     }
   } catch (err) {
