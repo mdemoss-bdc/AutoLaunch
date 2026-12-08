@@ -2016,10 +2016,7 @@
     const make = normText(carLike.make);
     const model = normText(carLike.model);
     if (!year || !make || !model) return false;
-    const joined = normText(
-      `${carLike.year || ""} ${carLike.make || ""} ${carLike.model || ""}`);
-    const titleOk = t.includes(joined) ||
-      (t.includes(year) && t.includes(make) && t.includes(model));
+    const titleOk = titleFormsMatch401(t, carLike, year, make, model);
     if (!titleOk) return false;
     const price = moneyNumber(carLike.price);
     if (price === null || price <= 0) return false; // strict: no price, no match
@@ -2036,10 +2033,7 @@
     const make = normText(carLike.make);
     const model = normText(carLike.model);
     if (!year || !make || !model) return false;
-    const joined = normText(
-      `${carLike.year || ""} ${carLike.make || ""} ${carLike.model || ""}`);
-    return t.includes(joined) ||
-      (t.includes(year) && t.includes(make) && t.includes(model));
+    return titleFormsMatch401(t, carLike, year, make, model);
   }
   // Shell classification (v2.52, header note 26): a strict-match
   // card is NOT necessarily a listing. When Facebook refuses a
@@ -2162,6 +2156,38 @@
     return "absent";
   }
   // [PURE-DELETE-367-END]
+  // [PURE-TRIMFORMS-401-BEGIN] — extracted and unit-
+  // exercised by the test harness; keep free of
+  // DOM/chrome references (plain values in, plain values
+  // out; normText is the one shared helper, as in the
+  // [PURE-DELETE] block above). The both-forms title
+  // ruling (v2.1.201, header note 107): the delete and
+  // price-edit matchers try BOTH composed forms of the
+  // title — with the captured trim, and the pre-trim
+  // year/make/model form. A car posted before its trim
+  // was captured is live under the plain form, and its
+  // record gaining a trim must not orphan the listing
+  // (the 2.1.198 lesson, one level up). The parts
+  // fallback and every identity rule downstream (price
+  // handling, ambiguity refusal) are untouched.
+  function listingTitleForms401(carLike) {
+    const o = carLike || {};
+    const base = `${o.year || ""} ${o.make || ""} ${o.model || ""}`;
+    const forms = [];
+    const suffix = listingTrim401(o);
+    if (suffix) forms.push(normText(`${base} ${suffix}`));
+    forms.push(normText(base));
+    return forms.filter((f, i) => f && forms.indexOf(f) === i);
+  }
+  function titleFormsMatch401(t, carLike, year, make, model) {
+    const forms = listingTitleForms401(carLike);
+    for (const f of forms) {
+      if (f && t.includes(f)) return true;
+    }
+    return t.includes(year) && t.includes(make) &&
+      t.includes(model);
+  }
+  // [PURE-TRIMFORMS-401-END]
 
   // ---- React-safe value setting -----------------------------------------
   function nativeSetValue(el, value) {
@@ -6532,6 +6558,81 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
     }
     return `✅ ${src}`;
   }
+  // [PURE-TRIM-401-BEGIN] — extracted and unit-exercised by
+  // the test harness; keep free of DOM/chrome references
+  // (plain values in, plain values out). Vehicle trim
+  // (v2.1.201, header note 107 — Matthew, 2026-12-08): the
+  // scraper captures the car's trim into vdp_features.trim
+  // (the VDP's own name first, the vPIC decode as fallback,
+  // conflicts left unset — never guessed); the claim-time
+  // inventory fetch is select-*, so the payload rides the
+  // job's car row with no new plumbing. These functions
+  // decide what the listing carries:
+  //   listingTrim401 — the trim suffix for a composed
+  //     title: the captured trim with any leading tokens
+  //     the model already ends with dropped ("Silverado
+  //     1500" + "1500 RST" -> "RST"), and "" when the
+  //     model already carries the whole trim or no trim
+  //     was captured.
+  //   listingTitleTrimSlot401 — the plain title's trim
+  //     slot: a captured trim governs the slot (even when
+  //     its suffix resolves to ""); no captured trim and
+  //     the slot is exactly the pre-2.1.201 value (the
+  //     raw stored car.trim), so an uncaptured car
+  //     composes byte-identically to 2.1.200.
+  //   richTitleTrimSlot401 — the rich header's slot: the
+  //     same governing rule over richTrimDisplay, the
+  //     repaired stored trim the header already prints.
+  function trimKey401(s) {
+    return String(s == null ? "" : s).toLowerCase()
+      .replace(/[^a-z0-9]+/g, "");
+  }
+  function listingTrim401(car) {
+    const vf = (car && typeof car.vdp_features === "object" &&
+      car.vdp_features) ? car.vdp_features : null;
+    const raw = (vf && typeof vf.trim === "string")
+      ? vf.trim.trim().replace(/\s+/g, " ") : "";
+    if (!raw) return "";
+    const model = String((car && car.model) || "").trim()
+      .replace(/\s+/g, " ");
+    if (!model) return raw;
+    const mKeys = model.split(" ").map(trimKey401).filter(Boolean);
+    const tToks = raw.split(" ");
+    const tKeys = tToks.map(trimKey401);
+    if (!mKeys.length || tKeys.some(k => !k)) return raw;
+    const joined = " " + mKeys.join(" ") + " ";
+    if (joined.includes(" " + tKeys.join(" ") + " ")) return "";
+    let overlap = 0;
+    const maxOv = Math.min(mKeys.length, tKeys.length - 1);
+    for (let k = maxOv; k > 0; k--) {
+      let same = true;
+      for (let i = 0; i < k; i++) {
+        if (mKeys[mKeys.length - k + i] !== tKeys[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) { overlap = k; break; }
+    }
+    return tToks.slice(overlap).join(" ");
+  }
+  function trimCaptured401(car) {
+    const vf = (car && typeof car.vdp_features === "object" &&
+      car.vdp_features) ? car.vdp_features : null;
+    return !!(vf && typeof vf.trim === "string" && vf.trim.trim());
+  }
+  function listingTitleTrimSlot401(car) {
+    return trimCaptured401(car)
+      ? listingTrim401(car)
+      : String((car && car.trim) || "");
+  }
+  function richTitleTrimSlot401(car) {
+    return trimCaptured401(car)
+      ? listingTrim401(car)
+      : richTrimDisplay(car);
+  }
+  // [PURE-TRIM-401-END]
+
   function buildRichDescription(car, settings) {
     const vf = (car && typeof car.vdp_features === "object" &&
       car.vdp_features) ? car.vdp_features : null;
@@ -6562,7 +6663,7 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
       ? { miles: stored, defaulted: isNew && stored === 1000 }
       : { miles: 1000, defaulted: true };
     const title = (`${car.year || ""} ${car.make || ""} ` +
-      `${car.model || "Vehicle"} ${richTrimDisplay(car)}`)
+      `${car.model || "Vehicle"} ${richTitleTrimSlot401(car)}`)
       .trim().replace(/\s+/g, " ");
     const stockRaw = (car.stock_num != null &&
       String(car.stock_num).trim())
@@ -6770,7 +6871,7 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
       });
       if (rich) return rich;
     }
-    const title = `${car.year || ""} ${car.make || ""} ${car.model || "Vehicle"} ${car.trim || ""}`.trim();
+    const title = `${car.year || ""} ${car.make || ""} ${car.model || "Vehicle"} ${listingTitleTrimSlot401(car)}`.trim();
     const lm = listingMileage();
     // Stock number (v2.1.43, Matthew's request): with the user's
     // include_stock preference on, the description names the stock

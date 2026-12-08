@@ -1749,6 +1749,7 @@ def _extract_vdp_features(html: str) -> dict:
         "transmission_detail": None,
         "fuel_detail": None,
         "drivetrain_detail": None,
+        "trim_detail": None,
     }
     try:
         if not html:
@@ -2008,6 +2009,53 @@ def _extract_vdp_features(html: str) -> dict:
             payload["drivetrain_detail"] = info["Drivetrain"]
         if payload["drivetrain_detail"] is None and info.get("Drive Type"):
             payload["drivetrain_detail"] = info["Drive Type"]
+        # Trim (2026-12-08): the page's own full name for the
+        # car — the JSON-LD vehicle name ("2025 Kia K5
+        # GT-Line") — stored RAW as trim_detail, parallel to
+        # drivetrain_detail. The specs build (below) derives
+        # the trim tail from it against the car's own
+        # year/make/model and falls back to the vPIC decode;
+        # conflicting sources leave the trim unset (see
+        # _resolve_trim). The JSON-LD blocks sit AFTER the
+        # cross-sell fence, so — exactly like the claims loop
+        # below — the scan runs over the full document and
+        # prefers Vehicle / Car / Product items; the
+        # resolution's year/make/model prefix strip fences
+        # any other car's name out (it cannot strip, so it
+        # yields no candidate).
+        _name_hits = []
+        for _nm in re.finditer(
+            r'<script[^>]+application/ld\+json[^>]*>(.*?)</script>',
+            html,
+            re.S | re.I,
+        ):
+            try:
+                _ndata = json.loads(_nm.group(1).strip())
+            except Exception:
+                continue
+            _nitems = (
+                _ndata if isinstance(_ndata, list)
+                else (_ndata.get("@graph")
+                      if isinstance(_ndata, dict)
+                      and isinstance(_ndata.get("@graph"), list)
+                      else [_ndata])
+            )
+            for _nit in _nitems:
+                if (isinstance(_nit, dict)
+                        and isinstance(_nit.get("name"), str)
+                        and re.match(r"^\d{4}\s+\S",
+                                     _nit["name"].strip())):
+                    _ntype = str(_nit.get("@type") or "")
+                    _name_hits.append(
+                        (_ntype in ("Vehicle", "Car", "Product"),
+                         _nit["name"].strip())
+                    )
+        for _typed, _nval in _name_hits:
+            if _typed:
+                payload["trim_detail"] = _nval
+                break
+        if payload["trim_detail"] is None and _name_hits:
+            payload["trim_detail"] = _name_hits[0][1]
 
         # ---- claims + packages: the JSON-LD description prose of
         # the subject car's own Product/Vehicle item — the same
@@ -2118,6 +2166,7 @@ def _extract_vdp_features(html: str) -> dict:
         or payload["all_features"]
         or payload["packages"]
         or payload["engine_detail"]
+        or payload["trim_detail"]
     ):
         return payload
     return None
@@ -2314,6 +2363,158 @@ def _drivetrain_from_vpic(raw, car):
     return None
 
 
+# =============================================================================
+# TRIM (2026-12-08, Matthew: pull the trim off the car's own
+# page / decode and put it on the Marketplace listing —
+# title and description). vdp_features.trim, the display
+# string the helper appends after year/make/model
+# ("2025 Kia K5 GT-Line"). Sources, in the Dec 6 specs
+# build's precedence:
+# * the car's own VDP first — the tail of the page's
+#   JSON-LD vehicle name after the car's own year / make /
+#   model are stripped from its front (trim_detail,
+#   harvested raw by _extract_vdp_features). The tail is
+#   the dealer's own words for this exact car, model-
+#   variant words included ("350 LUXURY AWD" on a TX,
+#   whose stored model is just "TX") — the composed
+#   listing title then reads exactly as the dealer names
+#   the car.
+# * the NHTSA vPIC decode's Trim field as the fallback
+#   (the same batched decode the specs build already
+#   runs), validated hard: vPIC sometimes files the model
+#   variant or a factory code there instead of a trim.
+# NEVER GUESSED, exactly like drivetrain: when the page
+# and the decode both speak and DISAGREE (a Sienna the
+# dealer markets as "Woodland Edition" whose VIN decodes
+# "XLE"), the trim stays UNSET — no source is promoted
+# over the other on a conflict. A trim a previous sync
+# already resolved is kept while no fresh source speaks.
+# =============================================================================
+
+def _trim_norm(s):
+    """Comparison form: lowercase, non-alnum runs to one
+    space, collapsed. "GT-Line" and "GT Line" compare
+    equal; casing of the DISPLAY string is untouched."""
+    return " ".join(
+        re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).split()
+    )
+
+
+def _trim_valid_shape(s):
+    """A displayable trim is short prose: 1-5 tokens,
+    <= 40 chars, and never carries the car's VIN or a
+    URL-slug tail. Anything else is not a trim."""
+    if not s:
+        return False
+    t = " ".join(str(s).split())
+    if not t or len(t) > 40:
+        return False
+    toks = t.split(" ")
+    if not (1 <= len(toks) <= 5):
+        return False
+    if re.search(r"\b[A-HJ-NPR-Z0-9]{17}\b", t):
+        return False
+    return True
+
+
+def _trim_from_vdp_name(name, car):
+    """Page candidate: the tail of the car's JSON-LD name
+    ("2027 Lexus TX 350 LUXURY AWD") after the car's own
+    year, make and model are stripped from its front, in
+    that order, token by token (case-insensitive). Any
+    mismatch — the name does not start with this car's
+    year, the make does not follow, the model tokens do
+    not prefix the remainder — yields None: where the
+    model ends cannot be told, the trim is not guessed.
+    The remainder is returned in the page's own casing."""
+    car = car or {}
+    year = str(car.get("year") or "").strip()
+    if not year:
+        return None
+    toks = str(name or "").split()
+    if len(toks) < 2 or toks[0] != year:
+        return None
+    rest = toks[1:]
+
+    def _strip_prefix(rest, phrase):
+        want = str(phrase or "").split()
+        if not want or len(rest) < len(want):
+            return None
+        for i, w in enumerate(want):
+            if rest[i].lower() != w.lower():
+                return None
+        return rest[len(want):]
+
+    rest = _strip_prefix(rest, car.get("make"))
+    if rest is None:
+        return None
+    rest = _strip_prefix(rest, car.get("model"))
+    if rest is None:
+        return None
+    cand = " ".join(rest)
+    return cand if _trim_valid_shape(cand) else None
+
+
+def _trim_from_vpic(raw, car):
+    """vPIC Trim -> display trim, validated. The decoder
+    sometimes files something that is not a trim at all:
+    a bare model number ("350" for an RX), a "series"
+    label, or a factory code glued to the model stem
+    ("GLC300-4M" for a GLC) — each is rejected, never
+    cleaned into a guess."""
+    car = car or {}
+    t = " ".join(str(raw or "").split())
+    if not _trim_valid_shape(t):
+        return None
+    if re.fullmatch(r"[0-9][0-9,.\s]*", t):
+        return None  # a bare number is a model variant
+    low = t.lower()
+    if "series" in low:
+        return None
+    if re.search(r"[A-Za-z]+\d+-\d", t):
+        return None  # factory code shape ("GLC300-4M")
+    norm = _trim_norm(t)
+    if norm in (_trim_norm(car.get("make")),
+                _trim_norm(car.get("model"))):
+        return None  # the make/model itself, not a trim
+    _model_first = (
+        str(car.get("model") or "").lower().replace("-", " ").split()
+        or [""]
+    )[0]
+    model_letters = re.sub(r"[^a-z]", "", _model_first)
+    trim_letters = re.sub(r"[^a-z]", "", low)
+    if (len(model_letters) >= 2 and len(trim_letters) > len(model_letters)
+            and trim_letters.startswith(model_letters)
+            and re.search(r"\d", t)):
+        return None  # factory code built on the model stem
+    return t
+
+
+def _resolve_trim(page, vpic, stored):
+    """Precedence + the conflict rule. Page and decode
+    both present: they agree when either normalized form
+    contains the other ("1500 RST" agrees with "RST";
+    "350 PREMIUM+ AWD" agrees with "350") and the PAGE's
+    words win; a real disagreement ("Woodland Edition"
+    vs "XLE") leaves the trim UNSET. Page alone wins;
+    with no fresh page word, a previously resolved trim
+    stands; the decode fills what nothing else states."""
+    if page and vpic:
+        pn, vn = _trim_norm(page), _trim_norm(vpic)
+        if (pn and vn
+                and ((" " + pn + " ") in (" " + vn + " ")
+                     or (" " + vn + " ") in (" " + pn + " "))):
+            return page
+        return None
+    if page:
+        return page
+    if stored and _trim_valid_shape(stored):
+        return stored
+    if vpic:
+        return vpic
+    return None
+
+
 def _specs_is_hybrid(car, engine_detail, fuel_label, electrification):
     """Hybrid for the HP-skip rule: the resolved fuel label,
     the vPIC electrification level, or the word "hybrid" in
@@ -2345,8 +2546,8 @@ def _vpic_decode_batch(vins):
     """Decode VINs against NHTSA vPIC (manufacturer Part 565
     submissions; free, no key), up to 50 VINs per POST. Returns
     {VIN: {"disp_l", "hp", "cyl", "fuel", "electrification",
-    "drive_raw"}} with None for every blank the decoder
-    leaves. NEVER raises:
+    "drive_raw", "trim_raw"}} with None for every blank the
+    decoder leaves. NEVER raises:
     a transport or payload error yields {} for that chunk, and
     the caller falls back to page-parsed specs (fail-open)."""
     from urllib import request as _urlrequest
@@ -2404,6 +2605,7 @@ def _vpic_decode_batch(vins):
                     "fuel": fuel,
                     "electrification": elec or None,
                     "drive_raw": str(row.get("DriveType") or "") or None,
+                    "trim_raw": str(row.get("Trim") or "") or None,
                 }
         except Exception as e:
             print(f"[!] vPIC decode warning (non-fatal): {e}")
@@ -2465,6 +2667,15 @@ async def _attach_engine_specs(cars) -> int:
             drive = _normalize_drivetrain(vf.get("drivetrain_detail"))
             if drive is None:
                 drive = _normalize_drivetrain(vf.get("drivetrain"))
+            # Trim (2026-12-08): the page candidate is derived
+            # now (it needs the car's own year/make/model); the
+            # decode is consulted while no trim has resolved
+            # yet, so the conflict rule runs on both sources
+            # before anything is stored (see _resolve_trim).
+            page_trim = _trim_from_vdp_name(vf.get("trim_detail"), car)
+            stored_trim = vf.get("trim")
+            if not isinstance(stored_trim, str) or not stored_trim.strip():
+                stored_trim = None
             complete = (
                 disp is not None and cyl is not None
                 and fuel is not None
@@ -2474,9 +2685,10 @@ async def _attach_engine_specs(cars) -> int:
                 "car": car, "vf": vf, "disp": disp, "cyl": cyl,
                 "fuel": fuel, "hp": hp, "hybrid_pre": hybrid_pre,
                 "drive": drive,
+                "page_trim": page_trim, "stored_trim": stored_trim,
             }
             plans.append(plan)
-            if not complete or drive is None:
+            if not complete or drive is None or stored_trim is None:
                 vin = str(car.get("vin") or "").strip().upper()
                 plan["vin"] = vin
                 if vin and vin not in _VPIC_CACHE:
@@ -2541,6 +2753,17 @@ async def _attach_engine_specs(cars) -> int:
                 )
             if drive:
                 plan["vf"]["drivetrain"] = drive
+            # Trim lands independently of the engine specs,
+            # like drivetrain: written only when resolved —
+            # an unresolved or conflicted car keeps whatever
+            # it had, never a placeholder.
+            trim = _resolve_trim(
+                plan.get("page_trim"),
+                _trim_from_vpic(rec.get("trim_raw"), plan["car"]),
+                plan.get("stored_trim"),
+            )
+            if trim:
+                plan["vf"]["trim"] = trim
         return built
     except Exception as e:
         print(f"[!] Engine-specs build warning (non-fatal): {e}")
@@ -3165,8 +3388,9 @@ async def enrich_cars_with_vdp(context, cars: List[dict]) -> int:
         # RICH DESCRIPTION payload (2026-11-10): ride the VDP parse
         # onto the car record (stored on scraped_inventory
         # .vdp_features). Set ONLY when the parse found something
-        # real — highlights, the full list, packages, or a detailed
-        # engine string. An empty parse (stripped-variant page, a
+        # real — highlights, the full list, packages, a detailed
+        # engine string, or the car's JSON-LD name (trim_detail).
+        # An empty parse (stripped-variant page, a
         # platform without these blocks) leaves the key unset, so
         # the upsert can never erase a payload a previous sync
         # captured. Fail-open like the CARFAX block above it.
@@ -3177,6 +3401,7 @@ async def enrich_cars_with_vdp(context, cars: List[dict]) -> int:
                 or _vf.get("all_features")
                 or _vf.get("packages")
                 or _vf.get("engine_detail")
+                or _vf.get("trim_detail")
             ):
                 car["vdp_features"] = _vf
         except Exception as e:

@@ -12317,6 +12317,81 @@ function richJtDriveLine(driveVal, tokenText) {
   }
   return `✅ ${src}`;
 }
+// [PURE-TRIM-401-BEGIN] — extracted and unit-exercised by
+// the test harness; keep free of DOM/chrome references
+// (plain values in, plain values out). Vehicle trim
+// (v2.1.201, header note 107 — Matthew, 2026-12-08): the
+// scraper captures the car's trim into vdp_features.trim
+// (the VDP's own name first, the vPIC decode as fallback,
+// conflicts left unset — never guessed); the claim-time
+// inventory fetch is select-*, so the payload rides the
+// job's car row with no new plumbing. These functions
+// decide what the listing carries:
+//   listingTrim401 — the trim suffix for a composed
+//     title: the captured trim with any leading tokens
+//     the model already ends with dropped ("Silverado
+//     1500" + "1500 RST" -> "RST"), and "" when the
+//     model already carries the whole trim or no trim
+//     was captured.
+//   listingTitleTrimSlot401 — the plain title's trim
+//     slot: a captured trim governs the slot (even when
+//     its suffix resolves to ""); no captured trim and
+//     the slot is exactly the pre-2.1.201 value (the
+//     raw stored car.trim), so an uncaptured car
+//     composes byte-identically to 2.1.200.
+//   richTitleTrimSlot401 — the rich header's slot: the
+//     same governing rule over richTrimDisplay, the
+//     repaired stored trim the header already prints.
+function trimKey401(s) {
+  return String(s == null ? "" : s).toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+}
+function listingTrim401(car) {
+  const vf = (car && typeof car.vdp_features === "object" &&
+    car.vdp_features) ? car.vdp_features : null;
+  const raw = (vf && typeof vf.trim === "string")
+    ? vf.trim.trim().replace(/\s+/g, " ") : "";
+  if (!raw) return "";
+  const model = String((car && car.model) || "").trim()
+    .replace(/\s+/g, " ");
+  if (!model) return raw;
+  const mKeys = model.split(" ").map(trimKey401).filter(Boolean);
+  const tToks = raw.split(" ");
+  const tKeys = tToks.map(trimKey401);
+  if (!mKeys.length || tKeys.some(k => !k)) return raw;
+  const joined = " " + mKeys.join(" ") + " ";
+  if (joined.includes(" " + tKeys.join(" ") + " ")) return "";
+  let overlap = 0;
+  const maxOv = Math.min(mKeys.length, tKeys.length - 1);
+  for (let k = maxOv; k > 0; k--) {
+    let same = true;
+    for (let i = 0; i < k; i++) {
+      if (mKeys[mKeys.length - k + i] !== tKeys[i]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) { overlap = k; break; }
+  }
+  return tToks.slice(overlap).join(" ");
+}
+function trimCaptured401(car) {
+  const vf = (car && typeof car.vdp_features === "object" &&
+    car.vdp_features) ? car.vdp_features : null;
+  return !!(vf && typeof vf.trim === "string" && vf.trim.trim());
+}
+function listingTitleTrimSlot401(car) {
+  return trimCaptured401(car)
+    ? listingTrim401(car)
+    : String((car && car.trim) || "");
+}
+function richTitleTrimSlot401(car) {
+  return trimCaptured401(car)
+    ? listingTrim401(car)
+    : richTrimDisplay(car);
+}
+// [PURE-TRIM-401-END]
+
 function buildRichDescription(car, settings) {
   const vf = (car && typeof car.vdp_features === "object" &&
     car.vdp_features) ? car.vdp_features : null;
@@ -12347,7 +12422,7 @@ function buildRichDescription(car, settings) {
     ? { miles: stored, defaulted: isNew && stored === 1000 }
     : { miles: 1000, defaulted: true };
   const title = (`${car.year || ""} ${car.make || ""} ` +
-    `${car.model || "Vehicle"} ${richTrimDisplay(car)}`)
+    `${car.model || "Vehicle"} ${richTitleTrimSlot401(car)}`)
     .trim().replace(/\s+/g, " ");
   const stockRaw = (car.stock_num != null &&
     String(car.stock_num).trim())
@@ -12572,7 +12647,7 @@ function buildShareTextForCar(car, job) {
   const lm = (stored !== null && stored >= 300)
     ? { miles: stored, defaulted: isNew && stored === 1000, isNew }
     : { miles: 1000, defaulted: true, isNew };
-  const title = `${car.year || ""} ${car.make || ""} ${car.model || "Vehicle"} ${car.trim || ""}`.trim();
+  const title = `${car.year || ""} ${car.make || ""} ${car.model || "Vehicle"} ${listingTitleTrimSlot401(car)}`.trim();
   const stockRaw = (car.stock_num != null && String(car.stock_num).trim())
     ? car.stock_num : car.stock_number;
   const stock = stockRaw != null ? String(stockRaw).trim() : "";
