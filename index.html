@@ -2176,7 +2176,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.199 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.200 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -3887,7 +3887,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
               </h3>
 
               <p class="text-sm text-slate-500">
-                Turn this on if you keep AutoLaunch and Facebook open on a second monitor. Posts — videos included — will keep running on that screen while you work on your main one, instead of waiting until you step away. Leave it off if you use a single screen.
+                Turn this on if you keep AutoLaunch and Facebook open on a second monitor. Posts — videos included — will keep running on that screen while you work on your main one, instead of waiting until you step away. When a post, delete, or price edit starts, the helper also brings the Marketplace window up on that screen so you can watch it work. Leave it off if you use a single screen.
               </p>
 
             </div>
@@ -5697,7 +5697,12 @@ let vacationModeEnabled = false;
 // run the video step on a second screen without waiting for
 // the desk to go idle, as long as the posting page itself
 // reads visible there; off, posting keeps the idle-gated
-// fronting behavior exactly as before.
+// fronting behavior exactly as before. From v2.1.200 the
+// same switch is also the helper's only word on whether
+// the desk runs two screens: while it is on, a post,
+// delete, or price edit raises the Marketplace window on
+// its own screen at job start so the user can watch it
+// work; the helper never detects displays itself.
 let dualMonitorEnabled = false;
 // Marketplace check (Matthew, 2026-12-04): user_settings
 // .marketplace_sweep_enabled. DEFAULT OFF — only an explicit

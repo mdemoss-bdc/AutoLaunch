@@ -7992,6 +7992,24 @@ async function checkQueue() {
         await chrome.storage.local.set({ current_posting_job: j });
       }
     }
+    // [DUALRAISE-400] (v2.1.200, header note 106):
+    // on a dual-monitor account the launch raises
+    // the work window on its own screen — once,
+    // here, with the job tab recorded and before
+    // the job's first step — so the user can watch
+    // from the other screen. The ruling is the pure
+    // launch ruling over the payload just stored
+    // (its dualMonitor187 is the account's Dual
+    // monitors switch, read at claim time); every
+    // other launch — switch off, share, attach —
+    // falls through to the keep-awake step exactly
+    // as .199 left it. The raise is fail-open and
+    // its answer is not read: a raise that could
+    // not happen never costs the job its run.
+    if (jobTab && jobTab.id != null &&
+        dualRaiseApplies400(jobPayload)) {
+      await alDualRaise400(jobTab.id);
+    }
     await alKeepAwakeCycle(true, userId);
   } catch (err) {
     console.error("[AutoLaunch] Queue check error:", err);
@@ -8448,6 +8466,90 @@ function dualFrontRoute187(s) {
   return "dual";
 }
 // [PURE-DUAL187-END]
+// 106. DUAL-SCREEN RAISE (v2.1.200 — Matthew,
+//     2026-12-08): the app's Dual monitors switch is
+//     the desk's own declaration that it runs two
+//     screens (Matthew: "if in the app the dual
+//     screen button is on it knows theres dual
+//     screens") — the helper never detects displays,
+//     and no permission or heuristic guesses at them.
+//     The switch (user_settings.dual_monitor_enabled)
+//     already rides every job as dualMonitor187
+//     (v2.1.187, where it opened the video step's
+//     tab-only fronting route). From this build it
+//     also raises the work screen at job start: when
+//     a post, delete or update_price job launches on
+//     a dual-monitor account, the helper brings its
+//     work window up on its own screen — restored if
+//     minimized, the job tab made its window's
+//     active tab, the window focused — so the user
+//     can watch the work from the other screen. Once
+//     per job, at the launch, and never again: a
+//     user who clicks away mid-job is left alone.
+//     Share and attach jobs do not raise, and
+//     neither do the verify, reconcile,
+//     orphan-recovery or sweep launches — background
+//     machinery stays as quiet as .199 left it. The
+//     switch off (or a job stored before the field
+//     existed) runs the .199 launch byte-for-byte.
+//     Fail-open: a raise that errors is reported in
+//     its answer and the job proceeds exactly as
+//     .199 ran it.
+
+// [PURE-DUALRAISE-400-BEGIN] — extracted and unit-
+// exercised by the test harness; keep free of
+// DOM/chrome references (plain values in, a plain
+// ruling out).
+// dualRaiseApplies400(job): the launch ruling. The
+// account's Dual monitors switch rides the job as
+// dualMonitor187 (set at claim time from
+// user_settings.dual_monitor_enabled — the same
+// settings read that gates the video step's dual
+// route); only the three user-visible job actions
+// raise.
+function dualRaiseApplies400(job) {
+  if (!job || job.dualMonitor187 !== true) return false;
+  return job.action === "post" || job.action === "delete" ||
+    job.action === "update_price";
+}
+// [PURE-DUALRAISE-400-END]
+
+// The raise itself (v2.1.200, header note 106):
+// restore the job tab's window if it is minimized,
+// make the job tab its window's active tab, and
+// focus the window — in that order, each step only
+// when it is not already true, so an already-up
+// screen costs no calls. Deliberately NOT the step
+// fronting of the 380 block (which restores focus
+// afterwards) and NOT the 394 price front (which
+// fires mid-flow): this raise happens once, at the
+// launch, and the window simply stays up — staying
+// up is the feature.
+async function alDualRaise400(tabId) {
+  let tab = null;
+  try { tab = await chrome.tabs.get(tabId); } catch (e) {}
+  if (!tab || tab.windowId == null) {
+    return { ok: false, error: "dualraise400_no_tab" };
+  }
+  let win = null;
+  try { win = await chrome.windows.get(tab.windowId); } catch (e) {}
+  if (!win) return { ok: false, error: "dualraise400_no_window" };
+  try {
+    if (win.state === "minimized") {
+      await chrome.windows.update(tab.windowId, { state: "normal" });
+    }
+    if (!tab.active) {
+      await chrome.tabs.update(tabId, { active: true });
+    }
+    if (!win.focused) {
+      await chrome.windows.update(tab.windowId, { focused: true });
+    }
+  } catch (e) {
+    return { ok: false, error: "dualraise400_failed" };
+  }
+  return { ok: true };
+}
+
 // [PRICE-FRONT-394-BEGIN] — price-edit foregrounding
 // (v2.1.195; Matthew, 2026-12-06): the update_price
 // editor phases run in a background tab today, and
