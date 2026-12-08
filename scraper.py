@@ -55,7 +55,9 @@ async def extract_cards_from_page(page, default_condition: str = "Used", active_
             'Subaru', 'Nissan', 'Hyundai', 'Kia', 'BMW', 'Mercedes-Benz', 
             'Audi', 'Lexus', 'Ram', 'Dodge', 'Chrysler', 'Mazda', 'Volkswagen', 
             'VW', 'Cadillac', 'Buick', 'Acura', 'Lincoln', 'Volvo', 'Infiniti', 
-            'Porsche', 'Mitsubishi'
+            'Porsche', 'Mitsubishi', 'Land Rover', 'Tesla', 'Genesis', 
+            'Jaguar', 'Alfa Romeo', 'Mini', 'Rivian', 'Lucid', 'Maserati', 
+            'Bentley', 'Aston Martin'
         ];
 
         function parseFromUrl(url) {
@@ -63,11 +65,33 @@ async def extract_cards_from_page(page, default_condition: str = "Used", active_
             // Matches formats like: /used-Huntington-2020-Lincoln-NAUTILUS-SUV-2LMPJ8K94LBL05090
             const m = url.match(/(?:used|new|cpo|certified)-[^-]+-(\\d{4})-([A-Za-z0-9]+)-([A-Za-z0-9]+)(?:-([A-Za-z0-9_-]+))?/i);
             if (m) {
+                let make = m[2].charAt(0).toUpperCase() + m[2].slice(1).toLowerCase();
+                let model = m[3].charAt(0).toUpperCase() + m[3].slice(1).toLowerCase();
+                let trim = (m[4] || '');
+                // Two-word makes the single-token make capture can
+                // never see whole: a Land Rover slug yields make
+                // "Land" and reads "Rover" as the model. When the
+                // make token plus the model token form a known
+                // two-word make and a further token follows, that
+                // token becomes the model instead.
+                const TWO_WORD_MAKES = {
+                    'LAND ROVER': 'Land Rover', 'ALFA ROMEO': 'Alfa Romeo',
+                    'ASTON MARTIN': 'Aston Martin'
+                };
+                const makePair = (m[2] + ' ' + m[3]).toUpperCase();
+                if (TWO_WORD_MAKES[makePair] && trim) {
+                    make = TWO_WORD_MAKES[makePair];
+                    const parts = trim.split('-').filter(Boolean);
+                    if (parts.length) {
+                        model = parts[0].charAt(0).toUpperCase() + parts[0].slice(1).toLowerCase();
+                        trim = parts.slice(1).join('-');
+                    }
+                }
                 return {
                     year: parseInt(m[1]),
-                    make: m[2].charAt(0).toUpperCase() + m[2].slice(1).toLowerCase(),
-                    model: m[3].charAt(0).toUpperCase() + m[3].slice(1).toLowerCase(),
-                    trim: (m[4] || '').replace(/SUV|Sedan|Truck|Coupe/gi, '').trim()
+                    make: make,
+                    model: model,
+                    trim: trim.replace(/SUV|Sedan|Truck|Coupe/gi, '').trim()
                 };
             }
             return null;

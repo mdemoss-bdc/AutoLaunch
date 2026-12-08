@@ -140,7 +140,9 @@ async def extract_cards_from_page(page, default_condition: str = "Used", active_
             'Subaru', 'Nissan', 'Hyundai', 'Kia', 'BMW', 'Mercedes-Benz', 
             'Audi', 'Lexus', 'Ram', 'Dodge', 'Chrysler', 'Mazda', 'Volkswagen', 
             'VW', 'Cadillac', 'Buick', 'Acura', 'Lincoln', 'Volvo', 'Infiniti', 
-            'Porsche', 'Mitsubishi'
+            'Porsche', 'Mitsubishi', 'Land Rover', 'Tesla', 'Genesis', 
+            'Jaguar', 'Alfa Romeo', 'Mini', 'Rivian', 'Lucid', 'Maserati', 
+            'Bentley', 'Aston Martin'
         ];
 
         function parseFromUrl(url) {
@@ -162,6 +164,23 @@ async def extract_cards_from_page(page, default_condition: str = "Used", active_
             if (m[2].toUpperCase() === 'GMC') makeOut = 'GMC';
             const tokens = m[3].split(/[-+]/).filter(Boolean);
             if (!tokens.length) return null;
+            // Two-word makes the single-token make capture can never
+            // see whole: the capture stops at the first hyphen, so a
+            // Land Rover slug yields make "Land" and reads "Rover" as
+            // the model. Mirror of the TWO_WORD model handling below:
+            // when the make token plus the first tail token form a
+            // known two-word make, consume that token into the make.
+            const TWO_WORD_MAKES = {
+                'LAND ROVER': 'Land Rover', 'ALFA ROMEO': 'Alfa Romeo',
+                'ASTON MARTIN': 'Aston Martin'
+            };
+            if (tokens.length > 1) {
+                const makePair = m[2].toUpperCase() + ' ' + tokens[0].toUpperCase();
+                if (TWO_WORD_MAKES[makePair]) {
+                    makeOut = TWO_WORD_MAKES[makePair];
+                    tokens.shift();
+                }
+            }
             let modelOut = titleWord(tokens[0]);
             let rest = tokens.slice(1);
             const mu = tokens[0].toUpperCase();
