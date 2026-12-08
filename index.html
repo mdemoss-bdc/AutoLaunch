@@ -4431,7 +4431,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             </button>
           </div>
           <p class="text-sm text-slate-500 mb-4">
-            Everyone registered. Force scrape queues a fresh inventory sync for that account — the same sync their own Sync Inventory button runs.
+            Everyone registered. Force scrape queues a fresh inventory sync for that account — the same sync their own Sync Inventory button runs. The account controls under each user can also reset their password, or delete the account and all of its data.
           </p>
           <p id="ownerUsersMsg" class="text-xs font-medium mb-3 hidden"></p>
           <div id="ownerForceAnywayWrap" class="mb-3 hidden">
@@ -6562,7 +6562,7 @@ function ownerUserDetailsHtml(u) {
     '</div>' +
     '<p class="text-xs text-slate-500 mt-0.5">' + escapeHtml(u.email || "") + " \u00b7 " + escapeHtml(state) + (joined ? " \u00b7 joined " + joined : "") + '</p>' +
     '<p class="text-[11px] text-slate-400 font-mono mt-1 cursor-pointer" title="Click to copy the user ID" onclick="ownerCopyUserId(\'' + u.user_id + '\', this)">' + u.user_id + '</p>' +
-    "</div>";
+    ownerAdminControlsHtml(u) + "</div>";
 }
 
 function ownerSelectedUser() {
@@ -6672,6 +6672,136 @@ async function ownerCopyUserId(id, el) {
     const old = el.textContent;
     el.textContent = "Copied \u2713";
     setTimeout(() => { el.textContent = old; }, 1500);
+  }
+}
+
+
+// ===== OWNER ADMIN — RESET PASSWORD + DELETE USER (Matthew only) =====
+// The destructive half of the Owner console. Both actions run in
+// the owner-admin Edge Function, which re-verifies Matthew's JWT
+// against the enrolled owner_totp row AND consumes a fresh
+// authenticator code (owner_totp_verify) on every request — the
+// code that unlocked this tab is already spent and will not work
+// twice, so each action asks for the current code at tap time.
+// Nothing here is security; the function is the wall.
+async function ownerAdminInvoke(body) {
+  try {
+    const { data, error } = await supabaseClient.functions.invoke("owner-admin", { body: body });
+    if (error) {
+      const code = await billingFunctionErrorCode(error);
+      if (code === "forbidden") return { ok: false, message: "This tool only works on the owner account." };
+      return { ok: false, message: "The request didn't go through — try again." };
+    }
+    return data || { ok: false, message: "No answer from the server — try again." };
+  } catch (e) {
+    return { ok: false, message: "The request didn't go through — try again." };
+  }
+}
+
+function ownerAdminMsg(text, isError) {
+  const el = document.getElementById("ownerAdminMsg");
+  if (!el) return;
+  el.innerText = text;
+  el.className = "text-xs font-medium mt-2 " + (isError ? "text-red-600" : "text-emerald-600");
+}
+
+// The authenticator row shared by both actions: a fresh-code input
+// plus the action's real submit button (the second, explicit tap).
+function ownerAdminTotpRowHtml(kind) {
+  const btn = kind === "reset"
+    ? '<button type="button" onclick="ownerAdminResetSubmit(this)" class="shrink-0 px-3 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer">Confirm reset</button>'
+    : '<button type="button" onclick="ownerAdminDeleteSubmit(this)" class="shrink-0 px-3 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer">Permanently delete</button>';
+  return '<div class="flex flex-col sm:flex-row gap-2 mt-2">' +
+    '<input type="text" id="ownerAdminTotp-' + kind + '" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit authenticator code" class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white tracking-widest">' +
+    btn +
+    '</div>' +
+    '<p class="text-[11px] text-slate-400 mt-1.5">Use a fresh code — the one that unlocked this tab will not work twice.</p>';
+}
+
+// Account controls appended to the selected user's details card.
+// Owner accounts get a note instead of buttons (the function
+// refuses them as targets anyway).
+function ownerAdminControlsHtml(u) {
+  if (!u) return "";
+  if (isOwnerUser(u.user_id)) {
+    return '<p class="text-[11px] text-slate-400 mt-3">Owner account — password reset and delete are disabled here.</p>';
+  }
+  const name = escapeHtml(u.display_name || u.email || "this account");
+  return '<div class="mt-3 pt-3 border-t border-slate-200">' +
+    '<p class="text-xs font-bold text-slate-700 mb-2">Account controls</p>' +
+    '<div class="flex flex-col sm:flex-row gap-2">' +
+    '<input type="password" id="ownerAdminNewPassword" placeholder="New password (8+ characters)" autocomplete="new-password" class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-xs bg-white">' +
+    '<button type="button" onclick="ownerAdminShowReset()" class="shrink-0 px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">Reset password</button>' +
+    '</div>' +
+    '<div id="ownerAdminResetTotp" class="hidden">' + ownerAdminTotpRowHtml("reset") + '</div>' +
+    '<div class="mt-3">' +
+    '<button type="button" onclick="ownerAdminShowDelete()" class="px-3 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold cursor-pointer">Delete user</button>' +
+    '<div id="ownerAdminDeleteConfirm" class="hidden mt-2 rounded-xl border border-red-200 bg-red-50 px-3 py-3">' +
+    '<p class="text-xs text-red-700 font-bold">Permanently delete ' + name + '?</p>' +
+    '<p class="text-xs text-red-600 mt-1">This deletes the account AND all of their data — inventory, queue, prospects, settings, videos, everything. It cannot be undone.</p>' +
+    ownerAdminTotpRowHtml("delete") +
+    '</div>' +
+    '</div>' +
+    '<p id="ownerAdminMsg" class="text-xs font-medium mt-2 hidden"></p>' +
+    '</div>';
+}
+
+function ownerAdminShowReset() {
+  const wrap = document.getElementById("ownerAdminResetTotp");
+  if (wrap) wrap.classList.remove("hidden");
+  const code = document.getElementById("ownerAdminTotp-reset");
+  if (code) code.focus();
+}
+
+function ownerAdminShowDelete() {
+  const wrap = document.getElementById("ownerAdminDeleteConfirm");
+  if (wrap) wrap.classList.remove("hidden");
+  const code = document.getElementById("ownerAdminTotp-delete");
+  if (code) code.focus();
+}
+
+async function ownerAdminResetSubmit(btn) {
+  if (!isOwnerGrantUser()) return;
+  const u = ownerSelectedUser();
+  if (!u) return;
+  const pwEl = document.getElementById("ownerAdminNewPassword");
+  const codeEl = document.getElementById("ownerAdminTotp-reset");
+  const pw = pwEl ? pwEl.value : "";
+  const code = codeEl ? codeEl.value.trim() : "";
+  if (pw.length < 8) { ownerAdminMsg("The new password needs at least 8 characters.", true); return; }
+  if (code.length !== 6) { ownerAdminMsg("Enter the 6-digit code from your authenticator app.", true); return; }
+  if (btn) btn.disabled = true;
+  const res = await ownerAdminInvoke({ action: "reset_password", target_user_id: u.user_id, new_password: pw, totp_code: code });
+  if (btn) btn.disabled = false;
+  if (res.ok) {
+    ownerAdminMsg("Password reset for " + (res.target_email || u.email || "that account") + " — they sign in with the new password now.", false);
+    if (pwEl) pwEl.value = "";
+    if (codeEl) codeEl.value = "";
+    const wrap = document.getElementById("ownerAdminResetTotp");
+    if (wrap) wrap.classList.add("hidden");
+  } else {
+    ownerAdminMsg(res.message || "Couldn't reset that password.", true);
+  }
+}
+
+async function ownerAdminDeleteSubmit(btn) {
+  if (!isOwnerGrantUser()) return;
+  const u = ownerSelectedUser();
+  if (!u) return;
+  const codeEl = document.getElementById("ownerAdminTotp-delete");
+  const code = codeEl ? codeEl.value.trim() : "";
+  if (code.length !== 6) { ownerAdminMsg("Enter the 6-digit code from your authenticator app.", true); return; }
+  if (btn) btn.disabled = true;
+  const res = await ownerAdminInvoke({ action: "delete_user", target_user_id: u.user_id, totp_code: code });
+  if (btn) btn.disabled = false;
+  if (res.ok) {
+    const bits = [];
+    const counts = res.counts || {};
+    Object.keys(counts).forEach(function (k) { if (counts[k] > 0) bits.push(k + ": " + counts[k]); });
+    ownerUsersMsg("Deleted " + (res.target_email || u.email || "that account") + " and all of their data." + (bits.length ? " Wiped — " + bits.join(", ") + "." : ""), false);
+    loadOwnerUsers();
+  } else {
+    ownerAdminMsg(res.message || "Couldn't delete that account.", true);
   }
 }
 
