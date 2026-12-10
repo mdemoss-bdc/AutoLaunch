@@ -6854,6 +6854,52 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
   }
   // [PURE-CONTACT-END]
 
+  // [PURE-DESC-PRICE-402-BEGIN] — extracted and unit-exercised by
+  // the test harness; keep free of DOM/chrome references.
+  // DESCRIPTION PRICE SYNC (v2.1.202, header note 108 —
+  // Matthew, 2026-12-10): a listing's description must
+  // never carry a different price than its price field.
+  // The proven split (2016 Highlander OX26551B, posted
+  // 2026-11-30 at $18,475, the dealer's price later
+  // $20,574): the post itself was consistent —
+  // buildDescription and the price field both read the
+  // one claim-time car object — but a later update_price
+  // job edited ONLY the listing's price field, so the
+  // description's "Price:" line stayed at the post-time
+  // price forever. Two enforcements, one pure core:
+  //   descPriceLineInfo402 — locate the description's
+  //     own "Price: $X" line (the facts-block line both
+  //     description templates emit at line start) and
+  //     report its amount; no line, no report.
+  //   descPriceLineSync402 — the same text with that
+  //     line rewritten to the given price. Byte-identical
+  //     output when the line is absent, already carries
+  //     the price, or the price is not a positive number
+  //     (the dealer's call/none states carry no Price
+  //     line and gain none).
+  // buildDescription runs every text it returns through
+  // the sync, so the pasted description's price IS the
+  // price field's price (both read the job's car.price);
+  // the price editor runs the same pair against the
+  // live listing's description before it saves.
+  function descPriceLineInfo402(text) {
+    const t = String(text == null ? "" : text);
+    const m = t.match(/^Price:[ \t]*\$([0-9][0-9,]*(?:\.[0-9]{2})?)[ \t]*$/m);
+    if (!m) return { found: false, amount: null };
+    const n = Number(m[1].replace(/,/g, ""));
+    return { found: true, amount: isFinite(n) ? n : null };
+  }
+  function descPriceLineSync402(text, price) {
+    const t = String(text == null ? "" : text);
+    const n = price != null ? Number(price) : NaN;
+    if (!isFinite(n) || n <= 0) return t;
+    const info = descPriceLineInfo402(t);
+    if (!info.found || info.amount === n) return t;
+    return t.replace(/^Price:[ \t]*\$[0-9][0-9,]*(?:\.[0-9]{2})?[ \t]*$/m,
+      "Price: $" + n.toLocaleString());
+  }
+  // [PURE-DESC-PRICE-402-END]
+
   function buildDescription() {
     // Rich descriptions (v2.1.98, header note 51): ON +
     // a usable scraped payload and the rich composer
@@ -6869,7 +6915,7 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
         repPhone,
         whyBuyBullets
       });
-      if (rich) return rich;
+      if (rich) return descPriceLineSync402(rich, car.price);
     }
     const title = `${car.year || ""} ${car.make || ""} ${car.model || "Vehicle"} ${listingTitleTrimSlot401(car)}`.trim();
     const lm = listingMileage();
@@ -6927,7 +6973,7 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
     // blank on the job and nothing is appended.
     const contactLine = repContactLine(repName, repPhone);
     if (contactLine) desc += `\n\n${contactLine}`;
-    return desc;
+    return descPriceLineSync402(desc, car.price);
   }
 
   function findDescriptionField() {
@@ -10825,6 +10871,92 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
     return { ok: true };
   }
 
+  // [DESC-PRICE-402-BEGIN] — the price editor's
+  // description sync (v2.1.202, header note 108): after
+  // the price field commits and before the Save hunt,
+  // the listing's own description field — located by
+  // the car's identity anchors, the §4E standard: the
+  // field whose text carries this car's VIN or stock
+  // line — has its "Price:" line rewritten to the TO
+  // price through the pure sync, and the rewrite must
+  // read back before anything saves. A description
+  // carrying no Price line (the JT rich format prints
+  // none) is left exactly as it stands; a field no
+  // identity anchor can locate, or a rewrite that does
+  // not read back, fails the job BEFORE Save — the
+  // listing keeps its old price in both places and the
+  // row says why, rather than the two prices splitting
+  // silently (the OX26551B split this build closes).
+  function findEditorDescriptionField402() {
+    const vin = String((car && car.vin) || "").trim().toUpperCase();
+    const stockRaw = car
+      ? (car.stock_num != null ? car.stock_num : car.stock_number)
+      : null;
+    const stock = String(stockRaw == null ? "" : stockRaw)
+      .trim().toUpperCase();
+    const stockRe = stock
+      ? new RegExp("STOCK\\s*#?\\s*:?\\s*" +
+          stock.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b")
+      : null;
+    const anchored = (txt) => {
+      const t = String(txt || "").toUpperCase();
+      if (vin && t.includes(vin)) return true;
+      if (stockRe && stockRe.test(t)) return true;
+      return false;
+    };
+    const areas = Array.from(document.querySelectorAll("textarea"));
+    for (const a of areas) {
+      if (anchored(a.value)) return a;
+    }
+    const eds = Array.from(
+      document.querySelectorAll('[contenteditable="true"]'));
+    for (const e of eds) {
+      if (anchored(e.textContent)) return e;
+    }
+    return null;
+  }
+
+  async function syncEditorDescriptionPrice402(plan) {
+    const field = findEditorDescriptionField402();
+    if (!field) {
+      return { ok: false, code: "price_edit_description_unreadable",
+        detail: { url: window.location.href.slice(0, 100) } };
+    }
+    const before = extractValue(field);
+    const info = descPriceLineInfo402(before);
+    if (!info.found) {
+      recordStepNote("price_desc_line", "absent, nothing to sync");
+      return { ok: true };
+    }
+    if (info.amount === plan.toPrice) {
+      recordStepNote("price_desc_line",
+        "already $" + plan.toPrice.toLocaleString());
+      return { ok: true };
+    }
+    const want = descPriceLineSync402(before, plan.toPrice);
+    if (field.tagName === "TEXTAREA" || field.tagName === "INPUT") {
+      nativeSetValue(field, want);
+    } else {
+      field.focus();
+      field.textContent = want;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    await sleep(400);
+    const after = descPriceLineInfo402(extractValue(field));
+    if (after.found && after.amount === plan.toPrice) {
+      recordStepNote("price_desc_line",
+        "synced $" +
+        (info.amount != null ? info.amount.toLocaleString() : "?") +
+        " -> $" + plan.toPrice.toLocaleString());
+      return { ok: true };
+    }
+    return { ok: false, code: "price_edit_description_unrewritten",
+      detail: { from: info.amount, to: plan.toPrice,
+        readBack: after.found ? after.amount : null } };
+  }
+  // [DESC-PRICE-402-END]
+
   async function runUpdatePriceEditorBody() {
     sayJobStart("Updating this listing's price");
     await frontPriceTab394("editor");
@@ -10934,6 +11066,19 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
     if (!setOk) {
       await fail("price_update_field_unset", "price_field_after",
         JSON.stringify({ shown: extractValue(field), expect: plan.toPrice }));
+      return;
+    }
+    // [DESC-PRICE-402-CALL] the description's own
+    // Price line moves with the field (v2.1.202,
+    // header note 108): synced and read back here,
+    // before the Save hunt — a description that
+    // cannot be synced fails the job with nothing
+    // saved, so the listing's two prices can never
+    // split.
+    const descSync402 = await syncEditorDescriptionPrice402(plan);
+    if (!descSync402.ok) {
+      await fail(descSync402.code, "price_desc_sync",
+        JSON.stringify(descSync402.detail));
       return;
     }
     // [MODEL-FILL-397-CALL] repair a blank vehicle
