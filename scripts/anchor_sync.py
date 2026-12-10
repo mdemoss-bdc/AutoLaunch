@@ -6,7 +6,9 @@
 # For every user who picked a preferred sync time
 # (user_settings.preferred_sync_hour + .preferred_sync_timezone)
 # and left Auto-sync ON, it queues ONE scrape_jobs row per day at
-# that local time:
+# that local time. Vacation mode (user_settings
+# .vacation_mode_enabled, 2026-11-30) skips the account entirely
+# — no anchor fires while the switch is on:
 #
 #     sync_mode    = 'anchor'
 #     triggered_by = 'preferred_sync_anchor'
@@ -17,9 +19,13 @@
 # tab, no browser, no helper needs to be open or awake.
 #
 # Guarantee shape: a tick fires whenever now >= today's anchor and
-# no anchor row exists from the last 20 hours and none is still
-# pending — so a missed tick (box reboot, timer hiccup) fires late
-# rather than never, and it can never fire twice in a day.
+# no anchor row exists from today (the user's local calendar date)
+# and none is still pending — so a missed tick (box reboot, timer
+# hiccup) fires late rather than never, and it can never fire twice
+# in a day. (2026-12-10: the day test used to be a 20-hour lookback;
+# once an anchor ever fired late, every later anchor pinned to
+# +20h increments and drifted off the chosen clock time. The
+# calendar-day rule re-pins every day to the wall clock.)
 #
 # Minute-spreading: the minute inside the chosen hour is
 # FNV-1a(user id) mod 60 — deterministic per user, identical to the
@@ -77,7 +83,8 @@ def psql(sql):
 def load_candidates():
     sql = (
         "select row_to_json(t) from ("
-        "select user_id, preferred_sync_hour, preferred_sync_timezone "
+        "select user_id, preferred_sync_hour, preferred_sync_timezone, "
+        "vacation_mode_enabled "
         "from public.user_settings "
         "where preferred_sync_hour is not null "
         "and auto_sync_enabled is true"
@@ -91,12 +98,18 @@ def load_candidates():
     return rows
 
 
-def anchor_already_queued(user_id):
+def anchor_already_queued(user_id, tz_name):
+    # Calendar-day rule (2026-12-10): today's anchor counts as done
+    # when an anchor row is still pending, or one already started on
+    # today's local date in the user's own timezone. tz_name reaches
+    # here only after main()'s TZ_RE + ZoneInfo validation, so it is
+    # safe to interpolate.
     sql = (
         "select count(*) from public.scrape_jobs "
         f"where user_id = '{user_id}' and sync_mode = 'anchor' "
         "and (status = 'pending' "
-        "or started_at > now() - interval '20 hours')"
+        f"or (started_at at time zone '{tz_name}')::date "
+        f"= (now() at time zone '{tz_name}')::date)"
     )
     return int(psql(sql) or "0") > 0
 
@@ -143,8 +156,14 @@ def main():
             )
             if now_local < anchor_local:
                 continue  # today's anchor is still ahead
-            if anchor_already_queued(uid):
-                continue  # fired already (or one is still pending)
+            if anchor_already_queued(uid, tz_name):
+                continue  # fired already today (or one is still pending)
+            if row.get("vacation_mode_enabled") is True:
+                # Vacation mode (2026-11-30): no syncs while the
+                # account is paused — the anchor simply does not
+                # fire today; it resumes the day the switch is off.
+                print(f"anchor scheduler: skipping user {uid[:8]} — vacation mode on")
+                continue
             queue_anchor(uid)
             fired += 1
         except Exception as e:
