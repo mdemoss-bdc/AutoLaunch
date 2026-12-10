@@ -10775,6 +10775,38 @@ async function finishReconcileSweep336(message) {
 // luna-repairs report call and the user_settings
 // last_at stamp on a COMPLETED sweep.
 //
+// 110. SEGMENTED SWEEP (v2.1.204 — Matthew,
+//     2026-12-10): the .190/.191 sweep never
+//     completed a pass — last_at stayed NULL and
+//     not one mismatch card was ever filed. The
+//     autopsy found a pass could only complete in
+//     a single uninterrupted 20-minute run: (1) a
+//     yield kept the state, but the finish
+//     deleted the sweep ARM, and the resume test
+//     matches the state's token against the
+//     arm's — so every yield (a job claim, the
+//     window closing) orphaned the saved
+//     progress and the next start began a fresh
+//     pass from zero; the .191 window-resume
+//     path was dead code for the same reason.
+//     (2) A pass that hit its 20-minute deadline
+//     mid-walk was ruled a discard and lost
+//     everything the same way. (3) The deadline
+//     was refreshed only for window-paused
+//     passes, so a resumed pass inherited an
+//     expired deadline. From this build a pass
+//     is a chain of segments: a yield AND a
+//     deadline ending both keep the arm and the
+//     state (only the abort flag is consumed),
+//     every resume gets a fresh 20-minute
+//     segment deadline, and a kept pass may
+//     resume up to 48h after it started. The
+//     walk itself is untouched — same window
+//     (22:00-05:00), same pacing, same ruling,
+//     same report-only writes (the luna-repairs
+//     report and the last_at stamp), on a
+//     COMPLETED pass only.
+// [SEGMENT-404]
 // [PURE-SWEEP-390-BEGIN] — extracted and unit-exercised
 // by the test harness; keep free of DOM/chrome/storage
 // references so the harness can lift the block verbatim.
@@ -10962,6 +10994,15 @@ function sweepFinish390(result) {
   // What a runner result means, pure:
   //   yielded  -> keep the in-progress state, retry at
   //               the next idle window; NO stamp.
+  //   deadline -> the segment ran out of its 20
+  //               minutes mid-walk (v2.1.204, header
+  //               note 110): a segment end, not a
+  //               failure — keep the arm and the
+  //               state exactly like a yield, so the
+  //               pass resumes where it stopped. The
+  //               .191 ruling discarded here, which
+  //               is half of why no pass ever
+  //               completed.
   //   complete -> report the findings, then stamp
   //               marketplace_sweep_last_at.
   //   anything else (hidden tab, unsettled list, runner
@@ -10976,6 +11017,11 @@ function sweepFinish390(result) {
   if (r.ok === true && r.complete === true) {
     return { action: "report_and_stamp", report: true, stamp: true,
              keepState: false, backoffMin: 0 };
+  }
+  if (r.ok === true && r.reason === "deadline") {
+    // [SEGMENT-404] (v2.1.204, header note 110).
+    return { action: "resume_later", report: false, stamp: false,
+             keepState: true, backoffMin: 0 };
   }
   const env = r.reason === "env_hidden" || r.reason === "not_settled";
   return { action: "discard", report: false, stamp: false,
@@ -11047,14 +11093,19 @@ async function maybeStartSweep390(userId, settings) {
     const resumable = !!(state && state.userId === userId &&
       job && job.token && state.token === job.token &&
       typeof state.startedAt === "number" &&
-      (nowMs - state.startedAt < 6 * 3600 * 1000 ||
-       // [WINDOW-391] a pass the window closed on may
-       // resume at the NEXT window (up to 48h after it
-       // started): the runner marked it windowPaused391
-       // when it yielded, and its deadline is refreshed
-       // at arm time below.
-       (state.windowPaused391 === true &&
-        nowMs - state.startedAt < 48 * 3600 * 1000)));
+      // [SEGMENT-404] (v2.1.204, header note 110): a
+      // kept pass may resume up to 48h after it
+      // started, whatever made it yield — the .191
+      // text allowed 48h only to window-paused passes
+      // and 6h to all others, so a pass a job claim
+      // yielded late in a window could be stale
+      // before the next window opened. The ruling
+      // re-reads the believed set fresh at finish,
+      // so an older plan costs nothing: its reads
+      // bounce safe and its confirms are keyed by
+      // stock and ignored for cars no longer
+      // believed live.
+      nowMs - state.startedAt < 48 * 3600 * 1000);
     if (job && job.token) {
       if (resumable) {
         // A live sweep owns its tab — leave it alone. A
@@ -11077,13 +11128,17 @@ async function maybeStartSweep390(userId, settings) {
       }
     }
     if (!resumable) state = null;
-    if (state && state.windowPaused391 === true) {
-      // [WINDOW-391] resuming after the window closed
-      // on this pass: the original 20-minute deadline
-      // is long past by the next window, so the pass
-      // gets a fresh one; the pause marker is consumed
-      // here (the runner re-marks it if the window
-      // closes on the pass again).
+    if (state) {
+      // [SEGMENT-404] (v2.1.204, header note 110):
+      // EVERY resumed pass gets a fresh 20-minute
+      // segment deadline — the .191 text refreshed
+      // only window-paused passes, so a pass yielded
+      // by a job claim resumed (on the rare start
+      // where it resumed at all) holding an expired
+      // deadline and reported "deadline" on its
+      // first step. The window-pause markers are
+      // consumed here; the runner re-marks them if
+      // the window closes on the pass again.
       state.deadlineAt = nowMs + 20 * 60 * 1000;
       delete state.windowPaused391;
       delete state.pausedAt391;
@@ -11170,7 +11225,17 @@ async function finishSweep390(message, sender) {
     const plan = sweepFinish390(message);
     const tabId = state.tabId;
     if (plan.keepState) {
-      await chrome.storage.local.remove([SWEEP390_JOB_KEY, SWEEP390_ABORT_KEY]);
+      // [SEGMENT-404] (v2.1.204, header note 110):
+      // only the abort flag is consumed — the arm
+      // (job key) and the state BOTH stay. The .191
+      // finish removed the arm here, and the resume
+      // test in maybeStartSweep390 matches the
+      // state's token against the arm's, so every
+      // yielded pass was orphaned: its saved
+      // progress could never resume and the next
+      // start began a fresh pass from zero. That
+      // orphaning is why no sweep ever completed.
+      await chrome.storage.local.remove([SWEEP390_ABORT_KEY]);
     } else {
       await chrome.storage.local.remove([
         SWEEP390_JOB_KEY, SWEEP390_STATE_KEY, SWEEP390_ABORT_KEY
