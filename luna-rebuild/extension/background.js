@@ -8496,6 +8496,35 @@ function dualFrontRoute187(s) {
 //     its answer and the job proceeds exactly as
 //     .199 ran it.
 
+// 109. NO-FOCUS RAISE (v2.1.203 — Matthew,
+//     2026-12-10): the .200 raise worked, but its
+//     focus step stole the desk's keyboard: when a
+//     job started and the work window came up on
+//     the second screen, that window became the
+//     active Windows window and whatever Matthew
+//     was typing on the main screen stopped
+//     receiving keystrokes until he clicked back.
+//     From this build the launch raise never
+//     focuses: a work window already up is not
+//     touched at all, and a minimized one is
+//     restored (state only) with the job tab made
+//     its window's active tab — the tab half
+//     cannot move OS focus (the 187 dual route
+//     has fronted steps tab-only on dual desks
+//     since .187, and the content side's own
+//     witnesses are visibility reads, never
+//     focus reads). The price front (394) takes
+//     the same route on dual-monitor accounts:
+//     restore-if-minimized + tab active, no
+//     window focus; every other account keeps
+//     the .195 front byte-for-byte, and a stored
+//     job that cannot be read reads as an
+//     ordinary job. Fail-open inverted from .200:
+//     a raise that errors now falls back to NO
+//     raise, never to a focusing one — a missed
+//     raise is a nuisance, a focus steal is the
+//     bug this build fixes.
+
 // [PURE-DUALRAISE-400-BEGIN] — extracted and unit-
 // exercised by the test harness; keep free of
 // DOM/chrome references (plain values in, a plain
@@ -8514,17 +8543,19 @@ function dualRaiseApplies400(job) {
 }
 // [PURE-DUALRAISE-400-END]
 
-// The raise itself (v2.1.200, header note 106):
-// restore the job tab's window if it is minimized,
-// make the job tab its window's active tab, and
-// focus the window — in that order, each step only
-// when it is not already true, so an already-up
-// screen costs no calls. Deliberately NOT the step
-// fronting of the 380 block (which restores focus
-// afterwards) and NOT the 394 price front (which
-// fires mid-flow): this raise happens once, at the
-// launch, and the window simply stays up — staying
-// up is the feature.
+// The raise itself (v2.1.200, header note 106;
+// v2.1.203, header note 109): bring the job tab's
+// window up on its own screen WITHOUT taking its
+// focus — a minimized window is restored (state
+// only) and the job tab made its window's active
+// tab; a window already up is not touched at all.
+// Deliberately NOT the step fronting of the 380
+// block (which restores focus afterwards) and NOT
+// the 394 price front (which fires mid-flow): this
+// raise happens once, at the launch, and the
+// window simply stays up — staying up is the
+// feature. Since .203 it stays up without ever
+// stealing the user's keystrokes.
 async function alDualRaise400(tabId) {
   let tab = null;
   try { tab = await chrome.tabs.get(tabId); } catch (e) {}
@@ -8534,15 +8565,26 @@ async function alDualRaise400(tabId) {
   let win = null;
   try { win = await chrome.windows.get(tab.windowId); } catch (e) {}
   if (!win) return { ok: false, error: "dualraise400_no_window" };
+  // [NOFOCUS-403] (v2.1.203, header note 109): the
+  // raise never focuses the window. A work window
+  // already up costs no calls at all — it is on
+  // its screen, and the job's own step fronts keep
+  // the job tab its window's active tab as the job
+  // works. A minimized window is restored (state
+  // only, never focused) and the job tab made its
+  // active tab; the tab half cannot move OS focus
+  // either (the standing proof is the 187 dual
+  // route, tab-only since .187). Fail-open points
+  // the new way: an error leaves the window
+  // exactly as it stands — the fallback is NO
+  // raise, never a focusing one.
+  if (win.state !== "minimized") {
+    return { ok: true, skipped: true };
+  }
   try {
-    if (win.state === "minimized") {
-      await chrome.windows.update(tab.windowId, { state: "normal" });
-    }
+    await chrome.windows.update(tab.windowId, { state: "normal" });
     if (!tab.active) {
       await chrome.tabs.update(tabId, { active: true });
-    }
-    if (!win.focused) {
-      await chrome.windows.update(tab.windowId, { focused: true });
     }
   } catch (e) {
     return { ok: false, error: "dualraise400_failed" };
@@ -8571,13 +8613,50 @@ async function alDualRaise400(tabId) {
 // owns where it goes next. Fail-open: a fronting
 // error is reported in the answer and the editor
 // flow proceeds exactly as .194 ran it.
+// (v2.1.203, header note 109): on a dual-monitor
+// account the front below takes the tab-only route
+// instead — the work window lives on its own
+// screen, so a state-only restore (when minimized)
+// plus the tab activation is the whole front, and
+// the window is never focused: the failures above
+// were tabs that read hidden, and a tab active in
+// an up window reads visible (the witnesses are
+// visibility reads, never focus reads), while the
+// user's keystrokes stay in their own window.
+// Every other account — and any failure reading
+// the stored job — keeps the .195 front exactly:
+// tab active, then window focus.
 async function alFrontPriceTab394(tabId) {
   let tab = null;
   try { tab = await chrome.tabs.get(tabId); } catch (e) {}
   if (!tab || tab.windowId == null) {
     return { ok: false, error: "price_front394_no_tab" };
   }
+  // [NOFOCUS-403] (v2.1.203, header note 109): the
+  // stored job's dualMonitor187 — the account's
+  // Dual monitors switch, read at claim time, the
+  // same field the 383 front case rules on —
+  // decides the route. An unreadable stored job
+  // reads as an ordinary job: the .195 front.
+  let dual403 = false;
   try {
+    const stored403 =
+      await chrome.storage.local.get(["current_posting_job"]);
+    dual403 = !!(stored403 && stored403.current_posting_job &&
+      stored403.current_posting_job.dualMonitor187 === true);
+  } catch (e) { /* fail-safe: the .195 front */ }
+  try {
+    if (dual403) {
+      let win403 = null;
+      try { win403 = await chrome.windows.get(tab.windowId); } catch (e) {}
+      if (win403 && win403.state === "minimized") {
+        await chrome.windows.update(tab.windowId, { state: "normal" });
+      }
+      if (!tab.active) {
+        await chrome.tabs.update(tabId, { active: true });
+      }
+      return { ok: true, policy: "dual_tab_only403" };
+    }
     if (!tab.active) {
       await chrome.tabs.update(tabId, { active: true });
     }
