@@ -5564,7 +5564,7 @@ document.addEventListener("click", function (e) {
   } else if (action === "vin-reel") {
     vinReelAction(vin);
   } else if (action === "carfax-copy") {
-    copyCarfaxLink(vin, el);
+    openCarfaxLink(vin, el);
   } else if (action === "post-instagram") {
     postToInstagram(vin);
   } else if (action === "row-dropdown") {
@@ -14481,19 +14481,20 @@ function toggleNeedsAttentionOnly() {
 // used car's CARFAX report link (carfax_url) and the lead summary has
 // carried it for a while, but the card itself never showed it, so
 // grabbing the link to send a buyer meant leaving the app. The icon
-// button renders only when the car actually has a link, and clicking
-// it copies the link (clipboard API with a textarea fallback, the same
-// honest-feedback pattern as copyProspectTradeLink: a failed copy
-// shows a warning icon, it never flashes a check on a broken link).
+// button renders only when the car actually has a link. Clicking it
+// opens the report in a new tab AND copies the link (clipboard API
+// with a textarea fallback), so the link is also ready to paste to a
+// buyer. Feedback follows the honest pattern of copyProspectTradeLink:
+// the check flashes only when the tab opened or the copy landed.
 function carfaxBtnHtml(car, vinAttr, extraCls) {
   const url = car && car.carfax_url != null ? String(car.carfax_url).trim() : "";
   if (!/^https?:\/\//i.test(url)) return "";
-  return `<button data-action="carfax-copy" data-vin="${vinAttr}" title="Copy this car's CARFAX report link" class="w-8 h-8${extraCls || ""} rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
-          <i class="fa-solid fa-file-lines text-xs"></i>
+  return `<button data-action="carfax-copy" data-vin="${vinAttr}" title="Open this car's CARFAX report in a new tab (also copies the link)" class="h-8${extraCls || ""} px-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center gap-1.5 cursor-pointer transition">
+          <i class="fa-solid fa-file-lines text-xs"></i><span class="text-[11px] font-bold tracking-wide">CARFAX</span>
         </button>`;
 }
 
-async function copyCarfaxLink(vin, btn) {
+async function openCarfaxLink(vin, btn) {
   const flash = (html) => {
     if (!btn) return;
     const o = btn.innerHTML;
@@ -14505,21 +14506,22 @@ async function copyCarfaxLink(vin, btn) {
   let valid = false;
   try { const p = new URL(url); valid = p.protocol === "http:" || p.protocol === "https:"; } catch (e) { valid = false; }
   if (!valid) { flash('<i class="fa-solid fa-triangle-exclamation text-rose-500 text-xs"></i>'); return; }
-  let ok = false;
+  const win = window.open(url, "_blank", "noopener");
+  let copied = false;
   if (navigator.clipboard && navigator.clipboard.writeText) {
-    try { await navigator.clipboard.writeText(url); ok = true; } catch (e) { ok = false; }
+    try { await navigator.clipboard.writeText(url); copied = true; } catch (e) { copied = false; }
   }
-  if (!ok) {
+  if (!copied) {
     const ta = document.createElement("textarea");
     ta.value = url;
     ta.style.position = "fixed";
     ta.style.opacity = "0";
     document.body.appendChild(ta);
     ta.select();
-    try { ok = !!document.execCommand("copy"); } catch (e) { ok = false; }
+    try { copied = !!document.execCommand("copy"); } catch (e) { copied = false; }
     ta.remove();
   }
-  flash(ok ? '<i class="fa-solid fa-check text-emerald-600 text-xs"></i>' : '<i class="fa-solid fa-triangle-exclamation text-rose-500 text-xs"></i>');
+  flash((win || copied) ? '<i class="fa-solid fa-check text-emerald-600 text-xs"></i>' : '<i class="fa-solid fa-triangle-exclamation text-rose-500 text-xs"></i>');
 }
 
 function gridCardHtml(car) {
