@@ -4126,6 +4126,42 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           </div>
 
         </div>
+        <!-- VIDEO VOICE PICKER (2026-12-12) -->
+
+        <div class="glass-card rounded-2xl p-6">
+
+          <div class="flex items-center justify-between gap-4">
+
+            <div>
+
+              <h3 class="font-bold text-lg">
+                Video voice
+              </h3>
+
+              <p class="text-sm text-slate-500">
+                The voice that narrates your VIN Reel videos. Randomize deals a different voice from the set on every video; pick a name to keep that one voice on all of them. Videos already made keep the voice they were made with.
+              </p>
+
+            </div>
+
+            <select
+              id="selReelVoice"
+              onchange="changeReelVoiceSetting(this)"
+              class="shrink-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 cursor-pointer">
+
+              <option value="random">Randomize: a different voice every video</option>
+              <option value="briggs">Briggs: Southern and husky</option>
+              <option value="chip">Chip: warm and professional</option>
+              <option value="casper">Casper: energetic storyteller</option>
+              <option value="helio">Helio: gentle and friendly (default)</option>
+              <option value="aria">Aria: warm and polished</option>
+              <option value="melody">Melody: dynamic and confident</option>
+
+            </select>
+
+          </div>
+
+        </div>
         <!-- POST WITHOUT COLORS (Matthew, 2026-11-05) -->
 
         <div class="glass-card rounded-2xl p-6">
@@ -12426,6 +12462,13 @@ updateLastSyncDisplay();
         const chkReel = document.getElementById("chkVinReelBeforePost");
         if (chkReel) chkReel.checked = vinReelBeforePostSetting;
       }
+      // Video voice: an absent or unknown value leaves the default
+      // (Helio, the long-standing render voice).
+      if (data.reel_voice !== undefined && data.reel_voice !== null) {
+        reelVoiceSetting = REEL_VOICE_KEYS.includes(data.reel_voice) ? data.reel_voice : "helio";
+        const selVoice = document.getElementById("selReelVoice");
+        if (selVoice) selVoice.value = reelVoiceSetting;
+      }
       if (data.auto_post_min_photos) setMinPhotos(parseInt(data.auto_post_min_photos, 10) || 1);
       syncRibbonMasterCheckbox();
 
@@ -14216,6 +14259,8 @@ let allowPostWithoutColorsSetting = false;
 // VIN Reel (see _auto_post_filtered); the helper attaches the
 // ready reel to the post.
 let vinReelBeforePostSetting = false;
+let reelVoiceSetting = "helio";
+const REEL_VOICE_KEYS = ["helio", "aria", "casper", "chip", "briggs", "melody", "random"];
 // Today's reel-flagged posts (queue rows that went up with
 // reel_failed set), captured in loadPostingQueue BEFORE the
 // queue-hygiene sweep deletes the finished rows. Session-scoped:
@@ -27179,6 +27224,31 @@ async function toggleVinReelBeforePostSetting(el) {
   } catch (err) {
     el.checked = !value;
     alert("Could not save the video-before-posting setting: " + (err.message || "Unknown error"));
+  }
+}
+
+// Video voice picker (2026-12-12): writes user_settings.reel_voice
+// immediately, like its VIN Reels neighbors. The box render worker
+// reads the same column when a reel is made; "random" deals a
+// different voice from the set per video. No plan gate here: the
+// preference is inert until reels render, and rendering already
+// carries the VIN Reels gates.
+async function changeReelVoiceSetting(el) {
+  if (!currentUser) { if (el) el.value = reelVoiceSetting; return; }
+  const value = REEL_VOICE_KEYS.includes(el.value) ? el.value : "helio";
+  try {
+    const { error } = await supabaseClient
+      .from("user_settings")
+      .upsert({
+        user_id: currentUser.id,
+        reel_voice: value,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "user_id" });
+    if (error) throw error;
+    reelVoiceSetting = value;
+  } catch (err) {
+    el.value = reelVoiceSetting;
+    alert("Could not save the video voice setting: " + (err.message || "Unknown error"));
   }
 }
 
