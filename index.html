@@ -5563,6 +5563,8 @@ document.addEventListener("click", function (e) {
     if (car) openListingCopyModal(car);
   } else if (action === "vin-reel") {
     vinReelAction(vin);
+  } else if (action === "carfax-copy") {
+    copyCarfaxLink(vin, el);
   } else if (action === "post-instagram") {
     postToInstagram(vin);
   } else if (action === "row-dropdown") {
@@ -14475,6 +14477,51 @@ function toggleNeedsAttentionOnly() {
 // One grid card's markup — the exact template renderGridRows has always
 // painted, shared by the full render and by the phone chunk appender
 // (showMoreGridCars), so both paths produce identical cards.
+// CARFAX card button (2026-12-12): the scraper already captures each
+// used car's CARFAX report link (carfax_url) and the lead summary has
+// carried it for a while, but the card itself never showed it, so
+// grabbing the link to send a buyer meant leaving the app. The icon
+// button renders only when the car actually has a link, and clicking
+// it copies the link (clipboard API with a textarea fallback, the same
+// honest-feedback pattern as copyProspectTradeLink: a failed copy
+// shows a warning icon, it never flashes a check on a broken link).
+function carfaxBtnHtml(car, vinAttr, extraCls) {
+  const url = car && car.carfax_url != null ? String(car.carfax_url).trim() : "";
+  if (!/^https?:\/\//i.test(url)) return "";
+  return `<button data-action="carfax-copy" data-vin="${vinAttr}" title="Copy this car's CARFAX report link" class="w-8 h-8${extraCls || ""} rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
+          <i class="fa-solid fa-file-lines text-xs"></i>
+        </button>`;
+}
+
+async function copyCarfaxLink(vin, btn) {
+  const flash = (html) => {
+    if (!btn) return;
+    const o = btn.innerHTML;
+    btn.innerHTML = html;
+    setTimeout(() => { btn.innerHTML = o; }, 1600);
+  };
+  const car = rawInventory.find(c => c.vin === vin);
+  const url = car && car.carfax_url != null ? String(car.carfax_url).trim() : "";
+  let valid = false;
+  try { const p = new URL(url); valid = p.protocol === "http:" || p.protocol === "https:"; } catch (e) { valid = false; }
+  if (!valid) { flash('<i class="fa-solid fa-triangle-exclamation text-rose-500 text-xs"></i>'); return; }
+  let ok = false;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(url); ok = true; } catch (e) { ok = false; }
+  }
+  if (!ok) {
+    const ta = document.createElement("textarea");
+    ta.value = url;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = !!document.execCommand("copy"); } catch (e) { ok = false; }
+    ta.remove();
+  }
+  flash(ok ? '<i class="fa-solid fa-check text-emerald-600 text-xs"></i>' : '<i class="fa-solid fa-triangle-exclamation text-rose-500 text-xs"></i>');
+}
+
 function gridCardHtml(car) {
     let photoUrl = car.image_url;
     if (photoUrl && photoUrl.startsWith('//')) photoUrl = 'https:' + photoUrl;
@@ -14581,6 +14628,7 @@ function gridCardHtml(car) {
         <button data-action="vin-reel" data-vin="${vinAttr}" title="VIN Reel — a narrated showcase video of this car" class="w-8 h-8 shrink-0 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
           <i class="fa-solid fa-clapperboard text-xs"></i>
         </button>
+        ${carfaxBtnHtml(car, vinAttr, " shrink-0")}
         ${instagramPostBtnHtml(vinAttr, " shrink-0")}
         <button data-action="row-dropdown" data-vin="${vinAttr}" class="w-8 h-8 shrink-0 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
           <i class="fa-solid fa-ellipsis text-xs"></i>
@@ -14836,6 +14884,7 @@ ${car.location_name ? `
           <button data-action="vin-reel" data-vin="${vinAttr}" title="VIN Reel — a narrated showcase video of this car" class="w-8 h-8 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
             <i class="fa-solid fa-clapperboard text-xs"></i>
           </button>
+          ${carfaxBtnHtml(car, vinAttr, "")}
           ${instagramPostBtnHtml(vinAttr, "")}
           <button data-action="row-dropdown" data-vin="${vinAttr}" class="w-8 h-8 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
             <i class="fa-solid fa-ellipsis text-xs"></i>
