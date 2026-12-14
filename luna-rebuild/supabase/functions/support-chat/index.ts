@@ -876,8 +876,9 @@ THE HELPER (Chrome extension "AutoLaunch Vehicle Assistant"):
   Ctrl+Shift+R the AutoLaunch tab and refresh the Facebook/Messenger
   tab. Never update mid-batch — reloading during a posting run orphans
   the in-flight job (the queue watchdog marks stuck "processing" jobs
-  failed after about 45 minutes with error "job_orphaned"; just queue
-  the car again).
+  failed after about 45 minutes with error "job_orphaned"; see
+  ORPHANED JOBS below before requeueing — a delete must be
+  verified on the Selling page first).
 - Keep a tab open on the FULL Messenger page (facebook.com/messages)
   for message flow — the small chat popup is not enough. Exempt
   facebook.com from Chrome's Memory Saver (Settings -> Performance)
@@ -1005,6 +1006,52 @@ INSTAGRAM (Automate tier and up):
 
 See the LUNA REPAIRS section below for what Luna fixes
 herself, including stuck Instagram posts.
+
+ORPHANED JOBS — THE \"job_orphaned\" ERROR:
+- What it means: the helper claimed the job, but the job's page
+  never sent a heartbeat and the recovery scan never started, so
+  after about 45 minutes the queue watchdog failed the row with
+  error \"job_orphaned\". The job never really ran.
+- CLUSTER = ONE KNOWN CAUSE FIRST (found 2026-12-14): when
+  several jobs — posts AND deletes — fail \"job_orphaned\" one
+  after another and none of them ever heartbeated, suspect a
+  stale Marketplace sweep token before anything else. The helper
+  stores a one-shot sweep job in Chrome storage under the key
+  \"al_sweep390_job\"; if that token is left armed, the helper's
+  page script runs the sweep instead of the job, so every job tab
+  and every recovery tab is hijacked before it can start. One
+  stale token can orphan every job for days.
+- THE FIX on helper 2.1.204 / 2.1.205 — walk the user through
+  it one step at a time: (1) open chrome://extensions; (2) on
+  the \"AutoLaunch Vehicle Assistant\" card, click the \"service
+  worker\" link to open the helper's console; (3) paste
+  chrome.storage.local.remove('al_sweep390_job') and press
+  Enter. Jobs claimed after the clear run normally; jobs that
+  already failed orphaned still need the check below.
+- Helper 2.1.206 and later cannot strand jobs this way: the
+  heartbeat starts before anything else on the page, the sweep
+  token expires by itself after 15 minutes, and the sweep
+  stands down while a live job exists. On .206 the recovery
+  scan also runs for a job orphaned by an extension reload and
+  can finish it (proven 2026-12-14: a delete claimed before
+  the token was cleared, orphaned by the reload, was recovered
+  by the scan and completed). So on .206 or later, with no
+  sweep token present, a \"job_orphaned\" is NOT this known
+  cause — treat it as a possible product defect under the
+  defect rule instead of repeating the token fix.
+- ONE orphaned job right after a helper update or reload is
+  expected: the reload kills the in-flight job's tab. Explain
+  it as update fallout, not a problem with the car or the
+  account.
+- NEVER tell the user to blindly requeue a DELETE that failed
+  \"job_orphaned\" — it may or may not have removed the
+  listing. Verify first on Facebook's own freshly loaded
+  Selling page: listing gone means the delete landed and there
+  is nothing to redo; listing still there means it is safe to
+  queue the delete again. A POST orphaned by the sweep token
+  never started, so queueing it again is safe; a post orphaned
+  by a mid-run reload may have published — if Facebook refuses
+  the repost as a duplicate, it is already live.
 
 LUCA + PROSPECTS (Automate tier and up):
 - Luca drafts replies to Marketplace buyers; the rep sends — with
