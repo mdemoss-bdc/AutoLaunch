@@ -6,9 +6,11 @@
 # For every user who picked a preferred sync time
 # (user_settings.preferred_sync_hour + .preferred_sync_timezone)
 # and left Auto-sync ON, it queues ONE scrape_jobs row per day at
-# that local time. Vacation mode (user_settings
-# .vacation_mode_enabled, 2026-11-30) skips the account entirely
-# — no anchor fires while the switch is on:
+# that local time. Vacation mode no longer skips the account
+# (changed 2026-12-17, Matthew): the anchor fires and the scraper
+# syncs during vacation too, queueing whatever needs fixing; the
+# helper/finisher/render gates still hold execution until vacation
+# mode is turned off.
 #
 #     sync_mode    = 'anchor'
 #     triggered_by = 'preferred_sync_anchor'
@@ -83,8 +85,7 @@ def psql(sql):
 def load_candidates():
     sql = (
         "select row_to_json(t) from ("
-        "select user_id, preferred_sync_hour, preferred_sync_timezone, "
-        "vacation_mode_enabled "
+        "select user_id, preferred_sync_hour, preferred_sync_timezone "
         "from public.user_settings "
         "where preferred_sync_hour is not null "
         "and auto_sync_enabled is true"
@@ -158,12 +159,6 @@ def main():
                 continue  # today's anchor is still ahead
             if anchor_already_queued(uid, tz_name):
                 continue  # fired already today (or one is still pending)
-            if row.get("vacation_mode_enabled") is True:
-                # Vacation mode (2026-11-30): no syncs while the
-                # account is paused — the anchor simply does not
-                # fire today; it resumes the day the switch is off.
-                print(f"anchor scheduler: skipping user {uid[:8]} — vacation mode on")
-                continue
             queue_anchor(uid)
             fired += 1
         except Exception as e:
