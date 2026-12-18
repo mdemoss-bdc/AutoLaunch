@@ -22259,20 +22259,29 @@ async function downloadTradePhotos(id) {
   const orig = btn ? btn.innerHTML : "";
   const setBtn = (t) => { if (btn) btn.innerHTML = t; };
   setBtn("Preparing\u2026");
+  let holdMs = 2000;
   try {
     const counters = {};
     const files = [];
+    const failed = [];
     for (const p of photos) {
-      const blob = await fetchTradePhotoBlob(p.url);
-      files.push({ name: tradePhotoName(p, counters), bytes: new Uint8Array(await blob.arrayBuffer()) });
+      try {
+        const blob = await fetchTradePhotoBlob(p.url);
+        files.push({ name: tradePhotoName(p, counters), bytes: new Uint8Array(await blob.arrayBuffer()) });
+      } catch (e) {
+        failed.push((e && e.message) || String(e));
+      }
     }
+    if (!files.length) throw new Error(failed[0] || "no photos could be fetched");
     const slug = String(a.customer_name || "trade").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "trade";
     saveBlobAs(zipStoredTradePhotos(files), slug + "-" + (a.vin || "photos") + "-photos.zip");
-    setBtn("Saved \u2713");
+    if (failed.length) { setBtn("Saved \u2713 (" + failed.length + " skipped)"); holdMs = 6000; }
+    else setBtn("Saved \u2713");
   } catch (e) {
-    setBtn("Download failed");
+    setBtn("Download failed: " + ((e && e.message) || e));
+    holdMs = 8000;
   }
-  setTimeout(() => setBtn(orig), 2000);
+  setTimeout(() => setBtn(orig), holdMs);
 }
 
 async function saveTradeDesk() {
