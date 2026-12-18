@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>fetch diagnostic</title></head>
+<body><pre id="out">running</pre>
+<script>
+const PHOTO = "https://api.autolaunch.org/storage/v1/object/public/trade-photos/A6CQBRWBYT92/3457fb32-752a-4178-bda2-6a000f59cadf/vin-1797604180673-1.jpg";
+const ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzk1MzA0OTUyLCJleHAiOjE5NTI5ODQ5NTJ9.9T8Vh-UZv67i3UN2uIJ0JgoNV69u4jn0jJ1-fpKbqMs";
+const lines = [];
+function log(s) { lines.push(s); document.getElementById("out").textContent = lines.join("\n"); }
+async function trial(name, fn) {
+  const t0 = performance.now();
+  try {
+    const r = await fn();
+    log(name + ": OK " + r + " (" + Math.round(performance.now() - t0) + "ms)");
+  } catch (e) {
+    log(name + ": THREW " + e.name + ": " + e.message + " (" + Math.round(performance.now() - t0) + "ms)");
+  }
+}
+(async () => {
+  log("UA: " + navigator.userAgent);
+  await trial("IMG load", () => new Promise((res, rej) => {
+    const i = new Image();
+    i.onload = () => {
+      const e = performance.getEntriesByName(PHOTO).pop();
+      res("loaded, protocol=" + (e ? e.nextHopProtocol : "?"));
+    };
+    i.onerror = () => rej(new Error("img error"));
+    i.src = PHOTO;
+  }));
+  await trial("FETCH cors plain", async () => { const r = await fetch(PHOTO); const b = await r.blob(); return "status " + r.status + " blob " + b.size; });
+  await trial("FETCH no-cors", async () => { const r = await fetch(PHOTO, { mode: "no-cors" }); return "type " + r.type + " status " + r.status; });
+  await trial("FETCH with apikey header (preflight)", async () => { const r = await fetch(PHOTO, { headers: { apikey: ANON } }); const b = await r.blob(); return "status " + r.status + " blob " + b.size; });
+  await trial("XHR GET", () => new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open("GET", PHOTO);
+    x.onload = () => res("status " + x.status + " bytes " + (x.response ? x.response.size : -1));
+    x.onerror = () => rej(new Error("xhr error"));
+    x.responseType = "blob";
+    x.send();
+  }));
+  await trial("FETCH rest/v1 root", async () => { const r = await fetch("https://api.autolaunch.org/rest/v1/", { headers: { apikey: ANON } }); return "status " + r.status; });
+  await trial("FETCH storage list (POST, session-style)", async () => { const r = await fetch("https://api.autolaunch.org/storage/v1/object/list/trade-photos", { method: "POST", headers: { apikey: ANON, Authorization: "Bearer " + ANON, "Content-Type": "application/json" }, body: JSON.stringify({ prefix: "", limit: 1 }) }); return "status " + r.status; });
+  log("DONE");
+  document.title = "DONE";
+})();
+</script>
+</body></html>
