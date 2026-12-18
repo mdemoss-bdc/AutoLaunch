@@ -17751,7 +17751,7 @@ function syncQueueBulkBar() {
     }
     const retryBtn = document.getElementById("queueRetryFailedBtn");
     if (retryBtn) {
-        const failedCount = postingQueue.filter(i => i.status === "failed").length;
+        const failedCount = postingQueue.filter(i => i.status === "failed" && !queueRowIsIgTwin(i)).length;
         retryBtn.style.display = failedCount ? "" : "none";
         retryBtn.innerText = failedCount > 1 ? `Retry Failed (${failedCount})` : "Retry Failed";
     }
@@ -17870,7 +17870,7 @@ async function retryAllFailedQueueItems() {
     // PLANS (Matthew, 2026-10-28): a bulk retry must not resurrect
     // DELETE jobs on a plan without the delete feature (Automate) —
     // those rows stay failed; if only deletes failed, say why.
-    let failedItems = postingQueue.filter(i => i.status === "failed");
+    let failedItems = postingQueue.filter(i => i.status === "failed" && !queueRowIsIgTwin(i));
     if (!tierAllows("auto_repost")) {
         const hadItems = failedItems.length > 0;
         failedItems = failedItems.filter(i => i.action !== "delete");
@@ -18004,6 +18004,23 @@ function queueFailReason(item) {
 // post to take down when the car sells.
 // =====================================================================
 let instagramQueueRows = [];
+// [IG-TWIN-418] VINs with a fetched instagram_posts row this load.
+// An auto_posting_queue row with target_channel "instagram" for one
+// of these VINs is the shadow copy of that intent: the scraper's
+// auto-post pass writes the queue row, the finisher's outcome lands
+// on the intent, and the panel used to render BOTH as separate
+// Failed cards with Retry buttons — but only the intent card's
+// Retry records a new attempt, so the shadow's Retry looked broken
+// (flipped to pending, settled back to failed, never executed) and
+// a car already published kept wearing a Failed card. The intent
+// card is the one card per Instagram post; the shadow never
+// renders, never counts as failed, and bulk retry skips it. A
+// queue row whose VIN fetched NO intent row still renders — it
+// may be the only record of that failure.
+let igIntentCoveredVins = new Set();
+function queueRowIsIgTwin(row) {
+    return !!row && row.target_channel === "instagram" && !!row.vin && igIntentCoveredVins.has(row.vin);
+}
 const IG_QUEUE_PUBLISHED_WINDOW_MS = 24 * 60 * 60 * 1000;
 // Terminal IG states: the job is done, so the queue never shows it.
 const IG_QUEUE_FINISHED_STATUSES = ["published", "deleted", "sold_reposted", "sold_marked"];
@@ -18106,7 +18123,7 @@ function queueRowTimeText(iso) {
 // untouched; only this display merge sorts.
 function mergeQueueDisplayRows(fbRows, igRows) {
     const merged = [];
-    (fbRows || []).forEach(r => merged.push({ src: "fb", at: new Date(r.created_at).getTime() || 0, row: r }));
+    (fbRows || []).forEach(r => { if (queueRowIsIgTwin(r)) return; merged.push({ src: "fb", at: new Date(r.created_at).getTime() || 0, row: r }); });
     (igRows || []).forEach(r => merged.push({ src: "ig", at: new Date(r.created_at).getTime() || 0, row: r }));
     merged.sort((a, b) => b.at - a.at);
     return merged;
@@ -18589,6 +18606,11 @@ async function loadPostingQueue() {
             const igFetched = []
                 .concat(igLiveRes && !igLiveRes.error ? (igLiveRes.data || []) : [])
                 .concat(igRecentRes && !igRecentRes.error ? (igRecentRes.data || []) : []);
+            // [IG-TWIN-418] Coverage is judged on the raw fetch,
+            // before scope/supersede/dismissal filtering: a
+            // dismissed or superseded intent still covers its
+            // shadow queue row.
+            igIntentCoveredVins = new Set(igFetched.map(r => r && r.vin).filter(Boolean));
             // [IG-RETRY-367] Newest publish per VIN from the 30-day
             // supersession read: a failed intent older than that
             // publish was retired by the success and is filtered
@@ -18609,9 +18631,11 @@ async function loadPostingQueue() {
             instagramQueueRows = igFetched.filter(r => r && igQueueRowInScope(r, igNowMs) && !igQueueRowSuperseded(r, igPublishedAtByVin) && !igDismissed.has(String(r.id)));
         } catch (igErr) {
             instagramQueueRows = [];
+            igIntentCoveredVins = new Set();
         }
 
         const displayRows = mergeQueueDisplayRows(postingQueue, instagramQueueRows);
+        syncQueueBulkBar();
 
         const pendingCount = postingQueue.filter(
             i => i.status === "pending"
