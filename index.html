@@ -22262,16 +22262,17 @@ async function downloadTradePhotos(id) {
   let holdMs = 2000;
   try {
     const counters = {};
-    const files = [];
-    const failed = [];
-    for (const p of photos) {
+    const named = photos.map(p => ({ url: p.url, name: tradePhotoName(p, counters) }));
+    const settled = await Promise.all(named.map(async (p) => {
       try {
         const blob = await fetchTradePhotoBlob(p.url);
-        files.push({ name: tradePhotoName(p, counters), bytes: new Uint8Array(await blob.arrayBuffer()) });
+        return { name: p.name, bytes: new Uint8Array(await blob.arrayBuffer()) };
       } catch (e) {
-        failed.push((e && e.message) || String(e));
+        return { error: (e && e.message) || String(e) };
       }
-    }
+    }));
+    const files = settled.filter(s => !s.error);
+    const failed = settled.filter(s => s.error).map(s => s.error);
     if (!files.length) throw new Error(failed[0] || "no photos could be fetched");
     const slug = String(a.customer_name || "trade").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "trade";
     saveBlobAs(zipStoredTradePhotos(files), slug + "-" + (a.vin || "photos") + "-photos.zip");
