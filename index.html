@@ -22235,7 +22235,7 @@ function saveBlobAs(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 async function fetchTradePhotoBlob(url) {
-  const r = await fetch(url);
+  const r = await fetch(url, { cache: "no-store" });
   if (!r.ok) throw new Error("photo fetch " + r.status);
   return r.blob();
 }
