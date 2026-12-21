@@ -3516,6 +3516,16 @@ def _queue_exit_listing_removals(uid: str, posted_rows: list) -> int:
             f"{len(posted_rows)} exited car(s) keep their live listings."
         )
         return 0
+    # FREE TIER (2026-12-21): sold-exit removal survives only for
+    # the account's one demo car.
+    _free_state, _demo_stock = _free_gate_scraper(uid)
+    if _free_state is not None:
+        posted_rows = [
+            r for r in posted_rows
+            if _demo_stock and (r.get("stock_number") or r.get("stock_num")) == _demo_stock
+        ]
+        if not posted_rows:
+            return 0
     try:
         existing = (
             db.table("auto_posting_queue")
@@ -3850,6 +3860,13 @@ def _queue_exit_delete_retries(uid: str) -> int:
             offset += page_size
         if not inv_rows:
             return 0
+        # FREE TIER (2026-12-21): sold-exit delete retries survive
+        # only for the account's one demo car.
+        _free_state, _demo_stock = _free_gate_scraper(uid)
+        if _free_state is not None:
+            inv_rows = [r for r in inv_rows if _demo_stock and r.get("stock_number") == _demo_stock]
+            if not inv_rows:
+                return 0
         if not _auto_delete_on_exit_enabled(uid):
             print(
                 f"[*] Auto-delete on exit is OFF for user {uid[:8]}: "
@@ -3910,6 +3927,13 @@ def _queue_price_updates(uid: str) -> int:
             offset += page_size
         if not inv_rows:
             return 0
+        # FREE TIER (2026-12-21): price sync survives only for the
+        # account's one demo car; every other free car is frozen.
+        _free_state, _demo_stock = _free_gate_scraper(uid)
+        if _free_state is not None:
+            inv_rows = [r for r in inv_rows if _demo_stock and r.get("stock_number") == _demo_stock]
+            if not inv_rows:
+                return 0
         # Dedupe reads: without them we cannot prove a row is new —
         # skip rather than risk a duplicate job (the auto-delete
         # pass's discipline).
@@ -4240,6 +4264,10 @@ def _reels_allowed_scraper(uid: str, s) -> bool:
             return True
         if not s:
             return True
+        # FREE TIER (2026-12-21): no renders for free accounts —
+        # the one demo reel is inserted by the app itself.
+        if s.get("billing_status") == "free":
+            return False
         if s.get("billing_status") == "trialing":
             ends = _parse_job_ts(s.get("trial_ends_at"))
             now = datetime.now(timezone.utc)
@@ -4340,7 +4368,7 @@ def _auto_post_filtered(uid: str, only_vins=None) -> int:
     try:
         res = (
             db.table("user_settings")
-            .select("auto_post_enabled, auto_post_min_photos, auto_post_locations, auto_post_conditions, location_groups, daily_post_limit, channel_instagram_enabled, channel_tiktok_enabled, channel_facebook_page_enabled, allow_post_without_colors, vin_reel_before_post, billing_status, trial_model, trial_ends_at, plan_tier, trial_started_at")
+            .select("auto_post_enabled, auto_post_min_photos, auto_post_locations, auto_post_conditions, location_groups, daily_post_limit, channel_instagram_enabled, channel_tiktok_enabled, channel_facebook_page_enabled, allow_post_without_colors, vin_reel_before_post, billing_status, trial_model, trial_ends_at, plan_tier, trial_started_at, free_ends_at")
             .eq("user_id", uid)
             .limit(1)
             .execute()
@@ -4349,6 +4377,13 @@ def _auto_post_filtered(uid: str, only_vins=None) -> int:
         if not rows:
             return 0
         s = rows[0]
+        # FREE TIER (2026-12-21): a free account's automation is
+        # OFF — nothing auto-posts, ever. The one demo post is
+        # queued by the app itself, never by this pass.
+        _free_state, _free_ends = _free_state_scraper(s)
+        if _free_state is not None:
+            print(f"[*] Auto-post for user {uid[:8]}: free plan — nothing queues.")
+            return 0
         if s.get("auto_post_enabled") is not True:
             return 0
         try:
@@ -5224,7 +5259,7 @@ def mark_stale_inventory(uid: str, seen_vins: set, scope_keys=None) -> int:
 # any user it actually crawls. The window itself never shrinks: a
 # deferred job can only run at or after the exact unlock instant
 # the old fail path computed.
-SYNC_COOLDOWN_HOURS = {"trial": 24, "post": 18, "automate": 12, "group": 6}
+SYNC_COOLDOWN_HOURS = {"trial": 24, "post": 18, "automate": 12, "group": 6, "free": 24}
 OWNER_USER_IDS = {
     "40a95557-504a-460f-a891-462bb2b4f25c",  # Matthew
     "9cdba37e-ac31-464d-92b9-0745772fbf00",  # Jourdan
@@ -5279,6 +5314,65 @@ def _trial_phase_scraper(started_iso, ends_iso, now):
     return 1 if now < started + TRIAL_PHASE2_AFTER else 2
 
 
+# FREE TIER (Matthew, 2026-12-21): the trial's landing. Mirrors the
+# app (the free branches of computeAccessState) and the SQL
+# free_tier_state(): an account is "free" inside the 30-day window
+# that starts when its trial ends, "expired" past it (inventory
+# frozen), and neither when its trial ended before the launch
+# instant (those accounts keep the purchase gate — no backfill) or
+# it was never a trial. The launch instant is
+# 2026-12-21T16:30:00Z (FREE_TIER_LAUNCH_MS in the app).
+FREE_TIER_LAUNCH = datetime(2026, 12, 21, 16, 30, tzinfo=timezone.utc)
+FREE_TIER_WINDOW = timedelta(days=30)
+
+
+def _free_state_scraper(settings_row, now=None):
+    """(state, free_ends) for an account from its settings row:
+    state is "free", "expired", or None. Pure."""
+    if not settings_row:
+        return None, None
+    if now is None:
+        now = datetime.now(timezone.utc)
+    status = settings_row.get("billing_status")
+    if status == "free":
+        ends = _parse_job_ts(settings_row.get("free_ends_at"))
+        if ends is not None and now < ends:
+            return "free", ends
+        return "expired", ends
+    if status == "trialing":
+        ends = _parse_job_ts(settings_row.get("trial_ends_at"))
+        if ends is not None and now >= ends and ends >= FREE_TIER_LAUNCH:
+            free_ends = ends + FREE_TIER_WINDOW
+            if now < free_ends:
+                return "free", free_ends
+            return "expired", free_ends
+    return None, None
+
+
+def _free_gate_scraper(uid):
+    """One settings read for the action passes: (state, demo_stock)
+    — state as in _free_state_scraper; demo_stock is the account's
+    free-demo car (the ONLY vehicle a free account's automation may
+    still touch: price sync + sold-exit removal) or None. Any read
+    problem answers (None, None): the passes behave exactly as they
+    did before this gate existed rather than starving on a bug."""
+    try:
+        res = (
+            db.table("user_settings")
+            .select("billing_status, trial_ends_at, free_ends_at, free_demo_stock_number")
+            .eq("user_id", uid)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        if not rows:
+            return None, None
+        state, _ends = _free_state_scraper(rows[0])
+        return state, rows[0].get("free_demo_stock_number")
+    except Exception:
+        return None, None
+
+
 def _sync_cooldown_hours(uid, settings_row, covered, now=None):
     """Sync window in hours for this account, or None = no cadence.
     `covered` is the dealership coverage tier from
@@ -5290,6 +5384,14 @@ def _sync_cooldown_hours(uid, settings_row, covered, now=None):
         return None
     if not settings_row:
         return None  # fail-open: nothing on file to resolve against
+    if now is not None:
+        # FREE TIER (2026-12-21): inside the window the cadence is
+        # the daily rate (the trial's); past it there is none.
+        _free_state, _free_ends = _free_state_scraper(settings_row, now)
+        if _free_state == "free":
+            return SYNC_COOLDOWN_HOURS["free"]
+        if _free_state == "expired":
+            return None
     if settings_row.get("billing_status") == "trialing":
         # The app's computeAccessState: trial mode exists only while
         # trial_ends_at is set and still ahead; an ended (or
@@ -6076,6 +6178,28 @@ async def run_scraper():
             )
             return
 
+    # FREE TIER (2026-12-21): a job served for a free-expired
+    # account completes with 0 cars instead of crawling — the
+    # inventory is frozen at its last update until the account
+    # upgrades. Mirrors the anchor completion below: the row must
+    # not stay pending to be re-adopted by every later run.
+    if active_job is not None and target_settings_row is not None:
+        _job_free_state, _job_free_ends = _free_state_scraper(target_settings_row)
+        if _job_free_state == "expired":
+            print(
+                f"[*] Free plan ended for user {(target_uid or '')[:8]}: "
+                "completing this sync job without crawling (inventory frozen)."
+            )
+            try:
+                db.table("scrape_jobs").update({
+                    "status": "completed",
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                    "cars_synced": 0,
+                }).eq("id", active_job["id"]).execute()
+            except Exception as e:
+                print(f"[!] Free-frozen job completion stamp failed (non-fatal): {e}")
+            return
+
     # AUTO-SYNC SWITCH (Matthew, 2026-10-29): in an AUTO run (this
     # run serves no pending job), drop users who turned auto-sync
     # off — visibly, never silently. A run serving a user-requested
@@ -6097,6 +6221,26 @@ async def run_scraper():
         users_to_scrape = [
             u for u in users_to_scrape
             if u.get("user_id") not in _auto_sync_skipped_set
+        ]
+    # FREE TIER (2026-12-21): a free-expired account's inventory is
+    # frozen — auto runs skip it entirely. (A run serving its own
+    # queued job was already stopped by the completion above.)
+    # Free accounts still inside their window crawl normally:
+    # their daily scrape is the product.
+    _free_expired_uids = set()
+    for _u in users_to_scrape:
+        _fs, _fe = _free_state_scraper(_u)
+        if _fs == "expired":
+            _free_expired_uids.add(_u.get("user_id"))
+    if _free_expired_uids:
+        for _skipped_uid in sorted(_free_expired_uids):
+            print(
+                f"[*] Free plan ended for user {(_skipped_uid or '')[:8]}: "
+                "inventory frozen — skipping this run."
+            )
+        users_to_scrape = [
+            u for u in users_to_scrape
+            if u.get("user_id") not in _free_expired_uids
         ]
 
     # PREFERRED SYNC TIME ANCHOR (2026-11-25): an anchor job is an

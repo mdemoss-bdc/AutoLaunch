@@ -1317,6 +1317,24 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
   </div>
 </div>
 
+<!-- FREE DEMO CONFIRM MODAL: the one free full automation -->
+<div id="freeDemoModal" class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+  <div class="w-full max-w-md rounded-2xl p-8 space-y-4 shadow-2xl relative border border-slate-700 bg-slate-900">
+    <button onclick="closeModal('freeDemoModal')" class="absolute right-4 top-4 text-slate-400 hover:text-slate-200 transition cursor-pointer" aria-label="Close">
+      <i class="fa-solid fa-xmark"></i>
+    </button>
+    <div class="flex items-center gap-3">
+      <span class="w-11 h-11 rounded-2xl bg-indigo-500/15 text-indigo-300 flex items-center justify-center text-lg shrink-0"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
+      <h3 class="font-extrabold text-lg text-white">See it in action</h3>
+    </div>
+    <p class="text-sm text-slate-300 leading-relaxed">Your free full automation runs on the car that has been sitting the longest:</p>
+    <p id="freeDemoCarLabel" class="text-sm font-bold text-white"></p>
+    <p class="text-sm text-slate-300 leading-relaxed">It gets the whole Automate treatment: a VIN Reel rendered from its photos, the Marketplace post, Instagram and TikTok if you connect them, price updates, and automatic removal if it sells. One run per account — once it starts, it is spent.</p>
+    <button id="freeDemoRunBtn" onclick="runFreeDemo()" class="w-full py-2.5 rounded-xl btn-gradient text-white font-bold text-sm cursor-pointer">Run it</button>
+    <button onclick="closeModal('freeDemoModal')" class="w-full py-2.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-sm cursor-pointer">Not now</button>
+  </div>
+</div>
+
 <!-- LIMIT OVERRIDE MODAL (2026-12-01): a manual queue action
      (Post To Facebook / Post Selected / Post Now) hit the user's
      OWN daily posting limit. Instead of the old dead-end alert,
@@ -2546,6 +2564,32 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <span id="trialBannerText">Free trial</span>
     </p>
     <button onclick="openPlanPurchase()" class="px-3 py-1.5 rounded-lg btn-gradient text-white text-xs font-bold cursor-pointer shrink-0">View plans</button>
+  </div>
+
+  <!-- FREE BANNER: visible only on the Free plan (renderFreeBanner) -->
+  <div id="freeBanner" class="hidden mb-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 flex items-center justify-between gap-3">
+    <p id="freeBannerP" class="text-xs font-semibold text-blue-800 flex items-center gap-2">
+      <i class="fa-solid fa-seedling"></i>
+      <span id="freeBannerText">Free plan</span>
+    </p>
+    <div class="flex items-center gap-2 shrink-0">
+      <button id="freeDemoBtn" onclick="openFreeDemo()" class="hidden px-3 py-1.5 rounded-lg bg-white border border-blue-300 text-blue-700 text-xs font-bold cursor-pointer">See it in action</button>
+      <button onclick="openPlanPurchase()" class="px-3 py-1.5 rounded-lg btn-gradient text-white text-xs font-bold cursor-pointer">View plans</button>
+    </div>
+  </div>
+
+  <!-- FREE DEMO STATUS CARD: the one free automation, once started -->
+  <div id="freeDemoCard" class="hidden mb-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3"></div>
+
+  <!-- FREE NUDGE CARD: at most one a day on Free (freeNudgeTick) -->
+  <div id="freeNudgeCard" class="hidden mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex items-start justify-between gap-3">
+    <p class="text-xs font-semibold text-amber-800 flex items-start gap-2">
+      <i class="fa-solid fa-lightbulb mt-0.5"></i>
+      <span id="freeNudgeText"></span>
+    </p>
+    <button onclick="dismissFreeNudge()" class="text-amber-500 hover:text-amber-700 transition cursor-pointer shrink-0" aria-label="Dismiss">
+      <i class="fa-solid fa-xmark"></i>
+    </button>
   </div>
 
   <!-- 5-Card Vibrant Automation Ribbon -->
@@ -6079,7 +6123,10 @@ const TIER_DAILY_POST_CAP = { post: 10, automate: null, group: null };
 // exempt entirely (see syncCooldownState). Enforced in the app at the
 // Sync Inventory flow and again as a backstop in the scraper; the
 // first scrape on a new account never counts.
-const SYNC_COOLDOWN_HOURS = { trial: 24, post: 18, automate: 12, group: 6 };
+const SYNC_COOLDOWN_HOURS = { trial: 24, post: 18, automate: 12, group: 6, free: 24 };
+// FREE TIER (2026-12-21): Free syncs at the trial's daily rate —
+// the free account's inventory stays fresh for its 30 days, then
+// freezes (see the free branches of computeAccessState).
 
 // Dealership seat pricing (Phase 2, Matthew's locked numbers
 // 2026-10-26): a dealership picks a flavor (Post or Group) and a
@@ -6150,7 +6197,7 @@ const PLAN_DETAILS = {
     priceLabel: "Free",
     price: null,
     tagline: "Five days free — the full Automate plan from day 1.",
-    note: "The whole Automate plan is on from day 1: 5 automatic posts and 10 manual posts are free, and the trial ends when both are used up or 5 days pass, whichever comes first. No card needed. When the trial ends, the app locks until you pick a plan.",
+    note: "The whole Automate plan is on from day 1: 5 automatic posts and 10 manual posts are free, and the trial ends when both are used up or 5 days pass, whichever comes first. No card needed. When the trial ends, your account moves to the Free plan for 30 days — your inventory keeps syncing and stays viewable — and you can pick a plan any time to start posting again.",
     features: [
       { label: "Inventory sync & workspace", included: true },
       { label: "Manual Marketplace posting", included: true },
@@ -6165,6 +6212,29 @@ const PLAN_DETAILS = {
       { label: "Trade Appraisals", included: true },
       { label: "Intro videos", included: true },
       { label: "VIN Reels", included: true },
+    ]
+  },
+  free: {
+    name: "Free",
+    priceLabel: "Free",
+    price: null,
+    tagline: "Thirty days after your trial — your inventory stays fresh and viewable.",
+    note: "Free starts the moment your trial ends and runs 30 days. Your inventory keeps syncing daily and everything stays viewable; posting and the other tools come back the moment you pick a plan. When the 30 days run out, syncing stops and your inventory stays right here, frozen at its last update, until you upgrade.",
+    features: [
+      { label: "Inventory sync & workspace", included: true },
+      { label: "Inventory sync", value: "1 sync per 24 hours" },
+      { label: "Manual Marketplace posting", included: false },
+      { label: "Queued posts per day", value: "None — view only" },
+      { label: "AI listing copy", included: false },
+      { label: "Auto-post new arrivals", included: false },
+      { label: "Delete listings + auto delete & repost", included: false },
+      { label: "Facebook Page + Instagram posting · TikTok coming soon", included: false },
+      { label: "Luca AI Assistant", included: false },
+      { label: "Prospects", value: "1 entry included free" },
+      { label: "Customer Wishlist", included: false },
+      { label: "Trade Appraisals", value: "1 appraisal included free" },
+      { label: "Intro videos", included: false },
+      { label: "VIN Reels", value: "1 free demo automation, reel included" },
     ]
   },
   post: {
@@ -6316,6 +6386,10 @@ function tierAllows(feature) {
   const mode = billingMode();
   if (mode === "trial") return trialPhaseFeatureAllowed(feature, trialPhase());
   if (mode === "gate") return false;
+  // FREE TIER (2026-12-21): on Free only the inventory itself is
+  // usable; every action is gated. The demo and the two other
+  // tastes are enforced at their own call sites, not here.
+  if (mode === "free" || mode === "free_expired") return feature === "inventory";
   return TIER_RANK[effectiveTier()] >= TIER_RANK[need];
 }
 
@@ -6358,6 +6432,7 @@ function clearDemoVideo(slotId) {
 function requireTier(feature) {
   if (tierAllows(feature)) return true;
   if (billingMode() === "trial") { showTrialNotice("feature", feature); return false; }
+  if (billingMode() === "free" || billingMode() === "free_expired") { showFreeNotice(feature); return false; }
   const need = TIER_FEATURES[feature] || "automate";
   const label = FEATURE_LABELS[feature] || "This feature";
   const title = document.getElementById("planGateTitle");
@@ -6378,7 +6453,10 @@ function requireTier(feature) {
 function planCardKeyForTier(tier) { return tier === "post" ? "post" : "group"; }
 function planDisplayName(tier) { return PLAN_DETAILS[planCardKeyForTier(tier)].name; }
 function currentPlanDisplayName() {
-  return billingMode() === "trial" ? PLAN_DETAILS.trial.name : planDisplayName(effectiveTier());
+  const m = billingMode();
+  if (m === "trial") return PLAN_DETAILS.trial.name;
+  if (m === "free" || m === "free_expired") return PLAN_DETAILS.free.name;
+  return planDisplayName(effectiveTier());
 }
 
 function renderPlanPanel() {
@@ -6394,10 +6472,11 @@ function renderPlanPanel() {
   // During the trial (real, or an owner previewing it) the trial
   // card leads the list as the current plan.
   const inTrial = billingMode() === "trial";
-  const planKeys = ["trial", "post", "group"];
+  const inFree = billingMode() === "free" || billingMode() === "free_expired";
+  const planKeys = inFree ? ["free", "post", "group"] : ["trial", "post", "group"];
   listEl.innerHTML = planKeys.map(function (t) {
     const info = PLAN_DETAILS[t];
-    const isCurrent = inTrial ? t === "trial" : t === planCardKeyForTier(eff);
+    const isCurrent = inTrial ? t === "trial" : inFree ? t === "free" : t === planCardKeyForTier(eff);
     return '<div class="rounded-xl border ' + (isCurrent ? "border-blue-300 bg-blue-50" : "border-slate-200 bg-slate-50") + ' p-4">' +
       '<div class="flex items-center justify-between mb-1">' +
       '<p class="text-sm font-bold text-slate-800">' + info.name + "</p>" +
@@ -6714,9 +6793,20 @@ let ownerUsersRows = [];
 function ownerUserStatusLabel(u) {
   if (isOwnerUser(u.user_id)) return "Active";
   const s = u.billing_status;
+  if (s === "free") {
+    const fEnds = u.free_ends_at ? Date.parse(u.free_ends_at) : NaN;
+    return isFinite(fEnds) && Date.now() < fEnds ? "Free" : "Free ended";
+  }
   if (s === "trialing") {
     const ends = u.trial_ends_at ? Date.parse(u.trial_ends_at) : NaN;
-    return isFinite(ends) && Date.now() < ends ? "Trial" : "Inactive";
+    if (isFinite(ends) && Date.now() < ends) return "Trial";
+    // FREE TIER (2026-12-21): a trial that ended on/after the
+    // free launch landed on Free (derived, until the app stamps
+    // billing_status 'free'); one that ended before it is gated.
+    if (isFinite(ends) && ends >= 1797870600000) {
+      return Date.now() < ends + 30 * 86400000 ? "Free" : "Free ended";
+    }
+    return "Inactive";
   }
   if (s === "active") {
     if (!u.current_period_end) return "Active";
@@ -6753,12 +6843,14 @@ function ownerUserDetailsHtml(u) {
   if (u.plan_tier) stateBits.push(u.plan_tier);
   const state = stateBits.length ? stateBits.join(" \u00b7 ") : "no settings yet";
   const joined = u.signed_up_at ? new Date(u.signed_up_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
+  const freeEndsLabel = (u.billing_status === "free" && u.free_ends_at)
+    ? " \u00b7 Free ends " + new Date(u.free_ends_at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
   return '<div class="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">' +
     '<div class="flex items-center justify-between gap-3">' +
     '<p class="text-sm font-bold text-slate-800">' + escapeHtml(u.display_name || "") + '</p>' +
     '<button type="button" onclick="ownerForceScrape(\'' + u.user_id + '\', this)" class="shrink-0 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">Force scrape</button>' +
     '</div>' +
-    '<p class="text-xs text-slate-500 mt-0.5">' + escapeHtml(u.email || "") + " \u00b7 " + escapeHtml(state) + (joined ? " \u00b7 joined " + joined : "") + '</p>' +
+    '<p class="text-xs text-slate-500 mt-0.5">' + escapeHtml(u.email || "") + " \u00b7 " + escapeHtml(state) + freeEndsLabel + (joined ? " \u00b7 joined " + joined : "") + '</p>' +
     '<p class="text-[11px] text-slate-400 font-mono mt-1 cursor-pointer" title="Click to copy the user ID" onclick="ownerCopyUserId(\'' + u.user_id + '\', this)">' + u.user_id + '</p>' +
     ownerAdminControlsHtml(u) + "</div>";
 }
@@ -7087,7 +7179,15 @@ let currentBilling = {
   lifetimeTier: null, // 'post' | 'group' | null
   lifetimePurchasedAt: null,
   supportPlanStatus: null, // 'active' | 'past_due' | 'canceled' | null
-  supportPeriodEnd: null
+  supportPeriodEnd: null,
+  // FREE TIER (2026-12-21): the trial's landing. freeEndsAt is
+  // user_settings.free_ends_at, stamped when the trial -> Free
+  // transition is first observed (maybePersistFreeLanding). The
+  // freeDemo* fields record the one free full automation.
+  freeEndsAt: null,
+  freeDemoUsedAt: null,
+  freeDemoStockNumber: null,
+  freeDemoVin: null
 };
 
 // HELPER / SYNC STATE for the Prospects status line (2026-10-28):
@@ -7320,6 +7420,18 @@ function computeAccessState(input) {
   }
   const s = input.billingStatus;
   if (s === "trial_blocked") return { mode: "gate", gateKind: "blocked", daysLeft: 0 };
+  if (s === "free") {
+    // FREE TIER (2026-12-21): the trial's landing, stamped on the
+    // account when the transition was first observed. Inside the
+    // window the account is view-only with a daily sync; past it
+    // the inventory is frozen — mode "free_expired", its own soft
+    // state, NOT the purchase gate.
+    const fEnds = input.freeEndsAtMs;
+    if (fEnds && now < fEnds) {
+      return { mode: "free", gateKind: null, daysLeft: Math.max(1, Math.ceil((fEnds - now) / 86400000)), freeEndsAtMs: fEnds };
+    }
+    return { mode: "free_expired", gateKind: null, daysLeft: 0, freeEndsAtMs: fEnds || null };
+  }
   if (s === "trialing") {
     const ends = input.trialEndsAtMs;
     if (ends && now < ends) {
@@ -7338,6 +7450,19 @@ function computeAccessState(input) {
         const manualUsed = Number(input.trialManualUsed) || 0;
         const usageDaysLeft = Math.max(1, Math.ceil((ends - now) / 86400000));
         if (autoUsed >= 5 && manualUsed >= 10) {
+          // FREE TIER (2026-12-21): a trial that ends by usage
+          // lands on Free like one that ends by time — but only
+          // when the trial itself started on/after the launch
+          // instant (1797870600000 = 2026-12-21T16:30:00Z,
+          // inlined to keep this function self-contained). An
+          // account that exhausted before the launch was already
+          // sitting at the purchase gate: it stays there (no
+          // backfill). The window runs from the trial's
+          // scheduled end.
+          if (input.trialStartedAtMs && input.trialStartedAtMs >= 1797870600000) {
+            const uFreeEnds = ends + 30 * 86400000;
+            return { mode: "free", gateKind: null, daysLeft: Math.max(1, Math.ceil((uFreeEnds - now) / 86400000)), freeEndsAtMs: uFreeEnds, derivedFree: true };
+          }
           return { mode: "gate", gateKind: "usage_exhausted", daysLeft: usageDaysLeft };
         }
         return { mode: "trial", gateKind: null, daysLeft: usageDaysLeft, phase: "usage",
@@ -7345,6 +7470,20 @@ function computeAccessState(input) {
           manualLeft: Math.max(0, 10 - manualUsed) };
       }
       return { mode: "trial", gateKind: null, daysLeft: Math.max(1, Math.ceil((ends - now) / 86400000)), phase: trialPhaseState(input.trialStartedAtMs, ends, now) };
+    }
+    // FREE TIER (2026-12-21): a trial whose window ended on or
+    // after the free launch instant (1797870600000 =
+    // 2026-12-21T16:30:00Z, inlined for self-containment) lands
+    // on Free for 30 days from its end instead of the purchase
+    // gate. Trials that ended before the launch keep the gate —
+    // no backfill. The app stamps billing_status 'free' +
+    // free_ends_at when it first observes this state.
+    if (ends && ends >= 1797870600000) {
+      const dFreeEnds = ends + 30 * 86400000;
+      if (now < dFreeEnds) {
+        return { mode: "free", gateKind: null, daysLeft: Math.max(1, Math.ceil((dFreeEnds - now) / 86400000)), freeEndsAtMs: dFreeEnds, derivedFree: true };
+      }
+      return { mode: "free_expired", gateKind: null, daysLeft: 0, freeEndsAtMs: dFreeEnds, derivedFree: true };
     }
     return { mode: "gate", gateKind: "expired", daysLeft: 0 };
   }
@@ -7441,6 +7580,12 @@ function syncCooldownState(access, lastSyncAtISO, priorNonTestCount, nowMs) {
       : SYNC_COOLDOWN_HOURS.trial;
   } else if (access.mode === "gate") {
     hours = null;
+  } else if (access.mode === "free") {
+    // FREE TIER (2026-12-21): the daily cadence, same as the
+    // trial's — the free account's inventory stays fresh.
+    hours = SYNC_COOLDOWN_HOURS.free;
+  } else if (access.mode === "free_expired") {
+    hours = null; // frozen: no cadence (sync clicks are refused)
   } else if (access.covered) {
     hours = SYNC_COOLDOWN_HOURS[access.tier] || SYNC_COOLDOWN_HOURS.group;
   } else {
@@ -7532,6 +7677,7 @@ function billingAccess() {
     trialModel: currentBilling.trialModel || null,
     trialAutoUsed: currentBilling.trialAutoUsed || 0,
     trialManualUsed: currentBilling.trialManualUsed || 0,
+    freeEndsAtMs: currentBilling.freeEndsAt ? Date.parse(currentBilling.freeEndsAt) : null,
     nowMs: Date.now()
   });
 }
@@ -7775,6 +7921,13 @@ async function getTrialQueueUsedToday() {
 
 // Gate run before every post-queue insert: true = go ahead.
 async function trialQueueGate(carCount) {
+  // FREE TIER (2026-12-21): no queueing at all on Free — this gate
+  // fronts every post-queue insert path (Post Now, the single
+  // post, bulk queue), so the free refusal lives here and nowhere
+  // else. The demo inserts its own row directly and never passes
+  // through this gate.
+  const freeQueueMode = billingMode();
+  if (freeQueueMode === "free" || freeQueueMode === "free_expired") { showFreeNotice("manual_posting"); return false; }
   if (billingMode() !== "trial") return true;
   const phase = trialPhase();
   if (phase === "usage") {
@@ -7918,6 +8071,480 @@ function showTrialNotice(kind, feature) {
   else clearDemoVideo("trialNoticeVideoSlot");
   const modal = document.getElementById("trialNoticeModal");
   if (modal) modal.classList.remove("hidden");
+}
+
+
+// ---- Free tier (2026-12-21) -------------------------------------
+// The trial's landing: when a solo trial ends (by time or by
+// usage) the account drops to Free for 30 days instead of hitting
+// the purchase gate. Inventory keeps syncing daily and stays
+// viewable; everything that acts is gated (tierAllows admits only
+// "inventory" in the free modes, requireTier shows the free
+// notice). Three one-time tastes ride along: 1 Prospects entry
+// (saveProspectForm), 1 trade appraisal (enforced server-side —
+// the trade_page_state RPC and the trg_trade_free_guard trigger),
+// and 1 full automation demo (below). Past the window the account
+// is "free_expired": syncs stop and the inventory freezes in
+// place, still viewable, one upgrade away from everything coming
+// back. Trials that ended BEFORE the launch instant keep the
+// purchase gate — no backfill.
+const FREE_TIER_LAUNCH_MS = 1797870600000; // 2026-12-21T16:30:00Z
+const FREE_TIER_MS = 30 * 86400000;
+
+function freeMode() {
+  const m = billingMode();
+  return (m === "free" || m === "free_expired") ? m : null;
+}
+
+function freeEndsAtMs() {
+  const a = billingAccess();
+  return a && a.freeEndsAtMs ? a.freeEndsAtMs : null;
+}
+
+function freeCarLabel(car) {
+  return [car.year, car.make, car.model].filter(Boolean).join(" ") || "car";
+}
+
+// The plan-gate notice, Free edition: the same modal requireTier
+// uses, with copy that names the Free plan and its end date.
+function showFreeNotice(feature, customBody) {
+  const label = FEATURE_LABELS[feature] || (feature === "manual_posting" ? "Posting" : feature === "listing_copy" ? "Listing copy (AI)" : "That feature");
+  const title = document.getElementById("planGateTitle");
+  const body = document.getElementById("planGateBody");
+  const ends = freeEndsAtMs();
+  if (title) title.innerText = "Included with a paid plan";
+  if (body) {
+    body.innerText = customBody || (label + " isn't part of the Free plan. Free keeps your inventory synced and viewable" +
+      (billingMode() === "free" && ends ? " until " + fmtBillingDate(ends) : "") +
+      " — pick Self Post or Automate and " + label + " is yours, along with everything else on the plan.");
+  }
+  showDemoVideo("planGateVideoSlot", feature);
+  const modal = document.getElementById("planGateModal");
+  if (modal) modal.classList.remove("hidden");
+}
+
+// The transition stamp: the first time this device observes a
+// derived-free account whose stored status is still 'trialing',
+// write billing_status 'free' + free_ends_at, so the scheduler,
+// the scraper and the owner list all read the same fact. The
+// update is guarded on the stored status, so a second device (or
+// a later load) can never re-stamp a different window.
+let freeLandingPersistTried = false;
+async function maybePersistFreeLanding() {
+  if (freeLandingPersistTried) return;
+  freeLandingPersistTried = true;
+  try {
+    if (!currentUser || isOwnerUser(currentUser.id) || isDealershipLeader() || dealershipCovered()) return;
+    if (currentBilling.status !== "trialing") return;
+    const access = billingAccess();
+    if (!access.derivedFree || !access.freeEndsAtMs) return;
+    const endsIso = new Date(access.freeEndsAtMs).toISOString();
+    const { data, error } = await supabaseClient
+      .from("user_settings")
+      .update({ billing_status: "free", free_ends_at: endsIso })
+      .eq("user_id", currentUser.id)
+      .eq("billing_status", "trialing")
+      .select("user_id");
+    if (error) throw error;
+    if (data && data.length) {
+      currentBilling.status = "free";
+      currentBilling.freeEndsAt = endsIso;
+      applyBillingUI();
+      renderPlanPanel();
+    }
+  } catch (e) {
+    // The derived state still renders Free this load; the stamp
+    // retries on the next one.
+    freeLandingPersistTried = false;
+  }
+}
+
+// The landing itself: shown once per free window (the key carries
+// the window's end, so a later window — after an upgrade and a
+// new trial — shows it again).
+let freeLandingShownThisLoad = false;
+function maybeShowFreeLanding() {
+  if (freeMode() !== "free") return;
+  const ends = freeEndsAtMs();
+  if (!ends) return;
+  const key = "autolaunch_free_landing_seen_" + ends;
+  try {
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, "1");
+  } catch (e) { return; }
+  const title = document.getElementById("trialNoticeTitle");
+  const body = document.getElementById("trialNoticeBody");
+  if (!title || !body) return;
+  title.innerText = "Your trial ended — you're on Free";
+  body.innerText = "No lockout: your account moved to the Free plan for 30 days, until " + fmtBillingDate(ends) + ". Your inventory keeps syncing every day and everything you see stays right here. Posting, reels and the other tools are paused until you pick a plan — and you get three tastes free: save 1 Prospect, take 1 trade appraisal, and run 1 full automation (VIN Reel included) from the See it in action button. When the 30 days run out, syncing stops and your inventory freezes at its last update; upgrading brings it all back with nothing to redo.";
+  clearDemoVideo("trialNoticeVideoSlot");
+  const modal = document.getElementById("trialNoticeModal");
+  if (modal) modal.classList.remove("hidden");
+  freeLandingShownThisLoad = true;
+}
+
+// The frozen account's "Last updated" fact: the most recent sync
+// run's start, read once per session.
+let freeLastSyncLabel = null;
+let freeLastSyncLoading = false;
+async function loadFreeLastSyncLabel() {
+  if (freeLastSyncLoading || freeLastSyncLabel !== null || !currentUser) return;
+  freeLastSyncLoading = true;
+  try {
+    const { data } = await supabaseClient
+      .from("scrape_jobs")
+      .select("started_at")
+      .eq("user_id", currentUser.id)
+      .order("started_at", { ascending: false })
+      .limit(1);
+    if (data && data.length && data[0].started_at) {
+      freeLastSyncLabel = new Date(data[0].started_at).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
+      if (freeMode() === "free_expired") renderFreeBanner();
+    }
+  } catch (e) { /* the banner just omits the date */ }
+  freeLastSyncLoading = false;
+}
+
+function renderFreeBanner() {
+  const banner = document.getElementById("freeBanner");
+  if (!banner) return;
+  const mode = freeMode();
+  if (!mode || !currentUser) {
+    banner.classList.add("hidden");
+    ["freeNudgeCard", "freeDemoCard"].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.classList.add("hidden");
+    });
+    return;
+  }
+  const text = document.getElementById("freeBannerText");
+  const p = document.getElementById("freeBannerP");
+  const ends = freeEndsAtMs();
+  const access = billingAccess();
+  banner.classList.remove("hidden");
+  if (mode === "free") {
+    const days = access.daysLeft;
+    const warn = days <= 7;
+    banner.className = "mb-3 rounded-xl border px-4 py-3 flex items-center justify-between gap-3 " + (warn ? "border-amber-300 bg-amber-50" : "border-blue-200 bg-blue-50");
+    if (p) p.className = "text-xs font-semibold flex items-center gap-2 " + (warn ? "text-amber-800" : "text-blue-800");
+    if (text) {
+      text.innerText = days <= 1
+        ? "Free plan · last day — syncing stops " + (ends ? fmtBillingDate(ends) : "tomorrow") + ". After that your inventory freezes at its last update until you upgrade."
+        : warn
+          ? "Free plan · " + days + " days left — syncing stops " + (ends ? fmtBillingDate(ends) : "") + ", then your inventory freezes at its last update until you upgrade."
+          : "Free plan · " + days + " days left — your inventory syncs daily and stays viewable. Posting and tools are paused until you pick a plan.";
+    }
+  } else {
+    banner.className = "mb-3 rounded-xl border border-slate-300 bg-slate-100 px-4 py-3 flex items-center justify-between gap-3";
+    if (p) p.className = "text-xs font-semibold text-slate-700 flex items-center gap-2";
+    if (text) {
+      text.innerText = "Your Free plan ended" + (ends ? " " + fmtBillingDate(ends) : "") + " — syncing has stopped and your inventory is frozen at its last update" + (freeLastSyncLabel ? " (last updated " + freeLastSyncLabel + ")" : "") + ". Upgrade and it all picks back up.";
+    }
+    loadFreeLastSyncLabel();
+  }
+  const demoBtn = document.getElementById("freeDemoBtn");
+  if (demoBtn) demoBtn.classList.toggle("hidden", !(mode === "free" && !currentBilling.freeDemoUsedAt));
+  renderFreeDemoCard();
+  maybeShowFreeLanding();
+  freeNudgeTick();
+  maybeOfferFreeDemo();
+  loadFreeTradeState();
+}
+
+// ---- Free nudges -------------------------------------------------
+// At most one a day, on the dashboard/inventory surface only,
+// never stacked, a dismiss buys 3 quiet days. Every number in a
+// nudge comes from the account's own synced inventory (or its
+// trade count) — nothing is invented. (There is no price-drop
+// nudge: the inventory keeps only the current price, so no
+// truthful "dropped $X" figure exists to show.)
+const FREE_NUDGE_KEY = "autolaunch_free_nudge";
+function freeNudgeState() {
+  try { return JSON.parse(localStorage.getItem(FREE_NUDGE_KEY) || "{}") || {}; } catch (e) { return {}; }
+}
+function saveFreeNudgeState(s) {
+  try { localStorage.setItem(FREE_NUDGE_KEY, JSON.stringify(s)); } catch (e) {}
+}
+function freeDayKey(ms) {
+  const d = new Date(ms);
+  return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+}
+
+let freeTradeUsedCache = null;
+async function loadFreeTradeState() {
+  if (freeTradeUsedCache !== null || !currentUser || freeMode() !== "free") return;
+  freeTradeUsedCache = false; // claim the load; corrected below
+  try {
+    const { count, error } = await supabaseClient
+      .from("trade_appraisals")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", currentUser.id);
+    if (error) throw error;
+    freeTradeUsedCache = (count || 0) >= 1;
+    freeNudgeTick();
+  } catch (e) { /* the trade nudge candidate just stays off */ }
+}
+
+function freeNudgeCandidates() {
+  const out = [];
+  const cars = (typeof rawInventory !== "undefined" && Array.isArray(rawInventory)) ? rawInventory : [];
+  const active = cars.filter(c => c && c.is_active !== false);
+  const unposted = active.filter(c => !c.marketplace_posted_at);
+  let oldest = null, oldestDays = 0;
+  unposted.forEach(function (c) {
+    const fs = c.first_seen ? Date.parse(c.first_seen) : NaN;
+    if (isFinite(fs)) {
+      const d = Math.floor((Date.now() - fs) / 86400000);
+      if (d > oldestDays) { oldestDays = d; oldest = c; }
+    }
+  });
+  if (oldest && oldestDays >= 7) {
+    out.push({ key: "oldest", text: "This " + freeCarLabel(oldest) + " has been on your lot " + oldestDays + " days and has never been posted anywhere. Self Post puts it on Marketplace for you." });
+  }
+  if (unposted.length >= 3 && active.length > unposted.length) {
+    out.push({ key: "count", text: unposted.length + " of your " + active.length + " cars have never been posted. Paid plans post them for you — by hand on Self Post, or fully automatic on Automate." });
+  }
+  if (freeTradeUsedCache === true) {
+    out.push({ key: "trade", text: "Your free trade appraisal has been used — your trade page isn't accepting new appraisals right now. Upgrade and it turns back on for every customer." });
+  }
+  return out;
+}
+
+function freeNudgeTick() {
+  const card = document.getElementById("freeNudgeCard");
+  if (!card) return;
+  if (freeMode() !== "free") { card.classList.add("hidden"); return; }
+  const main = document.querySelector("main");
+  if (main && main.classList.contains("hidden")) { card.classList.add("hidden"); return; }
+  const now = Date.now();
+  const st = freeNudgeState();
+  if (st.dismissedUntilMs && now < st.dismissedUntilMs) { card.classList.add("hidden"); return; }
+  if (st.lastDayKey === freeDayKey(now)) { card.classList.add("hidden"); return; }
+  const cands = freeNudgeCandidates();
+  if (!cands.length) { card.classList.add("hidden"); return; }
+  const ends = freeEndsAtMs();
+  const dayIdx = ends ? Math.max(0, Math.floor((now - (ends - FREE_TIER_MS)) / 86400000)) : 0;
+  const pick = cands[dayIdx % cands.length];
+  const textEl = document.getElementById("freeNudgeText");
+  if (textEl) textEl.innerText = pick.text;
+  card.classList.remove("hidden");
+  st.lastDayKey = freeDayKey(now);
+  st.lastKey = pick.key;
+  saveFreeNudgeState(st);
+}
+
+function dismissFreeNudge() {
+  const st = freeNudgeState();
+  st.dismissedUntilMs = Date.now() + 3 * 86400000;
+  saveFreeNudgeState(st);
+  const card = document.getElementById("freeNudgeCard");
+  if (card) card.classList.add("hidden");
+}
+
+// Saved prospects that count against the free taste: everything
+// except the prospects a trade appraisal created (that taste is
+// counted separately, server-side).
+async function freeManualProspectCount() {
+  if (!currentUser) return 0;
+  try {
+    const { data, error } = await supabaseClient
+      .from("trade_appraisals")
+      .select("prospect_id")
+      .eq("user_id", currentUser.id);
+    if (error) throw error;
+    const tradeIds = new Set((data || []).map(r => r.prospect_id).filter(Boolean).map(String));
+    return (prospects || []).filter(p => !tradeIds.has(String(p.id))).length;
+  } catch (e) { return 0; }
+}
+
+// ---- The free demo ("See it in action") --------------------------
+// One full Automate run per account, EVER, recorded on the
+// account (user_settings.free_demo_used_at). The pick is the
+// longest-on-lot unposted car with real photos and a price. The
+// user sees the pick and can close the confirm without spending
+// it; once a run starts, it is spent.
+function freeDemoPick() {
+  const cars = (typeof rawInventory !== "undefined" && Array.isArray(rawInventory)) ? rawInventory : [];
+  const eligible = cars.filter(c => c && c.is_active !== false && !c.marketplace_posted_at && hasRealPhoto(c) && hasPrice(c) && !isSold(c));
+  eligible.sort(function (a, b) {
+    const fa = a.first_seen ? Date.parse(a.first_seen) : NaN;
+    const fb = b.first_seen ? Date.parse(b.first_seen) : NaN;
+    return (isFinite(fa) ? fa : Infinity) - (isFinite(fb) ? fb : Infinity);
+  });
+  return eligible[0] || null;
+}
+
+let freeDemoOfferChecked = false;
+function maybeOfferFreeDemo() {
+  if (freeDemoOfferChecked) return;
+  freeDemoOfferChecked = true;
+  if (freeMode() !== "free" || currentBilling.freeDemoUsedAt) return;
+  if (freeLandingShownThisLoad) return; // never stack on the landing
+  let pending = false;
+  try { pending = localStorage.getItem("autolaunch_free_demo_pending") === "1"; } catch (e) {}
+  if (pending && currentHelperInfo && currentHelperInfo.version) { openFreeDemo(); return; }
+  let seen = false;
+  try { seen = localStorage.getItem("autolaunch_free_demo_offer_seen") === "1"; } catch (e) {}
+  if (seen) return;
+  if (!rawInventory || !rawInventory.length) return; // not synced yet — the banner button carries the offer
+  if (!freeDemoPick()) return;
+  try { localStorage.setItem("autolaunch_free_demo_offer_seen", "1"); } catch (e) {}
+  const title = document.getElementById("trialNoticeTitle");
+  const body = document.getElementById("trialNoticeBody");
+  if (!title || !body) return;
+  title.innerText = "Thinking about upgrading?";
+  body.innerText = "See it in action: your Free plan includes ONE full automation, free — VIN Reel and all — on the car that's been sitting longest. Tap See it in action on the Free banner whenever you're ready, and we'll show you the pick before anything runs.";
+  clearDemoVideo("trialNoticeVideoSlot");
+  const modal = document.getElementById("trialNoticeModal");
+  if (modal) modal.classList.remove("hidden");
+}
+
+let freeDemoPickVin = null;
+function openFreeDemo() {
+  if (freeMode() !== "free") { showFreeNotice("autopost"); return; }
+  if (currentBilling.freeDemoUsedAt) {
+    alert("Your free automation demo has already been used — it's one per account. Pick a plan and every car can run like that.");
+    return;
+  }
+  const pick = freeDemoPick();
+  if (!pick) {
+    alert("No car is ready for the demo yet — it needs a car with real photos and a price that hasn't been posted. Once a sync brings one in, the demo can run on it.");
+    return;
+  }
+  freeDemoPickVin = pick.vin;
+  const days = pick.first_seen ? Math.max(0, Math.floor((Date.now() - Date.parse(pick.first_seen)) / 86400000)) : null;
+  const labelEl = document.getElementById("freeDemoCarLabel");
+  if (labelEl) labelEl.innerText = freeCarLabel(pick) + (pick.stock_num || pick.stock_number ? " · Stock " + (pick.stock_num || pick.stock_number) : "") + (days !== null ? " · " + days + " days on the lot" : "");
+  const modal = document.getElementById("freeDemoModal");
+  if (modal) modal.classList.remove("hidden");
+}
+
+async function runFreeDemo() {
+  const modal = document.getElementById("freeDemoModal");
+  const car = (rawInventory || []).find(c => c.vin === freeDemoPickVin) || freeDemoPick();
+  if (!car || !currentUser) return;
+  // Setup first: with no helper on file, the run has no way to
+  // post — start the normal setup walk (the Extension page) and
+  // stash the demo so it resumes when setup lands.
+  if (!currentHelperInfo || !currentHelperInfo.version) {
+    try { localStorage.setItem("autolaunch_free_demo_pending", "1"); } catch (e) {}
+    if (modal) modal.classList.add("hidden");
+    alert("First, the two-minute setup: the automation posts through the helper on your PC, so let's get it installed and signed in. Taking you to the Extension page — when it's done, come back and tap See it in action again.");
+    showExtensionPage();
+    return;
+  }
+  const btn = document.getElementById("freeDemoRunBtn");
+  if (btn) { btn.disabled = true; btn.innerText = "Starting…"; }
+  let spentIso = null;
+  try {
+    // Spend the demo FIRST, atomically: the update only lands
+    // while free_demo_used_at is still null, so no double-run
+    // (second tab, double tap) can ever start two.
+    const nowIso = new Date().toISOString();
+    const stock = car.stock_num || car.stock_number || null;
+    const { data: spent, error: spendErr } = await supabaseClient
+      .from("user_settings")
+      .update({ free_demo_used_at: nowIso, free_demo_stock_number: stock, free_demo_vin: car.vin })
+      .eq("user_id", currentUser.id)
+      .is("free_demo_used_at", null)
+      .select("user_id");
+    if (spendErr) throw spendErr;
+    if (!spent || !spent.length) {
+      alert("That demo was just used on another tab or device — it's one per account.");
+      if (modal) modal.classList.add("hidden");
+      return;
+    }
+    spentIso = nowIso;
+    currentBilling.freeDemoUsedAt = nowIso;
+    currentBilling.freeDemoStockNumber = stock;
+    currentBilling.freeDemoVin = car.vin;
+    try { localStorage.removeItem("autolaunch_free_demo_pending"); } catch (e) {}
+    // The reel: the exact poster insert the automation makes (the
+    // box render pipeline claims it like any other reel).
+    const { error: reelErr } = await supabaseClient
+      .from("vin_reels")
+      .insert({ user_id: currentUser.id, vin: car.vin, stock_number: stock, source: "poster", status: "queued" });
+    if (reelErr && !(reelErr.code === "23505" || /duplicate/i.test(reelErr.message || ""))) throw reelErr;
+    // The post: the exact held marketplace row the auto-post pass
+    // writes — the helper claims it when the reel is ready.
+    const { error: qErr } = await supabaseClient
+      .from("auto_posting_queue")
+      .insert({
+        user_id: currentUser.id, vin: car.vin, target_channel: "marketplace", status: "pending",
+        year: car.year ?? null, make: car.make || null, model: car.model || null,
+        stock_num: stock, price: car.price ?? null, awaiting_reel: true, reel_requested_at: nowIso
+      });
+    if (qErr) throw qErr;
+    // Instagram: the same held intent the Automate flow records.
+    if (userChannels && userChannels.instagram && instagramConnState && instagramConnState.connected) {
+      await instagramRecordIntent(car);
+    }
+    // TikTok: the same queue row the manual fan-out writes, held
+    // for the reel like the marketplace row.
+    if (userChannels && userChannels.tiktok) {
+      let ttConnected = false;
+      try {
+        const headers = await tiktokFunctionHeaders();
+        if (headers) {
+          const res = await fetch(SUPABASE_URL + "/functions/v1/tiktok-auth/status", { headers });
+          const dj = await res.json().catch(() => ({}));
+          ttConnected = !!(dj && dj.connected);
+        }
+      } catch (e) { ttConnected = false; }
+      if (ttConnected) {
+        await supabaseClient.from("auto_posting_queue").insert({
+          user_id: currentUser.id, vin: car.vin, target_channel: "tiktok", status: "pending",
+          year: car.year ?? null, make: car.make || null, model: car.model || null,
+          stock_num: stock, price: car.price ?? null, awaiting_reel: true, reel_requested_at: nowIso
+        });
+      }
+    }
+    if (modal) modal.classList.add("hidden");
+    renderFreeBanner();
+    alert("✓ Your demo is running: the reel is rendering, and the moment it's ready the car posts to Marketplace" + (userChannels && userChannels.instagram && instagramConnState && instagramConnState.connected ? " and Instagram" : "") + ". Watch it from the card at the top of this page.");
+  } catch (e) {
+    // A start that failed after the spend gives the demo back —
+    // a spent demo with nothing running would be a broken promise.
+    if (spentIso) {
+      try {
+        await supabaseClient
+          .from("user_settings")
+          .update({ free_demo_used_at: null, free_demo_stock_number: null, free_demo_vin: null })
+          .eq("user_id", currentUser.id)
+          .eq("free_demo_used_at", spentIso);
+        currentBilling.freeDemoUsedAt = null;
+        currentBilling.freeDemoStockNumber = null;
+        currentBilling.freeDemoVin = null;
+      } catch (e2) { /* best effort */ }
+    }
+    alert("Could not start the demo: " + (e.message || e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = "Run it"; }
+  }
+}
+
+// The standing status card for the demo car: what it is, where
+// the run stands, the listing link and the reel.
+function renderFreeDemoCard() {
+  const card = document.getElementById("freeDemoCard");
+  if (!card) return;
+  const stock = currentBilling.freeDemoStockNumber;
+  const vin = currentBilling.freeDemoVin;
+  if (!freeMode() || !currentBilling.freeDemoUsedAt || (!stock && !vin)) { card.classList.add("hidden"); return; }
+  const car = (typeof rawInventory !== "undefined" ? rawInventory : []).find(c => (vin && c.vin === vin) || (stock && (c.stock_num === stock || c.stock_number === stock))) || null;
+  const label = car ? freeCarLabel(car) : ("Stock " + (stock || ""));
+  const reel = car ? vinReelFor(car) : null;
+  let status;
+  if (car && car.is_active === false && car.marketplace_posted_at) status = "Sold or off the lot — its listing comes down automatically, just like on Automate.";
+  else if (car && car.marketplace_posted_at) status = "Live on Marketplace ✓ — posted " + new Date(car.marketplace_posted_at).toLocaleDateString("en-US", { month: "long", day: "numeric" }) + ".";
+  else if (reel && reel.status === "failed") status = "The reel render didn't finish — the post still goes out without it (posts never wait on a video forever).";
+  else if (reel && reel.status === "ready") status = "Reel ready — the post is queued for the helper on your PC.";
+  else status = "Reel rendering… the post goes out the moment it's ready.";
+  let links = "";
+  if (reel && reel.video_url) links += ' <a class="underline font-bold" href="' + escapeHtml(reel.video_url) + '" target="_blank" rel="noopener">Watch the reel</a>';
+  if (car && car.detail_url && /facebook\.com/.test(car.detail_url)) links += ' <a class="underline font-bold" href="' + escapeHtml(car.detail_url) + '" target="_blank" rel="noopener">View the listing</a>';
+  card.innerHTML = '<p class="text-xs font-semibold text-indigo-800 flex items-center gap-2"><i class="fa-solid fa-wand-magic-sparkles"></i><span>Your free automation: ' + escapeHtml(label) + ' — ' + escapeHtml(status) + links + '</span></p>';
+  card.classList.remove("hidden");
 }
 
 // ---- Dealership source claim (2026-10-30) ------------------------------
@@ -8601,6 +9228,12 @@ function renderBillingPanel() {
           ? "Your trial ends " + fmtBillingDate(trialEndsDisplayMs()) + ". The full Automate plan is unlocked for the rest of your trial — Luca + Prospects included."
           : "Your trial ends " + fmtBillingDate(trialEndsDisplayMs()) + ". During the trial you can pull inventory and queue 1 car per day.";
     }
+  } else if (access.mode === "free") {
+    status = "Free plan — " + (access.daysLeft === 1 ? "last day" : access.daysLeft + " days left") + ".";
+    detail = "Your trial ended, so your account moved to Free. Your inventory keeps syncing daily and stays viewable until " + fmtBillingDate(access.freeEndsAtMs) + " — pick a plan below any time to start posting again. Your free tastes: 1 Prospects entry, 1 trade appraisal, and 1 full automation demo (VIN Reel included).";
+  } else if (access.mode === "free_expired") {
+    status = "Your Free plan has ended.";
+    detail = "Your 30 free days ran out" + (access.freeEndsAtMs ? " on " + fmtBillingDate(access.freeEndsAtMs) : "") + ", so syncing has stopped and your inventory is frozen at its last update. Everything is saved — pick a plan below and it all comes back, no setup to redo.";
   } else if (access.mode === "gate") {
     status = access.gateKind === "blocked"
       ? (currentBilling.blockReason === "dealership_trial_used" ? "Free trial has already been used for this dealership." : "This account isn't eligible for a free trial.")
@@ -8682,6 +9315,7 @@ function renderBillingPanel() {
 
 function applyBillingUI() {
   renderTrialBanner();
+  if (typeof renderFreeBanner === "function") renderFreeBanner();
   applyPurchaseGate();
   applySignupChoiceGate();
   renderBillingPanel();
@@ -12254,7 +12888,11 @@ async function loadUserStoreSettings() {
       lifetimeTier: data ? (data.lifetime_tier || null) : null,
       lifetimePurchasedAt: data ? (data.lifetime_purchased_at || null) : null,
       supportPlanStatus: data ? (data.support_plan_status || null) : null,
-      supportPeriodEnd: data ? (data.support_period_end || null) : null
+      supportPeriodEnd: data ? (data.support_period_end || null) : null,
+      freeEndsAt: data ? (data.free_ends_at || null) : null,
+      freeDemoUsedAt: data ? (data.free_demo_used_at || null) : null,
+      freeDemoStockNumber: data ? (data.free_demo_stock_number || null) : null,
+      freeDemoVin: data ? (data.free_demo_vin || null) : null
     };
     currentHelperInfo = {
       version: data ? (data.helper_version || null) : null,
@@ -12288,6 +12926,7 @@ async function loadUserStoreSettings() {
       }
     }
     applyBillingUI();
+    if (typeof maybePersistFreeLanding === "function") maybePersistFreeLanding();
     renderPlanPanel();
     refreshSyncButtonState();
     // REFERRALS: if this account arrived through a referral link,
@@ -17088,6 +17727,7 @@ async function refreshVinReels() {
   // refresh — refreshVinReels is what the queue poller already
   // calls, so the watcher needs no timer of its own.
   instagramReelWatchTick();
+  if (typeof renderFreeDemoCard === "function") renderFreeDemoCard();
 }
 
 async function vinReelAction(vin) {
@@ -19185,6 +19825,8 @@ function pickSyncScope(event, key) {
 // filters them out, and the scraper's guard exempts them too).
 async function syncSingleCar(vin) {
     if (!currentUser || !vin) return;
+    // FREE TIER (2026-12-21): frozen accounts do not sync (above).
+    if (billingMode() === "free_expired") { showFreeNotice("inventory", "Your Free plan has ended, so syncing has stopped and your inventory is frozen at its last update. Pick a plan and syncing picks right back up — nothing to set up again."); return; }
     try {
         const { error } = await supabaseClient
             .from("scrape_jobs")
@@ -19205,6 +19847,10 @@ async function syncSingleCar(vin) {
 async function triggerLiveLotCrawl(event, scopeKeys) {
 
     if (!currentUser) return;
+    // FREE TIER (2026-12-21): a frozen (free-expired) account does
+    // not sync — the inventory stays at its last update until the
+    // account upgrades.
+    if (billingMode() === "free_expired") { showFreeNotice("inventory", "Your Free plan has ended, so syncing has stopped and your inventory is frozen at its last update. Pick a plan and syncing picks right back up — nothing to set up again."); return; }
 
     // SETUP GUARD (2026-11-05): with no inventory website saved
     // there is nothing to crawl — queueing a job would "succeed"
@@ -22512,7 +23158,11 @@ function showProspectsTeaserPage() {
 async function showProspectsPage() {
   if (leaderGuard()) return;
   if (prospectsShouldTease()) { showProspectsTeaserPage(); return; }
-  if (!requireTier("prospects")) return;
+  // FREE TIER (2026-12-21): the page itself opens on Free — the
+  // taste is one saved entry, enforced at save time in
+  // saveProspectForm. Every other mode keeps the tier gate.
+  const prospectsMode = billingMode();
+  if (prospectsMode !== "free" && prospectsMode !== "free_expired" && !requireTier("prospects")) return;
   setProspectsTeaserMode(false);
   setActiveNav("prospects");
   document.querySelector("main").classList.add("hidden");
@@ -24553,6 +25203,18 @@ function openProspectForm(entryId) {
 }
 
 async function saveProspectForm() {
+  // FREE TIER (2026-12-21): exactly one saved prospect on Free.
+  // Editing the existing entry is always fine; a NEW entry past
+  // the first meets the upgrade notice. Prospects a trade
+  // appraisal created are the trade taste's own byproduct and do
+  // not consume this slot (counted out via trade_appraisals).
+  if (!editingProspectId && (billingMode() === "free" || billingMode() === "free_expired")) {
+    const usedSlots = await freeManualProspectCount();
+    if (usedSlots >= 1) {
+      showFreeNotice("prospects", "You've used your free Prospects entry. On a paid plan Prospects is unlimited — save every buyer you're working and AutoLaunch matches them against your inventory as it syncs.");
+      return;
+    }
+  }
   const name = document.getElementById("prName").value.trim();
   if (!name) { alert("Please add the prospect's name — that's the one required field."); return; }
   const payload = {

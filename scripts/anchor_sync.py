@@ -88,7 +88,16 @@ def load_candidates():
         "select user_id, preferred_sync_hour, preferred_sync_timezone "
         "from public.user_settings "
         "where preferred_sync_hour is not null "
-        "and auto_sync_enabled is true"
+        "and auto_sync_enabled is true "
+        # FREE TIER (2026-12-21): a free-expired account is frozen —
+        # no anchor syncs for it. Mirrors free_tier_state() in the
+        # DB: stored 'free' past its end, or a trial that ended
+        # on/after the launch instant and ran out its 30 days.
+        "and not (billing_status = 'free' and (free_ends_at is null or free_ends_at <= now())) "
+        "and not (billing_status = 'trialing' and trial_ends_at is not null "
+        "and trial_ends_at <= now() "
+        "and trial_ends_at >= '2026-12-21T16:30:00Z'::timestamptz "
+        "and now() >= trial_ends_at + interval '30 days')"
         ") t"
     )
     rows = []

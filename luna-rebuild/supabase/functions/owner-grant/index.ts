@@ -626,7 +626,7 @@ Deno.serve(async (req) => {
     for (let from = 0; ; from += 1000) {
       const { data: rows, error } = await svc
         .from("user_settings")
-        .select("user_id, plan_tier, billing_status, trial_ends_at, current_period_end, dealership_name, store_name")
+        .select("user_id, plan_tier, billing_status, trial_ends_at, current_period_end, free_ends_at, dealership_name, store_name")
         .order("user_id", { ascending: true })
         .range(from, from + 999);
       if (error) return refuse("list_failed", "Couldn't load the user list.");
@@ -643,6 +643,7 @@ Deno.serve(async (req) => {
         billing_status: s?.billing_status ?? null,
         trial_ends_at: s?.trial_ends_at ?? null,
         current_period_end: s?.current_period_end ?? null,
+        free_ends_at: s?.free_ends_at ?? null,
         signed_up_at: u.created_at ?? null,
       };
     });

@@ -8,6 +8,37 @@ dormant — it activates the moment the Stripe secrets are set.
 
 ---
 
+## The Free tier (the trial's landing — added 2026-12-21)
+
+Not a signup tier: no account starts on Free, and the front-page
+plan cards do not list it. When a solo trial ends — by time or by
+usage — the account drops to **Free for 30 days** instead of the
+purchase gate (`billing_status = 'free'` + `free_ends_at` stamped
+by the app on first observation; the state is derived in
+`computeAccessState`, mirrored by the SQL `free_tier_state()`,
+the scraper, and the anchor scheduler — all keyed to the launch
+instant 2026-12-21T16:30:00Z; trials that ended before it keep
+the gate, no backfill).
+
+- Inventory sync keeps running at the trial's daily rate
+  (`SYNC_COOLDOWN_HOURS.free = 24`), photos included; the full
+  workspace stays viewable.
+- Everything that acts is gated behind the plan notice:
+  posting/queue, reels, deletes/reposts/price updates, Luca,
+  Wishlist, helper pairing.
+- Three one-time tastes: 1 Prospects entry (trade-created
+  prospects don't count), 1 completed trade appraisal (enforced
+  server-side: `trade_page_state` + the `trg_trade_free_guard`
+  trigger), and 1 full automation demo — reel included — on the
+  longest-on-lot unposted car with photos, recorded on the
+  account (`free_demo_used_at` / `free_demo_stock_number` /
+  `free_demo_vin`). While on Free, the scraper keeps price sync
+  ($500 gate) and sold-exit removal alive for that one car only.
+- Past `free_ends_at` the account is frozen: syncs stop,
+  inventory stays visible with a "last updated" stamp, login
+  still works, and upgrading restores everything with no data
+  loss.
+
 ## The three tiers
 
 | Tier key | Name | What it includes |

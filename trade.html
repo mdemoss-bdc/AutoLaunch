@@ -298,6 +298,11 @@
     <h1>This link isn&rsquo;t active</h1>
     <p>This trade-appraisal link doesn&rsquo;t match an active salesperson. Please ask them to send you a fresh link.</p>
   </div>
+
+  <div id="closedRoot" class="card hidden" style="text-align:center">
+    <h1>Not accepting online appraisals right now</h1>
+    <p>We&rsquo;re not accepting online trade appraisals at the moment. Please call the dealership and we&rsquo;ll be glad to appraise your vehicle.</p>
+  </div>
 </div>
 
 <script>
@@ -324,10 +329,28 @@ const photos = { vin: null, dash: null, gallery: [] };
 
 document.getElementById("disclaimerTop").textContent = DISCLAIMER;
 document.getElementById("disclaimerBottom").innerHTML = DISCLAIMER.replace("Fair condition", "<strong>Fair condition</strong>").replace("could be lower", "<strong>could be lower</strong>");
+// FREE TIER (2026-12-21): a dealer on the Free plan gets ONE
+// completed appraisal; after it, this page politely closes. The
+// server decides (trade_page_state mirrors the submit RPC's own
+// rule) — this check only chooses what to show.
+function showTradeClosed() {
+  document.getElementById("formRoot").classList.add("hidden");
+  document.getElementById("doneRoot").classList.add("hidden");
+  document.getElementById("closedRoot").classList.remove("hidden");
+}
+async function checkTradeOpen() {
+  if (!token || token.length < 8) return;
+  try {
+    const { data, error } = await client.rpc("trade_page_state", { p_token: token });
+    if (error || !data) return; // any doubt: leave the form as-is
+    if (data.ok === true && data.accepting === false) showTradeClosed();
+  } catch (e) { /* leave the form as-is */ }
+}
 if (!token || token.length < 8) {
   document.getElementById("formRoot").classList.add("hidden");
   document.getElementById("badLinkRoot").classList.remove("hidden");
 }
+checkTradeOpen();
 
 // ---- condition questions ----
 const qRoot = document.getElementById("questions");
@@ -1339,6 +1362,10 @@ document.getElementById("submitBtn").onclick = async () => {
     document.getElementById("doneRoot").classList.remove("hidden");
     window.scrollTo({ top: 0 });
   } catch (e) {
+    // FREE TIER (2026-12-21): the dealer's one free appraisal is
+    // used up — the server refused the insert; show the polite
+    // closed message, not an error.
+    if (String((e && e.message) || "").indexOf("trade_free_tier_closed") >= 0) { showTradeClosed(); return; }
     st.className = "status err";
     st.textContent = "Something went wrong sending that — please try again, or let us know and we'll help another way.";
     btn.disabled = false;
