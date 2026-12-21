@@ -26476,9 +26476,10 @@ async function igInboxLoad() {
     });
     Object.values(threads).forEach((t) => t.messages.reverse());
     igThreadsByParticipant = threads;
+    if (instagramConnState === null) await refreshInstagramStatus();
     if (note) {
       const n = Object.keys(threads).length;
-      if (!n && !instagramConnState.connected) {
+      if (!n && !(instagramConnState && instagramConnState.connected)) {
         note.textContent = "Connect Instagram in Settings → Instagram, and messages people send your account will land here.";
       } else if (!n) {
         note.textContent = "No Instagram conversations yet — when someone DMs your Instagram account, the thread lands here.";
