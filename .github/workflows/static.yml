@@ -33,11 +33,32 @@ jobs:
         uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
+      - name: Assemble public site (allowlist)
+        run: |
+          set -eu
+          mkdir -p _site/helper _site/assets _site/icons _site/luna-rebuild
+          cp CNAME index.html home.html trade.html terms.html privacy.html quiz.html \
+            instagram-callback.html tiktok-callback.html \
+            app.css manifest.webmanifest pricing.json \
+            tiktokRpOf5A47N9rIXtVQ87GlIsjsc2YR9TYx.txt \
+            tiktokm8kT4pjDJ7wrpUCLsU3JSjQjopPL4TYq.txt \
+            _site/
+          cp helper/autolaunch-helper.zip _site/helper/
+          cp assets/* _site/assets/
+          cp icons/* _site/icons/
+          cp luna-rebuild/index.html luna-rebuild/trade.html luna-rebuild/terms.html \
+            luna-rebuild/privacy.html luna-rebuild/instagram-callback.html \
+            luna-rebuild/tiktok-callback.html luna-rebuild/app.css \
+            luna-rebuild/manifest.webmanifest \
+            _site/luna-rebuild/
+          find _site -type f | sort
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          # Upload entire repository
-          path: '.'
+          # Upload only the allowlisted public site assembled above —
+          # never the whole repository (internal notes, scraper and
+          # extension sources must not be served).
+          path: '_site'
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
