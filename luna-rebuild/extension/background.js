@@ -5413,6 +5413,122 @@ function jobCarWithStock(carRow, queueItem) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const jitter = (min, max) => sleep(min + Math.random() * (max - min));
 
+// 111. ORPHAN CASCADE REPAIR (v2.1.205 — Matthew, 2026-12-14):
+//     the 2026-12-14 backlog autopsy. ~50 stale rows queued at
+//     once; the deletes among them ran long in throttled
+//     background tabs, crossed the 45-minute stale line while
+//     still alive, and were failed blind by the orphan path —
+//     and every watchdog settle leaked the job's tabs, so the
+//     desk filled with orphaned Selling tabs that slowed each
+//     next job into the same failure. Three repairs:
+//     (a) TAB LEAK: reconcileActiveJob's settle paths (the
+//     blind fail and the row-missing / row-terminal /
+//     row-pending slot clears) never closed anything — tab
+//     closing lived only in scheduleJobTabClose, which only
+//     content-script finishes call. Every settle now closes
+//     the job tab and the recovery tab through that same
+//     helper. (b) RECOVERY CLOCK: the 6-minute orphan-recovery
+//     budget ran from requestedAt, stamped before the recovery
+//     tab was created; it now runs from the scan's start
+//     signal (see ORPHAN_RECOVERY_TIMEOUT_MS above), with a
+//     separate boot window for a scan that never starts.
+//     (c) HEARTBEAT: liveness was claim age alone, so a slow
+//     but living job read as dead. The content script now
+//     refreshes job.lastAliveAt on the stored slot every 60s
+//     while it runs a job, and the staleness test below reads
+//     that stamp when present (claim age remains the fallback,
+//     so records written before this build behave as before).
+//     The Selling-scan visibility spoof (PWV379) was evaluated
+//     for these tabs and deliberately NOT extended: .180
+//     retired it for genuine fronting after live proof the
+//     spoof did not produce real rendering, and wiring it into
+//     the delete/verify scans would need CDP attach + install/
+//     remove across every exit of two large flows — the
+//     heartbeat and the boot-based clock remove the failure
+//     it would have treated.
+
+// 112. SWEEP TOKEN HIJACK REPAIR (v2.1.206 — Matthew, 2026-12-14):
+//     the root cause under note 111's cascade, proven the
+//     same day by reading the desk's storage: an
+//     al_sweep390_job arm written 2026-12-13 ~00:15 ET was
+//     still sitting in chrome.storage.local ~37 hours
+//     later, its runner long dead. The content script's
+//     sweep hook sits above the job hooks — above the
+//     heartbeat install above all — so EVERY incarnation
+//     on EVERY Facebook tab ran the sweep preamble and
+//     returned: job tabs never stamped lastAliveAt, and
+//     orphan-recovery tabs never signalled a scan start,
+//     so slow jobs were judged on claim age alone and
+//     failed blind exactly as note 111 describes. The
+//     heartbeat and the boot-based clock were sound; the
+//     incarnations carrying them never got to run. Three
+//     repairs: (a) HEARTBEAT FIRST: the content script now
+//     installs the heartbeat immediately after the slot
+//     read, before every hook and guard, so any
+//     incarnation that finds a live job in the slot beats
+//     while it works — locator reads on item pages and
+//     off-Selling incarnations included. (b) ARM TTL: a
+//     sweep arm older than 15 minutes is a leftover; the
+//     poll cycle removes it and the content hook ignores
+//     it, so a dead runner's arm can never outlive its
+//     pass. A kept pass now restarts fresh instead of
+//     resuming once its arm ages past the TTL — note 110
+//     already ruled a fresh plan costless, and a restart
+//     can never hijack a job. (c) SWEEP YIELDS: the sweep
+//     hook runs only when the slot holds no live queue
+//     job — real work owns its incarnations, and the
+//     sweep waits for one of its own.
+
+// 113. WEDGED-RUN REPAIR (v2.1.207 — Matthew, 2026-12-14):
+//     the progress half of note 111's heartbeat. Note 111
+//     taught the watchdog liveness (lastAliveAt) so a slow
+//     but living run would not be failed blind; the same
+//     evening proved the opposite failure: post OW26668A
+//     (2015 Audi A8) wedged just after its reel-upload
+//     gate at 16:29 ET — its tab stayed open, its content
+//     script stayed alive, its heartbeat kept beating —
+//     and because liveness was the only signal, the
+//     staleness test never fired: the row sat "processing"
+//     for 90+ minutes with 15 jobs queued behind it,
+//     until the row was closed by hand against the live
+//     listing (the post HAD landed; Facebook showed it
+//     "being reviewed"). A heartbeat proves a tab is
+//     alive, not that the job is advancing, and a post
+//     carried no progress bound at all. The repair adds
+//     the missing signal to the SAME watchdog — no new
+//     watcher: (a) PROGRESS STAMP: the content script's
+//     beat now also maintains job.lastProgressAt. The
+//     flows already persist every genuine step into the
+//     slot itself (priceUpdate / attachVideo stageAt
+//     stamps, the post flow's verifyPublished tries,
+//     locator phases, nav-recovery counters), so the
+//     beat snapshots the slot's flow-owned state — its
+//     own stamps and the worker's bookkeeping
+//     (orphanRecovery, phase reloads) excluded — and
+//     stamps progress whenever the snapshot changes.
+//     The baseline rides its own storage key, so it
+//     survives incarnations: a tab reload that changes
+//     nothing stamps nothing, and a fresh claim
+//     baselines as progress zero. (b) PROGRESS CLOCK:
+//     reconcile reads max(claimedAt, lastProgressAt)
+//     against PROGRESS_STALE_MS (25 min — justification
+//     at the constant) alongside the unchanged liveness
+//     clock; either clock expiring reaches the SAME
+//     settle — orphan-recovery verification first for
+//     post / update_price / delete, the blind fail only
+//     as its fallback, the slot released and the job
+//     tab closed by the same clearSlot path. A wedged
+//     run is therefore verified against Facebook before
+//     it may be failed — OW26668A's post had landed, and
+//     a blind requeue would have double-posted it — and
+//     never blindly requeued. The failure keeps the
+//     job_orphaned note; its detail now says which clock
+//     fired, so a wedged row no longer claims its script
+//     died. Side effect, intended: an armed recovery
+//     whose scan tab lives but never advances now also
+//     reaches the recovery budgets, which the liveness
+//     gate alone could keep it from ever doing.
+
 // Job-slot reconciliation (v2.1.8, header note 15). A claimed job
 // may legitimately run long — confirm mode waits up to 10 minutes
 // for a human Publish click, and the v2.1.7 post-publish
@@ -5433,12 +5549,44 @@ const JOB_STALE_MS = 45 * 60 * 1000;
 // attach its row on 2026-11-09 (PT10582, orphaned at ~10 min
 // while its editor was still working).
 const UPDATE_JOB_STALE_MS = 8 * 60 * 1000;
+// Progress bound (v2.1.207, header note 113): how long a
+// claimed job may go without one persisted flow step
+// before the watchdog calls it wedged. The longest
+// legitimate silent stretch in any flow is the media
+// ingest budget (900s, v2.1.94) — a phase stamps its
+// stageAt going in and nothing until it lands — and
+// the runner-up, confirm mode's human Publish wait, is
+// capped at 10 minutes and bracketed by persisted
+// steps; the two never stack inside one silent gap.
+// 25 minutes clears the worst honest case with 10
+// minutes of headroom, sits below the 45-minute
+// liveness bound so the progress clock — not the
+// blunter one — is what catches a living wedge, and
+// is a sixth of the proven OW26668A wedge (90+
+// minutes of zero progress).
+const PROGRESS_STALE_MS = 25 * 60 * 1000;
 // Orphan recovery (v2.52, header note 26): how long a stale POST
 // row's recovery scan may run before the watchdog falls back to
 // the blind fail. The scan's own budget is ~4 minutes of rescans
 // (verifyPublished's wall-clock cap) plus render patience — six
 // minutes leaves honest headroom without wedging the slot.
+// v2.1.205 (header note 111): the six minutes are measured from
+// the scan's own start signal (orphanRecovery.scanStartedAt,
+// stamped by the content script when runOrphanVerify actually
+// begins on the Selling page), NOT from requestedAt — the old
+// clock started before the recovery tab existed and the
+// throttled background scan routinely burned its budget just
+// booting, so verdicts arrived after the blind fail and were
+// discarded. A scan that never signals a start gets the
+// separate boot window below; expiry of THAT is the no-verdict
+// outcome.
 const ORPHAN_RECOVERY_TIMEOUT_MS = 6 * 60 * 1000;
+// v2.1.205 (header note 111): how long the watchdog waits for
+// a recovery scan's start signal after arming it. Generous on
+// purpose — a background Selling tab can take minutes to load
+// and boot its content script under Chrome throttling — and
+// bounded so a tab that never boots still settles the row.
+const ORPHAN_RECOVERY_BOOT_MS = 5 * 60 * 1000;
 const SELLING_PAGE_URL = "https://www.facebook.com/marketplace/you/selling";
 const TERMINAL_ROW_STATUSES = ["posted", "failed", "completed"];
 
@@ -5474,7 +5622,10 @@ async function startOrphanRecovery(job) {
     const nowIso = new Date().toISOString();
     const armed = Object.assign({}, job, {
       verifyPublished: { tries: 0, startedAt: nowIso, orphanRecovery: true },
-      orphanRecovery: { requestedAt: nowIso, tabId: null }
+      // v2.1.205 (header note 111): scanStartedAt stays null
+      // until the scan itself reports it has begun — the
+      // watchdog's recovery budget runs from that stamp.
+      orphanRecovery: { requestedAt: nowIso, tabId: null, scanStartedAt: null }
     });
     await chrome.storage.local.set({ current_posting_job: armed });
     const tab = (await alCreateJobTab380({ active: false, url: SELLING_PAGE_URL })).tab; // [PWV380-WINTARGET]
@@ -5493,6 +5644,31 @@ async function startOrphanRecovery(job) {
   } catch (e) {
     return false;
   }
+}
+
+// Orphan recovery scan start (v2.1.205, header note 111): the
+// content script's runOrphanVerify reports the moment the scan
+// actually begins on the Selling page (AUTOLAUNCH_ORPHAN_
+// SCAN_STARTED). Stamp it on the armed record — first signal
+// wins, so a re-booted scan incarnation cannot restart the
+// budget — and the watchdog measures ORPHAN_RECOVERY_TIMEOUT_MS
+// from here instead of from the arm time. Any mismatch (slot
+// moved on, recovery not armed) is a quiet no-op: the signal
+// is advisory and the watchdog's boot window covers its loss.
+async function orphanScanStarted(queueId) {
+  if (!queueId) return { ok: false };
+  const { current_posting_job: cur } =
+    await chrome.storage.local.get(["current_posting_job"]);
+  if (!cur || cur.queueId !== queueId || !cur.orphanRecovery) {
+    return { ok: false };
+  }
+  if (cur.orphanRecovery.scanStartedAt) return { ok: true };
+  cur.orphanRecovery = Object.assign({}, cur.orphanRecovery, {
+    scanStartedAt: new Date().toISOString()
+  });
+  await chrome.storage.local.set({ current_posting_job: cur });
+  console.log(`[AutoLaunch] Orphan recovery scan started for queue item ${queueId} — its 6-minute verdict budget runs from now.`);
+  return { ok: true };
 }
 
 // Job liveness (v2.54, header note 28): the content script
@@ -5538,6 +5714,10 @@ async function reconcileActiveJob(job) {
   if (!queueId) {
     // A slot with no queue id can never be finished or verified —
     // it is dead by construction.
+    // v2.1.205 (header note 111): even a dead-by-construction
+    // slot can carry the tab it was claimed into — close it
+    // with the slot so it does not leak like the settles below.
+    scheduleJobTabClose(job);
     await chrome.storage.local.remove(["current_posting_job"]);
     console.log("[AutoLaunch] Job slot cleared (slot carried no queue id).");
     return false;
@@ -5554,6 +5734,16 @@ async function reconcileActiveJob(job) {
   }
   const row = Array.isArray(rows) && rows.length ? rows[0] : null;
   const clearSlot = async reason => {
+    // v2.1.205 (header note 111): every watchdog settle closes
+    // the job's tabs — the job tab and, when a recovery scan
+    // ran, the recovery tab — through the same helper the
+    // content-script finishes use. Before this, a settle here
+    // (blind fail, row gone, row terminal, row pending again)
+    // leaked both tabs permanently: the desk accumulated one
+    // or two dead Selling tabs per orphaned job. The helper
+    // guards null ids and swallows already-closed errors, so
+    // a settle can never throw on tab cleanup.
+    scheduleJobTabClose(job);
     await chrome.storage.local.remove(["current_posting_job"]);
     console.log(`[AutoLaunch] Job slot cleared (${reason}) for queue item ${queueId}.`);
   };
@@ -5619,10 +5809,52 @@ async function reconcileActiveJob(job) {
         return true;
       }
     }
-    const ageMs = isFinite(claimedAtMs) ? Date.now() - claimedAtMs : Infinity;
+    // v2.1.205 (header note 111): the staleness clock runs
+    // from the job's last sign of life, not only its claim.
+    // The content script refreshes job.lastAliveAt on the
+    // stored slot every 60s while it runs the job, so a slow
+    // but living run (a delete crawling through a throttled
+    // background tab) no longer reads as dead at the limit.
+    // The stamp only ever moves the reference FORWARD from
+    // the claim, and a record without one (written before
+    // this build, or a script that died before its first
+    // beat) falls back to claim age exactly as before.
+    const lastAliveAtMs = Date.parse(job.lastAliveAt || "");
+    const livenessRefMs = isFinite(lastAliveAtMs) && isFinite(claimedAtMs)
+      ? Math.max(claimedAtMs, lastAliveAtMs)
+      : isFinite(lastAliveAtMs) ? lastAliveAtMs : claimedAtMs;
+    const ageMs = isFinite(livenessRefMs) ? Date.now() - livenessRefMs : Infinity;
     const staleLimitMs = job.action === "update_price"
       ? UPDATE_JOB_STALE_MS : JOB_STALE_MS;
-    if (ageMs <= staleLimitMs) return true; // genuinely running
+    // Progress clock (v2.1.207, header note 113): a run
+    // whose heartbeat beats but whose flow never
+    // advances is wedged, not working — OW26668A sat
+    // "processing" for 90+ minutes behind a healthy
+    // heartbeat because liveness was the only signal.
+    // The content script maintains job.lastProgressAt
+    // from the slot's own flow-owned state changes (see
+    // the beat in content.js); the reference and the
+    // claim-age fallback mirror the liveness pair above
+    // exactly, so a record written before this build is
+    // judged on claim age alone, as before. Either
+    // clock expiring reaches the SAME settle below —
+    // recovery verification first for post /
+    // update_price / delete, the blind fail only as its
+    // fallback — so a wedged run is verified against
+    // Facebook before it may be failed, and never
+    // blindly requeued.
+    const lastProgressAtMs = Date.parse(job.lastProgressAt || "");
+    const progressRefMs = isFinite(lastProgressAtMs) && isFinite(claimedAtMs)
+      ? Math.max(claimedAtMs, lastProgressAtMs)
+      : isFinite(lastProgressAtMs) ? lastProgressAtMs : claimedAtMs;
+    const progressAgeMs = isFinite(progressRefMs)
+      ? Date.now() - progressRefMs : Infinity;
+    const livenessStale407 = !(ageMs <= staleLimitMs);
+    const progressStale407 = progressAgeMs > PROGRESS_STALE_MS;
+    if (!livenessStale407 && !progressStale407) {
+      return true; // genuinely running — and advancing
+    }
+    const wedgeKind407 = livenessStale407 ? "liveness" : "progress";
     // Orphan recovery (v2.52, header note 26): a stale POST row
     // is verified against Facebook BEFORE it may be failed —
     // the Prius lesson (2026-10-28) is that "processing" past
@@ -5630,9 +5862,11 @@ async function reconcileActiveJob(job) {
     // only the bookkeeping died. The recovery scan settles the
     // row through the ordinary finish messages; while it is in
     // flight the slot is KEPT (returning true). Only a scan
-    // that cannot start, or that produces no verdict within
-    // ORPHAN_RECOVERY_TIMEOUT_MS, falls through to the blind
-    // fail below — with the recovery outcome in its detail.
+    // that cannot start, that never starts within the boot
+    // window, or that produces no verdict within
+    // ORPHAN_RECOVERY_TIMEOUT_MS of starting (v2.1.205,
+    // header note 111), falls through to the blind fail
+    // below — with the recovery outcome in its detail.
     let recoveryNote = "";
     // v2.1.104 (note 57): the same pre-fail verification
     // now covers orphaned update_price and delete jobs —
@@ -5645,24 +5879,45 @@ async function reconcileActiveJob(job) {
       if (!rec) {
         if (await startOrphanRecovery(job)) return true;
         recoveryNote = " Orphan recovery scan could not be started (no Selling tab) — failed blind.";
-      } else {
-        const recAgeMs = Date.now() - (Date.parse(rec.requestedAt || "") || 0);
-        if (isFinite(recAgeMs) && recAgeMs <= ORPHAN_RECOVERY_TIMEOUT_MS) {
+      } else if (rec.scanStartedAt) {
+        // v2.1.205 (header note 111): the verdict budget runs
+        // from the scan's start signal, not the arm time —
+        // the scan gets its full six minutes of scanning no
+        // matter how long its tab took to boot.
+        const scanAgeMs = Date.now() - (Date.parse(rec.scanStartedAt || "") || 0);
+        if (isFinite(scanAgeMs) && scanAgeMs <= ORPHAN_RECOVERY_TIMEOUT_MS) {
           return true; // scan in flight — its finish settles the row
         }
-        recoveryNote = " Orphan recovery scan produced no verdict within 6 min — failed blind.";
+        recoveryNote = " Orphan recovery scan produced no verdict within 6 min of starting — failed blind.";
+      } else {
+        // v2.1.205 (header note 111): armed but the scan has
+        // not reported a start — its tab is still booting (or
+        // never will). The boot window, not the verdict
+        // budget, governs this wait; its expiry IS the
+        // no-verdict outcome.
+        const bootAgeMs = Date.now() - (Date.parse(rec.requestedAt || "") || 0);
+        if (isFinite(bootAgeMs) && bootAgeMs <= ORPHAN_RECOVERY_BOOT_MS) {
+          return true; // recovery tab still booting
+        }
+        recoveryNote = " Orphan recovery scan never started (its tab produced no scan within 5 min) — failed blind.";
       }
     }
     // Orphaned: still "processing" far beyond any legitimate
-    // run, so the content script is certainly dead (its tab was
-    // closed, or it crashed). Fail the row honestly — the
+    // run — the content script is certainly dead (its tab was
+    // closed, or it crashed), or, on the progress clock
+    // (v2.1.207, note 113), alive but wedged in a page state
+    // that never advanced. Fail the row honestly — the
     // diagnostics ride error_message like every other failure —
     // clear the slot, and let the cycle continue to fresh work.
-    console.warn(`[AutoLaunch] Job orphaned: queue item ${queueId} still processing ${Math.round(ageMs / 60000)} min after claim — failing it and clearing the slot.`);
+    console.warn(wedgeKind407 === "progress"
+      ? `[AutoLaunch] Job wedged: queue item ${queueId} still processing ${Math.round(progressAgeMs / 60000)} min after its last flow progress (heartbeat alive) — settling it and clearing the slot.`
+      : `[AutoLaunch] Job orphaned: queue item ${queueId} still processing ${Math.round(ageMs / 60000)} min after claim — failing it and clearing the slot.`);
     const errorMessage = compactDiagError([{
       field: "Job",
       note: "job_orphaned",
-      detail: `claimed ${job.claimedAt || "unknown"}, still "processing" after 45+ min — content script presumed dead (tab closed or crashed).${recoveryNote}`
+      detail: wedgeKind407 === "progress"
+        ? `claimed ${job.claimedAt || "unknown"}, heartbeat alive but no flow progress for ${Math.round(progressAgeMs / 60000)}+ min — the run wedged in a living tab (its page state never advanced).${recoveryNote}`
+        : `claimed ${job.claimedAt || "unknown"}, still "processing" after 45+ min — content script presumed dead (tab closed or crashed).${recoveryNote}`
     }]);
     try {
       await applyFailed(queueId, errorMessage);
@@ -7006,6 +7261,26 @@ async function checkQueue() {
       "autolaunch_user_id", "autolaunch_access_token",
       "autolaunch_session_expired", "current_posting_job"
     ]);
+    // [SWEEP-TTL-406] sweep arm TTL (v2.1.206, header
+    // note 112): an al_sweep390_job arm older than 15
+    // minutes is a leftover — its runner died without a
+    // finish — and while it sits in storage the content
+    // hook hands it every incarnation on every Facebook
+    // tab. Clear it here, every cycle, before anything
+    // else can meet it. The content hook applies the
+    // same TTL before acting on an arm, so a stale arm
+    // is inert even between cycles. Fail-soft: TTL
+    // hygiene never gates the cycle itself.
+    try {
+      const armStore406 = await chrome.storage.local.get([SWEEP390_JOB_KEY]);
+      const arm406 = armStore406 && armStore406[SWEEP390_JOB_KEY];
+      if (arm406 && arm406.token &&
+          (typeof arm406.startedAt !== "number" ||
+           Date.now() - arm406.startedAt >= SWEEP390_TOKEN_TTL_MS)) {
+        await chrome.storage.local.remove([SWEEP390_JOB_KEY]);
+        console.log("[SWEEP-390] stale sweep arm cleared by TTL (v2.1.206, note 112).");
+      }
+    } catch (e) { /* hygiene only — never a gate */ }
     alPermissionsCycleCheck();
     if (!userId) { await alKeepAwakeCycle(false); return; }  // not signed in to AutoLaunch yet
     if (sessionExpired) {
@@ -11030,6 +11305,11 @@ function sweepFinish390(result) {
 // [PURE-SWEEP-390-END]
 
 const SWEEP390_JOB_KEY = "al_sweep390_job";
+// v2.1.206 (header note 112): a sweep arm's useful life.
+// An arm older than this is a leftover whose runner died
+// without a finish; the poll cycle clears it and the
+// content hook ignores it.
+const SWEEP390_TOKEN_TTL_MS = 15 * 60 * 1000;
 const SWEEP390_STATE_KEY = "al_sweep390_state";
 const SWEEP390_ABORT_KEY = "al_sweep390_abort";
 const SWEEP390_BACKOFF_KEY = "al_sweep390_next_try";
@@ -14175,6 +14455,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     jobLivenessVerdict(message.queueId)
       .then(result => sendResponse(result))
       .catch(() => sendResponse({ live: true }));
+    return true;
+  }
+
+  if (message.type === "AUTOLAUNCH_ORPHAN_SCAN_STARTED") {
+    // Orphan recovery scan start (v2.1.205, header note 111):
+    // same sender discipline as the liveness ask above — only
+    // the Facebook content script may report it. The stamp is
+    // advisory bookkeeping for the watchdog's recovery budget;
+    // a handler-level failure answers not-ok and the boot
+    // window still bounds the wait, so a lost signal degrades
+    // to the pre-.205 timing rather than wedging the slot.
+    const senderUrl = (sender && sender.url) ||
+      (sender && sender.tab && sender.tab.url) || "";
+    if (!senderUrl.startsWith("https://www.facebook.com/")) return;
+    orphanScanStarted(message.queueId)
+      .then(result => sendResponse(result))
+      .catch(() => sendResponse({ ok: false }));
     return true;
   }
 

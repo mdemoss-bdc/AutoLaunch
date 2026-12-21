@@ -1196,6 +1196,107 @@
     "current_posting_job", "autolaunch_confirm_mode", "al_sweep390_job"
   ]);
   const job = stored.current_posting_job;
+  // Job heartbeat FIRST (v2.1.206, background header note
+  // 112): installed here, immediately after the slot read —
+  // before the reconcile / verify / sweep / locator hooks,
+  // the car guard and the page guards below — so EVERY
+  // incarnation that finds a live job in the slot stamps
+  // lastAliveAt while it works, including incarnations the
+  // hooks consume (a locator read on an item page) and
+  // ones standing on off-Selling pages the guards would
+  // have turned away. In 2.1.205 the beat installed only
+  // past the routing guards, and the sweep hook sat above
+  // even that: an armed sweep token ate the incarnation
+  // before the beat existed, the run never stamped itself
+  // alive, and the watchdog orphaned it on claim age
+  // alone. The beat's discipline is unchanged from note
+  // 111: it only MUTATES the slot that is still there and
+  // still this job — never resurrecting a cleared or
+  // superseded slot — and the first beat that finds the
+  // slot gone or moved on clears the timer, so the
+  // heartbeat dies with the job. The immediate first beat
+  // also covers short runs: a script alive at all has
+  // stamped itself before any watchdog cycle can judge it.
+  const heartbeatQueueId406 = job && job.queueId ? job.queueId : null;
+  let heartbeat406 = null;
+  if (heartbeatQueueId406) {
+    // Progress layer (v2.1.207, background header note
+    // 113): the beat also maintains job.lastProgressAt,
+    // the stamp the watchdog's new progress clock reads.
+    // The flows already persist every genuine step into
+    // the slot itself — the priceUpdate / attachVideo
+    // stageAt stamps, the post flow's verifyPublished
+    // tries, locator phases, nav-recovery counters — so
+    // the slot's flow-owned state changing IS the run
+    // advancing, and a slot that never changes belongs
+    // to a wedged run however healthy its heartbeat
+    // looks. The snapshot excludes the beat's own stamps
+    // and the worker's bookkeeping (orphanRecovery,
+    // phase reloads), and the baseline rides its own
+    // storage key so it survives incarnations: a tab
+    // reload that changes nothing stamps nothing.
+    const PROGRESS_SNAP_SKIP407 = ["lastAliveAt", "lastProgressAt",
+      "orphanRecovery", "phaseReloads", "phaseReloadStage"];
+    const progressSnap407 = slot => {
+      try {
+        const keys = Object.keys(slot || {})
+          .filter(k => PROGRESS_SNAP_SKIP407.indexOf(k) === -1).sort();
+        const out = {};
+        for (const k of keys) out[k] = slot[k];
+        return JSON.stringify(out);
+      } catch (e) { return null; }
+    };
+    const beat406 = () => {
+      try {
+        chrome.storage.local.get(["current_posting_job"], stored406 => {
+          try {
+            if (chrome.runtime.lastError) { clearInterval(heartbeat406); return; }
+            const slot406 = stored406 && stored406.current_posting_job;
+            if (!slot406 || slot406.queueId !== heartbeatQueueId406) {
+              clearInterval(heartbeat406);
+              try { chrome.storage.local.remove(["al_progress_base407"]); } catch (e) {}
+              return;
+            }
+            slot406.lastAliveAt = new Date().toISOString();
+            // Progress bookkeeping rides the same beat:
+            // compare the slot's flow-owned snapshot with
+            // the stored baseline — a difference, or a
+            // baseline belonging to another job (a fresh
+            // claim baselines as progress zero), stamps
+            // lastProgressAt and re-baselines. Fail-open
+            // throughout: on any error the liveness stamp
+            // still lands, exactly as .206.
+            const writeSlot406 = () => {
+              chrome.storage.local.set({ current_posting_job: slot406 }, () => {
+                void chrome.runtime.lastError;
+              });
+            };
+            try {
+              chrome.storage.local.get(["al_progress_base407"], baseRes407 => {
+                try {
+                  if (!chrome.runtime.lastError) {
+                    const base407 = baseRes407 && baseRes407.al_progress_base407;
+                    const snap407 = progressSnap407(slot406);
+                    if (snap407 !== null &&
+                        (!base407 || base407.queueId !== heartbeatQueueId406 ||
+                         base407.snap !== snap407)) {
+                      slot406.lastProgressAt = new Date().toISOString();
+                      chrome.storage.local.set({
+                        al_progress_base407: { queueId: heartbeatQueueId406, snap: snap407 }
+                      }, () => { void chrome.runtime.lastError; });
+                    }
+                  }
+                } catch (e) { /* fail-open: liveness still lands below */ }
+                writeSlot406();
+              });
+            } catch (e) { writeSlot406(); }
+          } catch (e) { clearInterval(heartbeat406); }
+        });
+      } catch (e) { clearInterval(heartbeat406); }
+    };
+    heartbeat406 = setInterval(beat406, 60 * 1000);
+    beat406();
+  }
   // [RECONCILE-336-HOOK-BEGIN] — reconciliation sweep
   // (v2.1.136, header note 86): a sweep job carries no
   // car, so it is routed BEFORE the car guard below and
@@ -1225,8 +1326,25 @@
   // slot, because a sweep is not a queue job and must
   // never hold one — and this tab's incarnations run it
   // phase by phase. Read-only: walk, read, report.
-  if (stored.al_sweep390_job && stored.al_sweep390_job.token) {
-    await runMarketplaceSweep390(stored.al_sweep390_job);
+  // (v2.1.206, background header note 112): the hook now
+  // stands down twice. An arm whose startedAt is older
+  // than the TTL is ignored — a leftover from a runner
+  // that died without a finish; on 2026-12-14 one sat
+  // armed for ~37 hours and ate every incarnation on
+  // every Facebook tab, jobs and orphan-recovery scans
+  // alike. (The worker clears stale arms in its poll
+  // cycle too; this check keeps one inert between
+  // cycles.) And the sweep yields to a live job: when
+  // the slot holds a queue job, this incarnation is the
+  // job's and the routing below decides its work — the
+  // sweep waits for an incarnation of its own.
+  const SWEEP390_TOKEN_TTL_MS406 = 15 * 60 * 1000;
+  const sweepJob406 = stored.al_sweep390_job;
+  const sweepFresh406 = !!(sweepJob406 && sweepJob406.token &&
+    typeof sweepJob406.startedAt === "number" &&
+    Date.now() - sweepJob406.startedAt < SWEEP390_TOKEN_TTL_MS406);
+  if (sweepFresh406 && !(job && job.queueId)) {
+    await runMarketplaceSweep390(sweepJob406);
     return;
   }
   // [SWEEP-390-HOOK-END]
@@ -1401,6 +1519,13 @@
   // the create pages, where the verify routine routes it back).
   if (jobAction === "post" && !job.verifyPublished &&
       !/facebook\.com\/marketplace\/create\//.test(pageUrl)) return;
+
+  // Job heartbeat: installed at the TOP of this IIFE,
+  // immediately after the slot read (v2.1.206, background
+  // header note 112) — by the time routing reaches this
+  // point the beat is already running. There is
+  // deliberately no second install here: exactly one
+  // heartbeat per incarnation.
 
   // Full Auto (v2.1.4): job.fullAuto is the user's
   // user_settings.full_auto_enabled, read by the worker at claim time.
@@ -15032,6 +15157,18 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
         try { window.location.href = SELLING_PAGE_URL; } catch (e) { /* no-op */ }
         return;
       }
+      // Scan start signal (v2.1.205, background header note
+      // 111): the scan is genuinely beginning — the watchdog
+      // runs the recovery verdict budget from this report,
+      // not from when it armed the scan, so a slow-booting
+      // background tab no longer burns the budget before the
+      // first look. Fire-and-forget: a lost signal degrades
+      // to the watchdog's boot window, never a wedged slot.
+      try {
+        chrome.runtime.sendMessage(
+          { type: "AUTOLAUNCH_ORPHAN_SCAN_STARTED", queueId },
+          () => { void chrome.runtime.lastError; });
+      } catch (e) { /* the boot window covers a lost signal */ }
       sayJobStart(isUpdate
         ? "Confirming the interrupted price update"
         : "Confirming the interrupted removal");
