@@ -4219,6 +4219,47 @@ def _reel_buffer_fill(uid: str) -> int:
     return fill
 
 
+def _reels_allowed_scraper(uid: str, s) -> bool:
+    """VIN REELS TIER GATE (Matthew, 2026-12-21): Self Post gets no
+    videos — a 'post'-tier account never has a poster reel render
+    queued for it and its marketplace rows are never held awaiting
+    one. Mirrors the app's tierAllows("vin_reels")
+    (TIER_FEATURES.vin_reels = "automate") with the same resolution
+    order as _sync_cooldown_hours: owners exempt (full kit); a live
+    usage-model trial runs full Automate from day 1; a staged
+    trial's phase 1 resolves to 'post' (locked, exactly like the
+    app's Reel button) and phase 2 to 'group'; a dealership-covered
+    member resolves at the dealership's flavor; everyone else at
+    their stored tier through _resolve_tier_scraper (absent -> post,
+    legacy values -> automate). An elapsed or stamp-less trial falls
+    through to coverage / the stored tier, like the cadence mirror.
+    Never raises: any surprise answers True (the pre-gate behavior)
+    rather than starving an Automate account's reels on a bug."""
+    try:
+        if uid in OWNER_USER_IDS:
+            return True
+        if not s:
+            return True
+        if s.get("billing_status") == "trialing":
+            ends = _parse_job_ts(s.get("trial_ends_at"))
+            now = datetime.now(timezone.utc)
+            if ends is not None and now < ends:
+                if s.get("trial_model") == TRIAL_USAGE_MODEL:
+                    return True
+                phase = _trial_phase_scraper(
+                    s.get("trial_started_at"), s.get("trial_ends_at"), now
+                )
+                if phase == 1:
+                    return False
+                return True
+        covered = _dealership_covered(uid)
+        if covered is not None:
+            return covered == "group"
+        return _resolve_tier_scraper(s.get("plan_tier")) != "post"
+    except Exception:
+        return True
+
+
 def _queue_reel_jobs(uid: str, holds) -> None:
     """VIN REELS PHASE 2 (Matthew, 2026-11-05): ensure every car
     whose marketplace row was just queued HELD (awaiting_reel)
@@ -4299,7 +4340,7 @@ def _auto_post_filtered(uid: str, only_vins=None) -> int:
     try:
         res = (
             db.table("user_settings")
-            .select("auto_post_enabled, auto_post_min_photos, auto_post_locations, auto_post_conditions, location_groups, daily_post_limit, channel_instagram_enabled, channel_tiktok_enabled, channel_facebook_page_enabled, allow_post_without_colors, vin_reel_before_post, billing_status, trial_model, trial_ends_at")
+            .select("auto_post_enabled, auto_post_min_photos, auto_post_locations, auto_post_conditions, location_groups, daily_post_limit, channel_instagram_enabled, channel_tiktok_enabled, channel_facebook_page_enabled, allow_post_without_colors, vin_reel_before_post, billing_status, trial_model, trial_ends_at, plan_tier, trial_started_at")
             .eq("user_id", uid)
             .limit(1)
             .execute()
@@ -4329,6 +4370,14 @@ def _auto_post_filtered(uid: str, only_vins=None) -> int:
         # stale (the failure policy: posts never starve behind a
         # video). An absent/false flag changes nothing, anywhere.
         reel_before_post = s.get("vin_reel_before_post") is True
+        # VIN REELS TIER GATE (Matthew, 2026-12-21): Self Post gets
+        # no videos — with the gate closed the flag reads as off for
+        # this pass, so no marketplace row below is held awaiting a
+        # reel and _queue_reel_jobs never runs for the account. A
+        # stale vin_reel_before_post left on file by a trial phase
+        # or a downgrade cannot resurrect renders.
+        if reel_before_post and not _reels_allowed_scraper(uid, s):
+            reel_before_post = False
         # USER VEHICLE VIDEOS (Matthew, 2026-11-20): a car with a
         # READY user-recorded video already has the video this flag
         # waits for — its marketplace row below is NOT held for a

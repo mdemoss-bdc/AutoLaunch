@@ -793,7 +793,7 @@ PLANS AND PRICES:
   and can still buy a plan. If you're a different person at the
   same store, contact support and we can review it.
 - Self Post — $75/month: POSTING ONLY (inventory, post queue, manual
-  posting, AI listing copy). Cap: 5 queued posts per day. Sync every
+  posting, AI listing copy). Cap: 10 queued posts per day. Sync every
   18 hours. Self Post has NO delete: it cannot remove a listing in
   the app, by hand or automatically — deleting is an Automate
   feature; on Self Post the user takes the listing down on Facebook
@@ -1130,7 +1130,7 @@ DEALERSHIP ACCOUNTS:
   Dealership Group — $99/seat/mo for 1-9 seats, $95 for
   10-24, $89 for 25-50. Every seat is billed at the rate for the
   total seat count (a 10-seat Self Post store pays 10 x $75 = $750/mo).
-- Self Post seats follow the Self Post rules (5 queued posts a day per seat,
+- Self Post seats follow the Self Post rules (10 queued posts a day per seat,
   inventory sync every 18 hours, no delete, no Luca/automation); Group seats
   get the full kit. The admin buys and manages seats on the
   Dealership page and can change seats or flavor later in the
@@ -2471,7 +2471,7 @@ const DOC_CHUNKS: { id: string; title: string; k: [string, number][]; text: stri
     2
    ]
   ],
-  "text": "AutoLaunch plan prices (current, from the app's plan data):\n- Free trial: no card needed — the full Automate plan from day 1. Free posts on the trial: 5 automatic + 10 manual, free; inventory sync 1 sync per 6 hours. The trial ends when both sets of free posts are used up or 5 days pass, whichever comes first; then the app locks until a plan is picked. (Dealership trials still run the staged 4-day model.)\n- Self Post — $75/month: POSTING ONLY — queued posts 5 per day; inventory sync 1 sync per 18 hours; AI listing copy included; no delete (removing a listing in the app is an Automate feature), no auto-post, no channels, no Luca.\n- Post + Automate (a legacy tier some older accounts still hold — not sold anymore; Settings -> Plans shows it as Automate): everything in Self Post plus auto-post new arrivals, delete listings + auto delete & repost, channels, Luca + Prospects, Wishlist, Trade Appraisals, intro videos, VIN Reels. Queued posts: No plan cap — your own safety limit; inventory sync 1 sync per 12 hours.\n- Automate — $100/month: everything in Self Post, plus all the automation and team features. Queued posts: No plan cap — your own safety limit; inventory sync 1 sync per 6 hours.\n- Prepaid solo terms (one-time payment, never renews automatically, terms stack): Self Post 1 year $855, 2 years $1,620, 3 years $2,295; Automate 1 year $1,140, 2 years $2,160, 3 years $3,060. Discounts: 1 year 5% off, 2 years 10% off, 3 years 15% off the monthly totals.\n- Dealership accounts (per-seat pricing, 1–50 seats; EVERY seat bills at the rate for the total seat count; the leader/admin account is free and never counts as a seat):\n  * Dealership Self Post — $75/seat/mo for 1–9 seats, $75/seat/mo for 10–24 seats, $69/seat/mo for 25–50 seats.\n  * Dealership Group — $99/seat/mo for 1–9 seats, $95/seat/mo for 10–24 seats, $89/seat/mo for 25–50 seats.\n  * Dealership prepaid terms use the same ladder (1 yr 5% off, 2 yr 10% off, 3 yr 15% off), billed in full up front. A 10-seat Group store is 10 x $95 = $950/mo.\n- Priority Support add-on: $199/year, any account can buy it (Settings -> Plans). Bug reports are always free with or without it."
+  "text": "AutoLaunch plan prices (current, from the app's plan data):\n- Free trial: no card needed — the full Automate plan from day 1. Free posts on the trial: 5 automatic + 10 manual, free; inventory sync 1 sync per 6 hours. The trial ends when both sets of free posts are used up or 5 days pass, whichever comes first; then the app locks until a plan is picked. (Dealership trials still run the staged 4-day model.)\n- Self Post — $75/month: POSTING ONLY — queued posts 10 per day; inventory sync 1 sync per 18 hours; AI listing copy included; no delete (removing a listing in the app is an Automate feature), no auto-post, no channels, no Luca.\n- Post + Automate (a legacy tier some older accounts still hold — not sold anymore; Settings -> Plans shows it as Automate): everything in Self Post plus auto-post new arrivals, delete listings + auto delete & repost, channels, Luca + Prospects, Wishlist, Trade Appraisals, intro videos, VIN Reels. Queued posts: No plan cap — your own safety limit; inventory sync 1 sync per 12 hours.\n- Automate — $100/month: everything in Self Post, plus all the automation and team features. Queued posts: No plan cap — your own safety limit; inventory sync 1 sync per 6 hours.\n- Prepaid solo terms (one-time payment, never renews automatically, terms stack): Self Post 1 year $855, 2 years $1,620, 3 years $2,295; Automate 1 year $1,140, 2 years $2,160, 3 years $3,060. Discounts: 1 year 5% off, 2 years 10% off, 3 years 15% off the monthly totals.\n- Dealership accounts (per-seat pricing, 1–50 seats; EVERY seat bills at the rate for the total seat count; the leader/admin account is free and never counts as a seat):\n  * Dealership Self Post — $75/seat/mo for 1–9 seats, $75/seat/mo for 10–24 seats, $69/seat/mo for 25–50 seats.\n  * Dealership Group — $99/seat/mo for 1–9 seats, $95/seat/mo for 10–24 seats, $89/seat/mo for 25–50 seats.\n  * Dealership prepaid terms use the same ladder (1 yr 5% off, 2 yr 10% off, 3 yr 15% off), billed in full up front. A 10-seat Group store is 10 x $95 = $950/mo.\n- Priority Support add-on: $199/year, any account can buy it (Settings -> Plans). Bug reports are always free with or without it."
  },
  {
   "id": "terms",
@@ -2686,7 +2686,7 @@ TRIAL CONVERSION (this user is on the free trial — Matthew's rules):
 - When the problem touches a trial limit (1 post per day, sync once
   every 24 hours, Automate features locked), state the limit plainly,
   then weave in ONE line about what changes on a paid plan, with the
-  real numbers: Post is $75/mo (5 queued posts a day, sync every 18
+  real numbers: Post is $75/mo (10 queued posts a day, sync every 18
   hours, listing copy included); Automate is $100/mo (no plan cap on
   queued posts, sync every 6 hours, every feature including auto-post,
   Luca and the channels).

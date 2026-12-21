@@ -12,7 +12,7 @@ dormant — it activates the moment the Stripe secrets are set.
 
 | Tier key | Name | What it includes |
 |---|---|---|
-| `post` | **Post** | The manual core: inventory workspace, post queue, manual Marketplace posting, listing-copy ✨ — manual only (no automation features), and capped at **5 queued posts per day** (see "Daily queue cap" below) |
+| `post` | **Post** | The manual core: inventory workspace, post queue, manual Marketplace posting, listing-copy ✨ — manual only (no automation features), and capped at **10 queued posts per day** (raised from 5, Matthew, 2026-12-21; see "Daily queue cap" below) |
 | `automate` | **Post + Automate** | Everything in Post, plus: auto-post new arrivals, auto delete & repost, extra channels (TikTok / Instagram / Facebook Page), Luca + Prospects, Customer Wishlist, Trade Appraisals, intro videos |
 | `group` | **Group** | Everything in Post + Automate. (Until 2026-10-26 this tier also promised AutoLaunch Pay and team features — both were cut/moved the same day, see the Pay cut note and "Dealership accounts — Phase 1" below; feature-wise `group` now matches `automate`, and the store/team product is the dealership plans.) |
 
@@ -88,11 +88,11 @@ paragraph under "Trial mode in the app") and is
 all-or-nothing like the trial gate: a bulk selection that would pass
 the cap queues nothing and shows the notice. The gate fires **only
 when the plan cap is the binding limit** — a Post user whose own
-safety limit is at or below 5 is governed by that limit, and
+safety limit is at or below 10 is governed by that limit, and
 `checkDailyLimit`'s "raise your limit" message is the truthful one
 for them; when the plan binds, the notice (the `planGateModal`,
 same plain style as the other plan notices, no prices) says:
-"You've reached the Post plan's limit of 5 queued posts per day.
+"You've reached the Self Post plan's limit of 10 queued posts per day.
 The Automate plan lifts this cap — your own daily posting limit
 still applies there. You can queue more cars tomorrow, or switch
 plans in Settings."
@@ -191,7 +191,7 @@ tagline, and a 12-row feature list of `{ label, included }` entries
 |---|---|---|---|---|
 | Inventory sync & workspace | ✓ | ✓ | ✓ | ✓ |
 | Manual Marketplace posting | ✓ | ✓ | ✓ | ✓ |
-| Queued posts per day | **1 per day** | **5 per day** | No plan cap — your own safety limit | No plan cap — your own safety limit |
+| Queued posts per day | **1 per day** | **10 per day** | No plan cap — your own safety limit | No plan cap — your own safety limit |
 | Inventory sync | **1 sync per 24 hours** | **1 sync per 18 hours** | **1 sync per 12 hours** | **1 sync per 6 hours** |
 | AI listing copy | — | ✓ | ✓ | ✓ |
 | Auto-post new arrivals | — | — | ✓ | ✓ |
@@ -345,7 +345,7 @@ the month** the subscription starts, and users can **cancel in-app**.
 shape in the paragraph above and everywhere below except the dated
 verification logs):** the trial is now a **4-day staged trial**.
 Days 1–2 (the first 48 hours) resolve exactly as the **Self Post**
-plan (5 queued posts/day, sync 1/18h, fixed 30-min post delay, AI
+plan (10 queued posts/day, sync 1/18h, fixed 30-min post delay, AI
 listing copy; no automation, no in-app delete, no channels, no
 Prospects/Luca); days 3–4 resolve exactly as the **Automate** plan
 (auto-post, delete & repost, channels, Luca + Prospects, wishlist,
@@ -1545,7 +1545,7 @@ seats the discount vs the flat top rate is $300 on Post
 - **Coverage (members).** `dealershipCovered()` requires
   `role = 'member'` plus: dealership `active` → covered at the
   bought flavor (`dealershipFlavorTier()`: Post seats follow Post
-  rules — 5 queued posts/day, 18h sync cadence; Group seats the
+  rules — 10 queued posts/day, 18h sync cadence; Group seats the
   full kit — no plan cap, 6h cadence); dealership `trial` inside
   its window → covered at Group. An expired trial or lapsed plan
   covers nobody — members fall back to their own trial/choice/
@@ -1704,7 +1704,7 @@ never withheld or shortened to pressure an upgrade.** When the issue
 touches a trial limit (1 queued post/day, sync once per 24h,
 Automate features locked), it states the limit plainly and weaves in
 **at most one** line about what changes on a paid plan, with the real
-numbers (Post $75/mo: 5 queued posts/day, sync every 18h; Group
+numbers (Post $75/mo: 10 queued posts/day, sync every 18h; Group
 $100/mo: no plan cap, sync every 6h, every feature). With 2 or fewer
 trial days left it may add one gentle line noting the days left.
 Never a separate sales block; if the user objects, the nudging stops

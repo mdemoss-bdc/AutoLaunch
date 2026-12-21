@@ -942,7 +942,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <div class="al-plan">
         <h3>Self Post</h3>
         <div class="al-price">$75<span>/mo</span></div>
-        <p>For reps who post their own cars: manual Marketplace posting, inventory pulls every 18 hours, up to 5 posts a day and AI listing copy. You make every post yourself — no automation included.</p>
+        <p>For reps who post their own cars: manual Marketplace posting, inventory pulls every 18 hours, up to 10 posts a day and AI listing copy. You make every post yourself — no automation included.</p>
       </div>
       <div class="al-plan">
         <h3>Automate</h3>
@@ -1018,8 +1018,8 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
         <div class="space-y-4">
           <div>
             <p class="font-extrabold text-slate-900 text-sm">Self Post — <span class="text-blue-600">$75/mo</span></p>
-            <p class="hidden lg:block text-[13px] text-slate-600 leading-relaxed mt-1">Marketplace posting · inventory pulls every 18h · up to 5 posts a day</p>
-            <p class="lg:hidden text-[13px] text-slate-600 leading-relaxed mt-1">Marketplace posting · inventory pulls every 18h · up to 5 posts a day</p>
+            <p class="hidden lg:block text-[13px] text-slate-600 leading-relaxed mt-1">Marketplace posting · inventory pulls every 18h · up to 10 posts a day</p>
+            <p class="lg:hidden text-[13px] text-slate-600 leading-relaxed mt-1">Marketplace posting · inventory pulls every 18h · up to 10 posts a day</p>
             <p class="text-[13px] font-bold text-slate-700 leading-relaxed mt-1.5">You post each car yourself — no automation included.</p>
           </div>
           <div>
@@ -6061,13 +6061,14 @@ const FEATURE_VIDEOS = {
 };
 
 // Daily queue caps by tier (Matthew, 2026-10-26): Post is the manual
-// plan — its accounts queue at most 5 cars per day, ON TOP OF the
+// plan — its accounts queue at most 10 cars per day (raised from 5,
+// Matthew, 2026-12-21), ON TOP OF the
 // user's own Safe posting limit (whichever is lower binds). Automate
 // and Group carry no tier cap (null): only the user's own limit
 // applies. The trial's 1-per-day rule is separate, stricter, and
 // decided by billing state, not by this map (see
 // effectiveDailyPostAllowance in the pure access block).
-const TIER_DAILY_POST_CAP = { post: 5, automate: null, group: null };
+const TIER_DAILY_POST_CAP = { post: 10, automate: null, group: null };
 
 // Inventory sync cadence (Matthew, 2026-10-26): ONE user-requested
 // inventory sync per window, by plan — trial 24h, Post 18h, Automate
@@ -6174,7 +6175,7 @@ const PLAN_DETAILS = {
     features: [
       { label: "Inventory sync & workspace", included: true },
       { label: "Manual Marketplace posting", included: true },
-      { label: "Queued posts per day", value: "5 per day" },
+      { label: "Queued posts per day", value: "10 per day" },
       { label: "Inventory sync", value: "1 sync per 18 hours" },
       { label: "AI listing copy", included: true },
       { label: "Auto-post new arrivals", included: false },
@@ -7199,7 +7200,7 @@ function dealershipTrialPhase() {
 // trial runs member seats at the Self Post flavor for the first 48
 // hours, then the full Group flavor (legacy longer-window trials
 // run at Group throughout); a paid dealership runs at its bought
-// flavor (Post seats follow the Post rules — 5/day cap, 18h sync;
+// flavor (Post seats follow the Post rules — 10/day cap, 18h sync;
 // Group seats the Group rules). A paid dealership with no flavor
 // on file (owner-provisioned before Phase 2) keeps the full kit.
 function dealershipFlavorTier() {
@@ -7809,7 +7810,7 @@ async function trialQueueGate(carCount) {
   if (phase === 2) return true; // Automate days: no trial queue cap (the plan gate and the user's own limit still apply downstream)
   const used = await getTrialQueueUsedToday();
   if (phase === 1) {
-    // Self Post days: the Post plan's 5-per-day cap is the trial's
+    // Self Post days: the Post plan's 10-per-day cap is the trial's
     // cap, with the plan gate's own discipline — this gate speaks
     // only when the PLAN cap binds; a lower own safety limit is
     // checkDailyLimit's message, exactly as on the paid plan.
@@ -7844,7 +7845,7 @@ function currentDailyPostAllowance() {
 }
 
 // Gate run before every post-queue insert, directly after the trial
-// gate: the Post plan's 5-per-day cap. Counted with the trial cap's
+// gate: the Post plan's 10-per-day cap. Counted with the trial cap's
 // own query (getTrialQueueUsedToday — UTC day, non-failed, deletes
 // excluded) so there is exactly one cap-counting method. Fires only
 // when the PLAN cap is the binding limit: if the user's own safety
@@ -7862,7 +7863,7 @@ async function postPlanQueueGate(carCount) {
 }
 
 function showPostCapNotice() {
-  const cap = TIER_DAILY_POST_CAP[effectiveTier()] || 5;
+  const cap = TIER_DAILY_POST_CAP[effectiveTier()] || 10;
   const title = document.getElementById("planGateTitle");
   const body = document.getElementById("planGateBody");
   if (title) title.innerText = "Self Post plan daily limit";
@@ -7893,10 +7894,10 @@ function showTrialNotice(kind, feature) {
       body.innerText = "Your free trial includes queueing 1 car per day, so queueing several cars at once isn't available yet. Queue a single car — or pick a plan now and post without the trial limit.";
     } else if (kind === "queue_cap") {
       title.innerText = "Daily queue cap reached";
-      body.innerText = "Days 1–2 of the trial run the Self Post plan — 5 queued posts per day. On day 3 the full Automate plan unlocks: no plan cap (your own daily limit still applies), auto-posting, delete & repost, channels and Luca + Prospects. Or pick a plan now and skip the wait.";
+      body.innerText = "Days 1–2 of the trial run the Self Post plan — 10 queued posts per day. On day 3 the full Automate plan unlocks: no plan cap (your own daily limit still applies), auto-posting, delete & repost, channels and Luca + Prospects. Or pick a plan now and skip the wait.";
     } else if (kind === "queue_multi_cap") {
       title.innerText = "That batch passes today's cap";
-      body.innerText = "Days 1–2 of the trial run the Self Post plan — 5 queued posts per day, so that batch doesn't fit today's cap. Queue fewer cars, or wait for day 3 when the full Automate plan unlocks. Or pick a plan now and skip the wait.";
+      body.innerText = "Days 1–2 of the trial run the Self Post plan — 10 queued posts per day, so that batch doesn't fit today's cap. Queue fewer cars, or wait for day 3 when the full Automate plan unlocks. Or pick a plan now and skip the wait.";
     } else if (kind === "usage_manual_done") {
       title.innerText = "Your free manual posts are used up";
       body.innerText = "Your free trial includes " + TRIAL_USAGE_MANUAL_LIMIT + " manual posts — and you've used them all. " + usageAutoLeftText() + " Or pick a plan now and post without trial limits.";
@@ -8595,7 +8596,7 @@ function renderBillingPanel() {
     } else {
       status = "Free trial — " + (access.daysLeft === 1 ? "last day" : access.daysLeft + " days left") + ".";
       detail = access.phase === 1
-        ? "Your trial ends " + fmtBillingDate(trialEndsDisplayMs()) + ". Days 1–2 run the Self Post plan (5 queued posts per day, sync every 18 hours); the full Automate plan unlocks on day 3."
+        ? "Your trial ends " + fmtBillingDate(trialEndsDisplayMs()) + ". Days 1–2 run the Self Post plan (10 queued posts per day, sync every 18 hours); the full Automate plan unlocks on day 3."
         : access.phase === 2
           ? "Your trial ends " + fmtBillingDate(trialEndsDisplayMs()) + ". The full Automate plan is unlocked for the rest of your trial — Luca + Prospects included."
           : "Your trial ends " + fmtBillingDate(trialEndsDisplayMs()) + ". During the trial you can pull inventory and queue 1 car per day.";
@@ -9121,7 +9122,7 @@ function renderDealerBuyMath() {
   }
   const blurb = document.getElementById("dealerFlavorBlurb");
   if (blurb) blurb.innerText = flavor === "post"
-    ? "Self Post: manual posting core — 5 queued posts a day per seat, inventory sync every 18 hours."
+    ? "Self Post: manual posting core — 10 queued posts a day per seat, inventory sync every 18 hours."
     : "Group: the full kit — automation, Luca, channels, no plan cap on queued posts, inventory sync every 6 hours.";
   const payMethodsEl = document.getElementById("dealerPayMethods");
   if (payMethodsEl) payMethodsEl.innerHTML = paymentOptionsHtml();
