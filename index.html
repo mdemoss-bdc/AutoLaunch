@@ -19350,14 +19350,14 @@ async function loadPostingQueue() {
 // LIVE QUEUE POLLING — the queue used to be a page-load snapshot: a job
 // could flip Pending -> Failed in the database while the open "Active
 // Post Queue" modal still showed Pending until a hard refresh. One
-// shared poller re-checks every ~12s, but only while there is something
+// shared poller re-checks every ~30s, but only while there is something
 // on screen worth updating: the queue modal open, or the Inventory view
 // visible (its Posted pills read scraped_inventory.marketplace_posted_at,
 // which the extension flips when a post/delete lands). Ticks are skipped
 // while the tab is hidden, while signed out, or while a previous tick is
 // still fetching — the timer can never stack or overlap itself.
 // =====================================================================
-const QUEUE_POLL_MS = 12000;
+const QUEUE_POLL_MS = 30000;
 let queuePollTimer = null;
 let queuePollInFlight = false;
 
@@ -19416,9 +19416,15 @@ async function pollQueueTick() {
         const focusAction = (ae && ae.dataset) ? (ae.dataset.action || "") : "";
 
         if (modalOpen) await loadPostingQueue();       // list + sidebar badge
-        if (invVisible) await pollInventoryDelta(); // rows + Posted pills (delta — full reload stays on sign-in/Sync)
+        // While the queue modal is open it covers the Inventory view, so
+        // the inventory delta sweep and the user-video refresh sit this
+        // tick out: on a big account the delta alone pages through every
+        // inventory row, and that churn is what made the queue feel slow.
+        // refreshVinReels still runs: the Instagram reel watcher rides
+        // it and completes parked IG intents the open queue is showing.
+        if (!modalOpen && invVisible) await pollInventoryDelta(); // rows + Posted pills (delta — full reload stays on sign-in/Sync)
         await refreshVinReels(); // VIN Reel chips + details-modal player ride this poller — no new timers
-        await refreshUserVideos(); // User-video chips + details section ride the same poller
+        if (!modalOpen) await refreshUserVideos(); // User-video chips + details section ride the same poller
 
         if (card) card.scrollTop = cardScroll;
         if (window.scrollY !== winScroll) window.scrollTo(0, winScroll);
