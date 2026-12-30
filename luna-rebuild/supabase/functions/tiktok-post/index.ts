@@ -11,8 +11,18 @@
 //   { video_url: string,            public URL of an .mp4 (in practice a
 //                                   public Supabase Storage URL)
 //     title: string,                caption for the post
-//     privacy_level?: string }      requested privacy; honoured only if
+//     privacy_level?: string,       requested privacy; honoured only if
 //                                   TikTok's creator_info allows it
+//     disable_comment?: boolean,    interaction switches from the Post
+//     disable_duet?: boolean,       to TikTok dialog (all default false)
+//     disable_stitch?: boolean }
+//
+//   { action: "creator_info" }      no post — returns this account's
+//                                   creator_info essentials (username,
+//                                   nickname, privacy_level_options and
+//                                   the comment/duet/stitch disabled
+//                                   flags) so the dialog can offer
+//                                   exactly what TikTok allows.
 //
 // Flow: verify the caller's Supabase JWT -> load their
 // tiktok_connections row -> refresh the TikTok token if it is expired
@@ -121,39 +131,18 @@ async function tiktokJson(
   return { res, env };
 }
 
-Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
-  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
-
-  const clientKey = Deno.env.get("TIKTOK_SBX_CLIENT_KEY") ?? "";
-  const clientSecret = Deno.env.get("TIKTOK_SBX_CLIENT_SECRET") ?? "";
-  if (!clientKey || !clientSecret) {
-    console.error("tiktok-post: missing TikTok sandbox secrets");
-    return json({ error: "function_not_configured" }, 500);
-  }
-
-  const userId = await verifyUser(req);
-  if (!userId) return json({ error: "unauthorized" }, 401);
-
-  let videoUrl = "";
-  let title = "";
-  let requestedPrivacy = "";
-  try {
-    const body = await req.json();
-    videoUrl = typeof body?.video_url === "string" ? body.video_url : "";
-    title = typeof body?.title === "string" ? body.title : "";
-    requestedPrivacy =
-      typeof body?.privacy_level === "string" ? body.privacy_level : "";
-  } catch {
-    return json({ error: "invalid_json" }, 400);
-  }
-  if (!videoUrl || !/^https:\/\//i.test(videoUrl)) {
-    return json({ error: "missing_or_bad_video_url" }, 400);
-  }
-  if (!title) return json({ error: "missing_title" }, 400);
-
+// Load the caller's TikTok connection and return a usable access
+// token, refreshing (and persisting) it first when it has expired
+// or is about to. Returns the error Response to send back when the
+// connection is missing or the refresh fails — the exact responses
+// the post flow has always produced.
+async function getAccessToken(
+  db: ReturnType<typeof serviceClient>,
+  userId: string,
+  clientKey: string,
+  clientSecret: string,
+): Promise<{ accessToken: string } | Response> {
   // Load the caller's TikTok connection.
-  const db = serviceClient();
   const { data: connData, error: connErr } = await db
     .from("tiktok_connections")
     .select("user_id, access_token, refresh_token, access_expires_at")
@@ -252,6 +241,88 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  return { accessToken };
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+
+  const clientKey = Deno.env.get("TIKTOK_SBX_CLIENT_KEY") ?? "";
+  const clientSecret = Deno.env.get("TIKTOK_SBX_CLIENT_SECRET") ?? "";
+  if (!clientKey || !clientSecret) {
+    console.error("tiktok-post: missing TikTok sandbox secrets");
+    return json({ error: "function_not_configured" }, 500);
+  }
+
+  const userId = await verifyUser(req);
+  if (!userId) return json({ error: "unauthorized" }, 401);
+
+  let videoUrl = "";
+  let title = "";
+  let requestedPrivacy = "";
+  let action = "";
+  let disableComment = false;
+  let disableDuet = false;
+  let disableStitch = false;
+  try {
+    const body = await req.json();
+    action = typeof body?.action === "string" ? body.action : "";
+    videoUrl = typeof body?.video_url === "string" ? body.video_url : "";
+    title = typeof body?.title === "string" ? body.title : "";
+    requestedPrivacy =
+      typeof body?.privacy_level === "string" ? body.privacy_level : "";
+    disableComment = body?.disable_comment === true;
+    disableDuet = body?.disable_duet === true;
+    disableStitch = body?.disable_stitch === true;
+  } catch {
+    return json({ error: "invalid_json" }, 400);
+  }
+  if (action !== "creator_info") {
+    if (!videoUrl || !/^https:\/\//i.test(videoUrl)) {
+      return json({ error: "missing_or_bad_video_url" }, 400);
+    }
+    if (!title) return json({ error: "missing_title" }, 400);
+  }
+
+  const db = serviceClient();
+  const tokenResult = await getAccessToken(db, userId, clientKey, clientSecret);
+  if (tokenResult instanceof Response) return tokenResult;
+  const accessToken = tokenResult.accessToken;
+
+  // creator_info action: the Post to TikTok dialog asks which privacy
+  // levels and interaction settings this account may use, so the user
+  // picks from TikTok's own list — nothing is hardcoded app-side.
+  if (action === "creator_info") {
+    const creator = await tiktokJson(CREATOR_INFO_URL, accessToken, {});
+    if (
+      !creator.res.ok ||
+      (creator.env?.error?.code && creator.env.error.code !== "ok")
+    ) {
+      return tiktokError("creator_info", creator.env);
+    }
+    const d = creator.env?.data ?? {};
+    return json({
+      ok: true,
+      creator_username:
+        typeof d.creator_username === "string" ? d.creator_username : null,
+      creator_nickname:
+        typeof d.creator_nickname === "string" ? d.creator_nickname : null,
+      creator_avatar_url:
+        typeof d.creator_avatar_url === "string" ? d.creator_avatar_url : null,
+      privacy_level_options: Array.isArray(d.privacy_level_options)
+        ? d.privacy_level_options
+        : [],
+      comment_disabled: d.comment_disabled === true,
+      duet_disabled: d.duet_disabled === true,
+      stitch_disabled: d.stitch_disabled === true,
+      max_video_post_duration_sec:
+        typeof d.max_video_post_duration_sec === "number"
+          ? d.max_video_post_duration_sec
+          : null,
+    });
+  }
+
   // Ask TikTok which privacy levels this creator may use, then pick:
   // the requested one if allowed, else SELF_ONLY, else the first option.
   const creator = await tiktokJson(CREATOR_INFO_URL, accessToken, {});
@@ -310,7 +381,9 @@ Deno.serve(async (req: Request) => {
     post_info: {
       title,
       privacy_level: privacyLevel,
-      disable_comment: false,
+      disable_comment: disableComment,
+      disable_duet: disableDuet,
+      disable_stitch: disableStitch,
     },
     source_info: {
       source: "FILE_UPLOAD",
