@@ -37,7 +37,7 @@ jobs:
         run: |
           set -eu
           mkdir -p _site/helper _site/assets _site/icons _site/luna-rebuild
-          cp CNAME index.html home.html trade.html terms.html privacy.html quiz.html \
+          cp CNAME index.html home.html trade.html terms.html privacy.html quiz.html rep-program.html rep-verify.html join.html \
             instagram-callback.html tiktok-callback.html \
             app.css manifest.webmanifest pricing.json \
             tiktokRpOf5A47N9rIXtVQ87GlIsjsc2YR9TYx.txt \

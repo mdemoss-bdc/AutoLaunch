@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Verify an AutoLaunch Contract</title>
+<style>
+  :root { --navy:#0a1f44; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --bg:#f8fafc; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--navy); color:#fff; padding:34px 20px 28px; text-align:center; }
+  header h1 { margin:0 0 8px; font-size:26px; }
+  header p { margin:0; color:#cbd5e1; font-size:15px; }
+  main { max-width:640px; margin:0 auto; padding:28px 20px 60px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:26px; }
+  dl { margin:0; }
+  dt { font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin-top:18px; }
+  dt:first-child { margin-top:0; }
+  dd { margin:4px 0 0; font-size:17px; font-weight:600; }
+  .badge { display:inline-block; border-radius:999px; padding:5px 14px; font-size:13px; font-weight:800; }
+  .badge.active { background:#dcfce7; color:#166534; }
+  .badge.ended { background:#fee2e2; color:#991b1b; }
+  .note { font-size:13px; color:var(--muted); line-height:1.55; margin-top:22px; }
+  .err { color:#b91c1c; font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AutoLaunch Contract Verification</h1>
+  <p>This page reads the record straight from AutoLaunch's system. The system record is the one that counts.</p>
+</header>
+<main>
+  <div class="card" id="verifyCard">
+    <p id="verifyState">Checking the record…</p>
+    <dl id="verifyFacts" class="hidden" style="display:none;">
+      <dt>Verification code</dt><dd id="vCode"></dd>
+      <dt>Sales representative</dt><dd id="vRep"></dd>
+      <dt>Dealership</dt><dd id="vDealer"></dd>
+      <dt>Contract date</dt><dd id="vContractDate"></dd>
+      <dt>Dealership registered</dt><dd id="vRegDate"></dd>
+      <dt>Status</dt><dd><span class="badge" id="vStatus"></span></dd>
+    </dl>
+    <p class="note">A printed contract is a copy. If anything on the paper does not match what this page shows, the paper has been changed and this record governs. This page shows contract facts only. It never shows tax IDs, bank details, or any other private information.</p>
+  </div>
+</main>
+<script>
+// Ship step: point this at the production Supabase REST endpoint for
+// the rep_verify_contract RPC. It is safe to call from a public page:
+// the function returns record facts only and takes just the token.
+const REP_VERIFY_RPC = "https://api.autolaunch.org/rest/v1/rpc/rep_verify_contract";
+const SUPABASE_ANON_KEY = "sb_publishable_hkEU-TniEPk-ShSxBZQ-kQ_zGrDUC8w";
+
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+function fmtET(iso) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York",
+    year: "numeric", month: "numeric", day: "numeric" }).formatToParts(new Date(iso));
+  const g = k => Number(parts.find(p => p.type === k).value);
+  return MONTHS[g("month") - 1] + " " + g("day") + ", " + g("year");
+}
+
+(async () => {
+  const state = document.getElementById("verifyState");
+  const token = new URLSearchParams(location.search).get("t");
+  if (!token) { state.textContent = "No verification token was given. Scan the QR code on the contract."; state.className = "err"; return; }
+  try {
+    const res = await fetch(REP_VERIFY_RPC, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "apikey": SUPABASE_ANON_KEY,
+                 "Authorization": "Bearer " + SUPABASE_ANON_KEY },
+      body: JSON.stringify({ p_token: token })
+    });
+    if (!res.ok) throw new Error("verify failed: " + res.status);
+    const rows = await res.json();
+    if (!rows || !rows.length) { state.textContent = "No contract matches that code. The document you scanned is not in AutoLaunch's records."; state.className = "err"; return; }
+    const r = rows[0];
+    document.getElementById("vCode").textContent = r.verification_code;
+    document.getElementById("vRep").textContent = r.rep_name;
+    document.getElementById("vDealer").textContent = r.dealer_name;
+    document.getElementById("vContractDate").textContent = fmtET(r.contract_created_at);
+    document.getElementById("vRegDate").textContent = fmtET(r.dealer_registered_at);
+    const st = document.getElementById("vStatus");
+    st.textContent = r.status === "active" ? "Active" : "Ended";
+    st.className = "badge " + (r.status === "active" ? "active" : "ended");
+    state.style.display = "none";
+    const dl = document.getElementById("verifyFacts");
+    dl.style.display = "block"; dl.classList.remove("hidden");
+  } catch (e) {
+    state.textContent = "Verification could not be completed just now. Please try again in a moment.";
+    state.className = "err";
+  }
+})();
+</script>
+</body>
+</html>

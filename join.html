@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Join AutoLaunch</title>
+<style>
+  :root { --navy:#0a1f44; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --bg:#f8fafc; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--navy); color:#fff; padding:34px 20px 28px; text-align:center; }
+  header h1 { margin:0 0 8px; font-size:26px; }
+  header p { margin:0 auto; max-width:560px; color:#cbd5e1; font-size:15px; line-height:1.5; }
+  main { max-width:640px; margin:0 auto; padding:28px 20px 60px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:26px; }
+  p, li { font-size:15px; line-height:1.6; color:#334155; }
+  ol { padding-left:20px; }
+  .note { font-size:13px; color:var(--muted); line-height:1.55; }
+  code { background:#f1f5f9; border-radius:6px; padding:2px 6px; font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Welcome to AutoLaunch</h1>
+  <p id="joinIntro">You arrived through a sales rep's link. Here is exactly what happens when you register, so there are no surprises later.</p>
+</header>
+<main>
+  <div class="card">
+    <h2 style="margin-top:0;">What this link does</h2>
+    <ol>
+      <li>You create your AutoLaunch account the normal way. Registration carries this rep's code with it: <code id="repToken">(reading link…)</code></li>
+      <li>The moment registration completes, AutoLaunch's system creates a contract record naming that rep for your store, stamped with the server time. Because the contract and the registration happen together, the contract is always dated the day you register, which is what the program's credit rule requires.</li>
+      <li>You get the contract for your files, with a QR code beside the date. Scan it any time to check the record against our system.</li>
+      <li>The rep is paid their share of the net revenue from your account for as long as you keep paying without a break longer than 30 days. That comes out of AutoLaunch's side. It never changes your price.</li>
+    </ol>
+    <p class="note">Keep your rep code handy when you create your account. AutoLaunch matches your registration to this code and creates the contract record from it, stamped with the registration time and checked against the credit rule. If a code is missing or the rep is not approved and active, the account is created with no contract and no credit.</p>
+  </div>
+</main>
+<script>
+  const t = new URLSearchParams(location.search).get("rep");
+  document.getElementById("repToken").textContent = t ? t : "(no rep code in this link)";
+</script>
+</body>
+</html>

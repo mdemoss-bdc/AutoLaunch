@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sell AutoLaunch: Sales Rep Program</title>
+<style>
+  :root { --navy:#0a1f44; --blue:#2563eb; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --bg:#f8fafc; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--navy); color:#fff; padding:44px 20px 36px; text-align:center; }
+  header h1 { margin:0 0 10px; font-size:32px; letter-spacing:-.5px; }
+  header p { margin:0 auto; max-width:640px; color:#cbd5e1; font-size:17px; line-height:1.5; }
+  main { max-width:860px; margin:0 auto; padding:28px 20px 60px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:26px; margin-bottom:20px; }
+  h2 { margin:0 0 12px; font-size:21px; }
+  h3 { margin:20px 0 8px; font-size:16px; }
+  p, li { font-size:15px; line-height:1.6; color:#334155; }
+  ul { padding-left:20px; margin:8px 0; }
+  .big { font-size:19px; color:var(--ink); }
+  .example { background:#eff6ff; border:1px solid #bfdbfe; border-radius:12px; padding:16px 18px; margin-top:14px; }
+  .example p { margin:6px 0; color:#1e3a8a; }
+  label { display:block; font-size:13px; font-weight:700; color:var(--ink); margin:16px 0 6px; }
+  label .hint { font-weight:400; color:var(--muted); }
+  input[type=text], input[type=email], input[type=tel], textarea {
+    width:100%; border:1px solid #cbd5e1; border-radius:10px; padding:11px 12px; font-size:15px; background:#fff; }
+  .radio-row { display:flex; gap:10px; flex-wrap:wrap; margin-top:6px; }
+  .radio-pill { border:1px solid #cbd5e1; border-radius:999px; padding:9px 16px; font-size:14px; font-weight:600; cursor:pointer; }
+  .radio-pill input { margin-right:6px; }
+  .hidden { display:none; }
+  .fineprint { font-size:12.5px; color:var(--muted); line-height:1.55; }
+  button.submit { margin-top:24px; width:100%; border:0; border-radius:12px; padding:15px; font-size:16px; font-weight:800; color:#fff; cursor:pointer;
+    background:linear-gradient(135deg,#2563eb,#0ea5e9); }
+  #formMsg { margin-top:14px; font-size:14px; font-weight:600; }
+  .ok { color:#047857; } .err { color:#b91c1c; }
+  footer { text-align:center; color:var(--muted); font-size:12.5px; padding:0 20px 40px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sell AutoLaunch. Keep 25% of the net.</h1>
+  <p>AutoLaunch puts a dealership's cars in front of more buyers: one entry, posted to Facebook Marketplace and more, kept current, and taken down the moment a car sells. If you can sign dealerships up, this program pays you for as long as they stay.</p>
+</header>
+<main>
+
+  <section class="card">
+    <h2>How the program works</h2>
+    <p class="big">You earn <strong>25% of the Net Revenue</strong> from every account credited to you. Not a one time bounty. Every month the account pays, you get paid, with no time limit.</p>
+    <h3>What Net Revenue means</h3>
+    <ul>
+      <li>Start with the subscription money actually received that month from your accounts.</li>
+      <li>Subtract your share of that month's operating costs: payment processing fees, server and hosting, domains, the software AutoLaunch runs on, refunds and chargebacks. Your share of the costs is the same percentage as your accounts' share of total subscription revenue.</li>
+      <li>Subtract your share of the owner operator fee, which covers the daily work of running AutoLaunch. The fee is $500 a month at 25 or fewer paying accounts, $1,000 a month at 26 to 50, and $1,500 a month above 50, plus $30 a month for each account above 50. It is shared the same pro rata way as the other costs.</li>
+      <li>What is left is Net Revenue. You get 25% of it for your accounts.</li>
+    </ul>
+    <div class="example">
+      <p><strong>Example.</strong> Your accounts pay $2,000 in a month, and all AutoLaunch accounts together pay $10,000, so your accounts are 20% of revenue. Operating costs are $2,000, so your cost share is $400. There are 40 paying accounts, so the owner operator fee is $1,000 and your share of it is $200. Net Revenue on your accounts is $2,000 minus $400 minus $200, which is $1,400. Your pay is 25% of that: <strong>$350</strong>.</p>
+      <p>Plans, for reference: Post is $75 a month, Automate is $100 a month, and Group is $100 a month per seat with a 3 seat minimum, so a Group store is at least $300 a month.</p>
+    </div>
+    <h3>How an account becomes yours</h3>
+    <ul>
+      <li>Approved reps get a personal signup link. When a dealership registers through your link, the system creates a contract record naming you, stamped with the server time at that moment.</li>
+      <li>The rule is strict and the system enforces it, not a person: a contract counts only if it is dated the day the dealership registers or the day before. A contract outside that window credits nobody, and each dealership can be credited to one rep only.</li>
+      <li>Every contract carries its own QR code printed beside the date. Anyone can scan it and check the contract against AutoLaunch's records. The record in our system is the one that counts, so there is nothing to dispute and nothing to forge.</li>
+      <li>If a subscriber stops paying for more than 30 days, your pay on that account ends. If they come back later, you are paid on the return only under a new contract.</li>
+    </ul>
+    <h3>Getting paid</h3>
+    <ul>
+      <li>Payment lands within 15 days after each month ends, with a statement showing your accounts, their revenue, the costs deducted, and your split.</li>
+      <li>Choose how you want paid below: direct deposit (ACH), a mailed check, or PayPal. You can change it later by contacting us.</li>
+      <li>If AutoLaunch is ever sold, the buyer takes over this program on the same terms, including your pay on your accounts. There is no buyout: nobody can hand you a lump sum and end your payments early.</li>
+    </ul>
+    <h3>The ground rules</h3>
+    <ul>
+      <li>You are an independent contractor. You set your own hours and work your own area. There are no territory limits.</li>
+      <li>Sell AutoLaunch as it is, at the current prices. You cannot change prices, offer discounts, or promise features or results that AutoLaunch has not approved in writing.</li>
+      <li>For 12 months after you sign an account up, you will not pitch that subscriber a competing product.</li>
+      <li>Either side can end the selling relationship with 30 days written notice. Your pay on accounts still paying without a break continues under the rule above.</li>
+    </ul>
+    <h3>Taxes</h3>
+    <ul>
+      <li>You are an independent contractor and you are <strong>solely responsible for all taxes</strong> on the money you are paid under this program, including income tax and self-employment tax. AutoLaunch does not withhold taxes from your payments.</li>
+      <li>Your payments are reported to the IRS on <strong>Form 1099-NEC</strong>.</li>
+      <li>A completed Form W-9 is required before your first payment. The tax ID you provide on this application is used for that paperwork and for IRS reporting.</li>
+      <li>If you do not provide a correct tax ID, or the IRS notifies us that the one on file is incorrect, the law requires backup withholding: AutoLaunch will withhold at the IRS backup withholding rate, currently 24%, until a correct tax ID is on file.</li>
+    </ul>
+    <p class="fineprint">Your tax ID and bank details are stored encrypted, are never shown in full on any screen (only the last 4 digits appear), and are used only for paying you and for tax reporting. West Virginia law governs the program agreement.</p>
+  </section>
+
+  <section class="card">
+    <h2>Apply to be a rep</h2>
+    <p>Fill this out and we will review it. Approved reps get their signup link and the full program agreement to sign.</p>
+    <form id="repApplyForm" novalidate>
+      <label for="fName">Full legal name</label>
+      <input type="text" id="fName" autocomplete="name" required>
+
+      <label for="fAddress">Mailing address <span class="hint">(street, city, state, ZIP)</span></label>
+      <textarea id="fAddress" rows="2" autocomplete="street-address" required></textarea>
+
+      <label for="fEmail">Email</label>
+      <input type="email" id="fEmail" autocomplete="email" required>
+
+      <label for="fPhone">Phone</label>
+      <input type="tel" id="fPhone" autocomplete="tel" required>
+
+      <label for="fTaxId">Tax ID / Social Security number <span class="hint">(required for the W-9 and IRS reporting; stored encrypted, only the last 4 digits are ever shown)</span></label>
+      <input type="text" id="fTaxId" inputmode="numeric" autocomplete="off" required>
+
+      <label>How do you want to be paid?</label>
+      <div class="radio-row">
+        <label class="radio-pill"><input type="radio" name="payMethod" value="ach" checked>Direct deposit (ACH)</label>
+        <label class="radio-pill"><input type="radio" name="payMethod" value="check">Mailed check</label>
+        <label class="radio-pill"><input type="radio" name="payMethod" value="paypal">PayPal</label>
+      </div>
+
+      <div id="achFields">
+        <label for="fRouting">Bank routing number</label>
+        <input type="text" id="fRouting" inputmode="numeric" autocomplete="off">
+        <label for="fAccount">Bank account number</label>
+        <input type="text" id="fAccount" inputmode="numeric" autocomplete="off">
+      </div>
+      <div id="paypalFields" class="hidden">
+        <label for="fPaypal">PayPal email</label>
+        <input type="email" id="fPaypal" autocomplete="email">
+      </div>
+      <div id="checkNote" class="hidden">
+        <p class="fineprint">Checks are mailed to the mailing address above.</p>
+      </div>
+
+      <label style="font-weight:400; margin-top:22px;">
+        <input type="checkbox" id="fAgree" required>
+        I understand I am applying as an independent contractor, that I am responsible for my own taxes, and that a completed Form W-9 is required before my first payment.
+      </label>
+
+      <button type="submit" class="submit">Submit application</button>
+      <p id="formMsg" class="hidden"></p>
+    </form>
+  </section>
+
+</main>
+<footer>AutoLaunch · autolaunch.org · Sales Rep Program</footer>
+
+<script>
+// Ship step: point this at the rep-apply Edge Function URL. It accepts
+// the JSON payload below and calls rep_submit_application with the
+// REP_PII_KEY held server side. The key never appears in this page.
+const REP_APPLY_URL = "https://api.autolaunch.org/functions/v1/rep-apply";
+
+const isTest = new URLSearchParams(location.search).get("test") === "1";
+
+function syncPayFields() {
+  const m = document.querySelector("input[name=payMethod]:checked").value;
+  document.getElementById("achFields").classList.toggle("hidden", m !== "ach");
+  document.getElementById("paypalFields").classList.toggle("hidden", m !== "paypal");
+  document.getElementById("checkNote").classList.toggle("hidden", m !== "check");
+}
+document.querySelectorAll("input[name=payMethod]").forEach(r => r.addEventListener("change", syncPayFields));
+syncPayFields();
+
+function last4(v) { const d = String(v || "").replace(/[^0-9]/g, ""); return d.slice(-4); }
+
+document.getElementById("repApplyForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const msg = document.getElementById("formMsg");
+  const show = (text, ok) => { msg.textContent = text; msg.className = ok ? "ok" : "err"; msg.classList.remove("hidden"); };
+  const val = id => document.getElementById(id).value.trim();
+  const method = document.querySelector("input[name=payMethod]:checked").value;
+  const payload = {
+    full_name: val("fName"),
+    mailing_address: val("fAddress"),
+    email: val("fEmail"),
+    phone: val("fPhone"),
+    payout_method: method,
+    paypal_email: method === "paypal" ? val("fPaypal") : null,
+    tax_id: val("fTaxId"),
+    bank_routing: method === "ach" ? val("fRouting") : null,
+    bank_account: method === "ach" ? val("fAccount") : null,
+    is_test: isTest
+  };
+  if (!payload.full_name || !payload.mailing_address || !payload.email || !payload.phone || !payload.tax_id) {
+    show("Please fill in every required field, including your tax ID.", false); return;
+  }
+  if (method === "ach" && (!payload.bank_routing || !payload.bank_account)) {
+    show("Direct deposit needs both the routing number and the account number.", false); return;
+  }
+  if (method === "paypal" && !payload.paypal_email) {
+    show("PayPal payout needs your PayPal email.", false); return;
+  }
+  if (!document.getElementById("fAgree").checked) {
+    show("Please check the box confirming the contractor and tax terms.", false); return;
+  }
+  try {
+    const res = await fetch(REP_APPLY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error("apply failed: " + res.status);
+    // Confirmation echoes last 4 only, never the full values typed above.
+    show("Application received. Tax ID on file ends in " + last4(payload.tax_id) + ". We will email you after review.", true);
+    ev.target.reset(); syncPayFields();
+  } catch (e) {
+    show("Something went wrong sending your application, so nothing was sent. Please try again in a moment.", false);
+  }
+});
+</script>
+</body>
+</html>
