@@ -2992,6 +2992,28 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
   }
 </style>
 <div id="tradePrintSheet" aria-hidden="true"></div>
+<style>
+  /* [WAVEBOOKS] Owner Wave summary print sheet: hidden on screen; in
+     print, only the sheet is visible. Scoped under body.printing-wave
+     so it never disturbs the trade appraisal print sheet. */
+  #wavePrintSheet { display: none; }
+  @media print {
+    body.printing-wave * { visibility: hidden; }
+    body.printing-wave #tradePrintSheet { display: none !important; }
+    body.printing-wave #wavePrintSheet, body.printing-wave #wavePrintSheet * { visibility: visible; }
+    body.printing-wave #wavePrintSheet { display: block; position: absolute; top: 0; left: 0; right: 0; padding: 8px 4px; color: #111; font-size: 12.5px; line-height: 1.45; }
+    body.printing-wave #wavePrintSheet h1 { color: #000; font-size: 19px; margin: 0 0 2px; }
+    body.printing-wave #wavePrintSheet .wb-meta { color: #444; margin-bottom: 10px; }
+    body.printing-wave #wavePrintSheet table { width: 100%; border-collapse: collapse; }
+    body.printing-wave #wavePrintSheet th { text-align: left; border-bottom: 1.5px solid #111; padding: 3px 6px 3px 0; }
+    body.printing-wave #wavePrintSheet td { padding: 2.5px 6px 2.5px 0; vertical-align: top; }
+    body.printing-wave #wavePrintSheet td.wb-num { text-align: right; white-space: nowrap; }
+    body.printing-wave #wavePrintSheet .wb-info { color: #444; font-style: italic; }
+    body.printing-wave #wavePrintSheet .wb-foot { margin-top: 10px; color: #444; font-size: 11.5px; }
+  }
+</style>
+<div id="wavePrintSheet" aria-hidden="true"></div>
+
 
 <div id="tradeLightbox" class="fixed inset-0 z-[70] bg-black/95 hidden flex-col items-center justify-center select-none" ontouchstart="tradeSwipeStart(event)" ontouchend="tradeSwipeEnd(event)">
   <button onclick="closeTradeLightbox()" class="absolute top-4 right-4 text-white/80 hover:text-white cursor-pointer z-10"><i class="fa-solid fa-xmark text-2xl"></i></button>
@@ -5016,6 +5038,78 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             </button>
             <div id="repPayoutOut" class="mt-4"></div>
           </div>
+          <div class="mt-6 pt-5 border-t border-slate-200">
+            <h4 class="font-bold text-sm text-slate-800 mb-3">Books: monthly record for Wave</h4>
+            <p class="text-xs text-slate-500 mb-3">Everything for one month in one place, in the same shape as your Wave accounts, so the month can be keyed into Wave in minutes. The app does not record payment amounts anywhere else: the income split, Stripe fees, and refunds below are the month's figures from your Stripe dashboard, entered once here. Statements saved here use the exact same payout calculation as the statement above, so the app and Wave cannot disagree.</p>
+            <div class="flex flex-wrap items-end gap-3 mb-4">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1" for="repBooksMonth">Month</label>
+                <input type="month" id="repBooksMonth" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white cursor-pointer">
+              </div>
+              <button type="button" onclick="repBooksLoadMonth()" class="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm cursor-pointer">Load month</button>
+            </div>
+            <p id="repBooksMsg" class="text-xs font-medium mb-3 hidden"></p>
+
+            <h5 class="font-bold text-xs text-slate-700 uppercase tracking-wider mb-2">Month figures (from Stripe)</h5>
+            <div class="grid sm:grid-cols-2 gap-3">
+              <input type="number" id="repBooksIncPost" placeholder="Subscription income: Post ($)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+              <input type="number" id="repBooksIncAutomate" placeholder="Subscription income: Automate ($)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+              <input type="number" id="repBooksIncGroup" placeholder="Subscription income: Group ($)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+              <input type="number" id="repBooksStripeFees" placeholder="Stripe processing fees ($)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+              <input type="number" id="repBooksRefunds" placeholder="Refunds and chargebacks ($)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+              <input type="number" id="repBooksPayingAccounts" placeholder="Paying accounts (all stores)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+            </div>
+            <button type="button" onclick="repBooksSaveFigures(this)" class="mt-3 px-5 py-2.5 rounded-xl btn-gradient text-white font-bold text-sm cursor-pointer">Save month figures</button>
+
+            <h5 class="font-bold text-xs text-slate-700 uppercase tracking-wider mt-6 mb-2">Operating costs</h5>
+            <div id="repBooksCosts" class="space-y-2 mb-3">
+              <p class="text-xs text-slate-400">Load a month to see its cost entries.</p>
+            </div>
+            <div class="grid sm:grid-cols-2 gap-3">
+              <select id="repBooksCostCategory" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white cursor-pointer">
+                <option value="server_hosting">Server and Hosting</option>
+                <option value="domains_dns">Domains and DNS</option>
+                <option value="software">Software Subscriptions</option>
+              </select>
+              <input type="number" id="repBooksCostAmount" placeholder="Amount ($)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+              <input type="date" id="repBooksCostDate" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white cursor-pointer">
+              <input type="text" id="repBooksCostNote" placeholder="What was it? (optional)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+            </div>
+            <label class="flex items-center gap-2 mt-3 text-xs font-semibold text-slate-600 cursor-pointer">
+              <input type="checkbox" id="repBooksCostIsTest">
+              Test entry (never counts toward a real statement)
+            </label>
+            <button type="button" onclick="repBooksAddCost(this)" class="mt-3 px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm cursor-pointer">Add cost</button>
+
+            <h5 class="font-bold text-xs text-slate-700 uppercase tracking-wider mt-6 mb-2">Statements and payments</h5>
+            <p class="text-xs text-slate-500 mb-3">Save a statement for a rep from the month figures, then record each payment against it as you make it. Partial payments are fine; the balance stays visible until the statement is paid in full.</p>
+            <div id="repBooksStatements" class="space-y-2">
+              <p class="text-xs text-slate-400">Load a month to see its statements.</p>
+            </div>
+
+            <h5 class="font-bold text-xs text-slate-700 uppercase tracking-wider mt-6 mb-2">Wave summary for this month</h5>
+            <div id="repBooksLines">
+              <p class="text-xs text-slate-400">Load a month to build its Wave summary.</p>
+            </div>
+            <div class="flex flex-wrap gap-2 mt-3">
+              <button type="button" onclick="repBooksDownloadCsv()" class="px-5 py-2.5 rounded-xl btn-gradient text-white font-bold text-sm cursor-pointer">Download CSV for Wave</button>
+              <button type="button" onclick="repBooksPrint()" class="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm cursor-pointer">Print summary</button>
+            </div>
+
+            <h5 class="font-bold text-xs text-slate-700 uppercase tracking-wider mt-6 mb-2">Rep pay year to date (1099 tracker)</h5>
+            <p class="text-xs text-slate-500 mb-3">What each rep was actually paid this calendar year. A rep at $600 or more needs a 1099-NEC for the year.</p>
+            <div class="flex flex-wrap items-end gap-3 mb-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-600 mb-1" for="repBooksYear">Year</label>
+                <input type="number" id="repBooksYear" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white w-28">
+              </div>
+              <button type="button" onclick="repBooksLoadYtd()" class="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-sm cursor-pointer">Load year</button>
+            </div>
+            <div id="repBooksYtd">
+              <p class="text-xs text-slate-400">Load a year to see rep pay totals.</p>
+            </div>
+          </div>
+
         </div>
         </div><!-- /ownerToolsWrap -->
       </div><!-- /settingsPanelOwner -->
@@ -31893,6 +31987,366 @@ function repRunPayout() {
   html += '<p class="font-bold text-slate-800">Pay at ' + Math.round(rate * 100) + "%: " + repProgMoney(c.pay) + "</p>";
   html += "</div></div>";
   out.innerHTML = html;
+}
+
+
+
+// ===== SALES REP PROGRAM: BOOKS (Owner tab) =====
+// The monthly bookkeeping record for Wave: month figures, operating
+// cost entries, saved payout statements with the payments recorded
+// against them, a Wave-ready summary with CSV export and print, and
+// the per-rep year-to-date 1099 tracker. Everything talks to the
+// rep-admin Edge Function's books_* actions; the database functions
+// behind them are owner-only through that function, and saved
+// statements are computed by the same database payout calculation
+// as the ad hoc statement above, so the numbers cannot drift apart.
+let repBooksState = { period: "", figures: null, costs: [], statements: [], lines: [], events: [], payments: {} };
+
+const repBooksBaseLoadRepProgram = loadRepProgram;
+loadRepProgram = async function () {
+  await repBooksBaseLoadRepProgram();
+  repBooksInit();
+};
+
+function repBooksMsg(text, isError) {
+  const el = document.getElementById("repBooksMsg");
+  if (!el) return;
+  el.innerText = text || "";
+  el.classList.toggle("hidden", !text);
+  el.className = "text-xs font-medium mb-3 " + (isError ? "text-red-600" : "text-emerald-600");
+}
+
+function repBooksPeriod() {
+  const v = (document.getElementById("repBooksMonth") || {}).value || "";
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : "";
+}
+
+function repBooksInit() {
+  const m = document.getElementById("repBooksMonth");
+  if (m && !m.value) {
+    const now = new Date();
+    m.value = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+  }
+  const y = document.getElementById("repBooksYear");
+  if (y && !y.value) y.value = new Date().getFullYear();
+  if (repBooksPeriod() && repBooksState.period !== repBooksPeriod()) repBooksLoadMonth();
+}
+
+async function repBooksLoadMonth() {
+  const period = repBooksPeriod();
+  if (!period) { repBooksMsg("Pick a month first.", true); return; }
+  const res = await repAdminInvoke({ action: "books_get_month", period: period });
+  if (!res.ok) { repBooksMsg(res.message || "Could not load that month.", true); return; }
+  repBooksState.period = period;
+  repBooksState.figures = (res.data.figures && res.data.figures[0]) || null;
+  repBooksState.costs = res.data.costs || [];
+  repBooksState.statements = res.data.statements || [];
+  repBooksState.lines = res.data.lines || [];
+  repBooksState.events = res.data.events || [];
+  repBooksState.payments = {};
+  repBooksRenderFigures();
+  repBooksRenderCosts();
+  repBooksRenderStatements();
+  repBooksRenderLines();
+  for (const s of repBooksState.statements) repBooksLoadPayments(s.id);
+  repBooksMsg("", false);
+}
+
+function repBooksRenderFigures() {
+  const f = repBooksState.figures || {};
+  const set = function (id, v) {
+    const el = document.getElementById(id);
+    if (el) el.value = (v === undefined || v === null) ? "" : v;
+  };
+  set("repBooksIncPost", f.income_post);
+  set("repBooksIncAutomate", f.income_automate);
+  set("repBooksIncGroup", f.income_group);
+  set("repBooksStripeFees", f.stripe_fees);
+  set("repBooksRefunds", f.refunds_chargebacks);
+  set("repBooksPayingAccounts", f.paying_accounts);
+}
+
+async function repBooksSaveFigures(btn) {
+  const period = repBooksPeriod();
+  if (!period) { repBooksMsg("Pick a month first.", true); return; }
+  const num = function (id) { return Number((document.getElementById(id) || {}).value) || 0; };
+  if (btn) btn.disabled = true;
+  const res = await repAdminInvoke({
+    action: "books_set_figures",
+    period: period,
+    income_post: num("repBooksIncPost"),
+    income_automate: num("repBooksIncAutomate"),
+    income_group: num("repBooksIncGroup"),
+    stripe_fees: num("repBooksStripeFees"),
+    refunds_chargebacks: num("repBooksRefunds"),
+    paying_accounts: Math.round(num("repBooksPayingAccounts"))
+  });
+  if (btn) btn.disabled = false;
+  if (!res.ok) { repBooksMsg(res.message || "The month figures did not save.", true); return; }
+  repBooksMsg("Month figures saved.", false);
+  repBooksLoadMonth();
+}
+
+const REP_BOOKS_COST_LABELS = {
+  server_hosting: "Server and Hosting",
+  domains_dns: "Domains and DNS",
+  software: "Software Subscriptions"
+};
+
+function repBooksRenderCosts() {
+  const el = document.getElementById("repBooksCosts");
+  if (!el) return;
+  if (!repBooksState.costs.length) {
+    el.innerHTML = '<p class="text-xs text-slate-400">No cost entries for this month yet.</p>';
+    return;
+  }
+  el.innerHTML = repBooksState.costs.map(function (c) {
+    let html = '<div class="border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3">';
+    html += '<div><p class="text-sm font-bold text-slate-800">' + escapeHtml(REP_BOOKS_COST_LABELS[c.category] || c.category) + repProgTestBadge(c.is_test) + "</p>";
+    html += '<p class="text-xs text-slate-500">' + repProgDate(c.entry_date) + (c.note ? " · " + escapeHtml(c.note) : "") + "</p></div>";
+    html += '<div class="flex items-center gap-2"><span class="text-sm font-bold text-slate-800">' + repProgMoney(c.amount) + "</span>";
+    html += '<button type="button" onclick="repBooksDeleteCost(\'' + c.id + '\')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold cursor-pointer">Delete</button></div>';
+    html += "</div>";
+    return html;
+  }).join("");
+}
+
+async function repBooksAddCost(btn) {
+  const period = repBooksPeriod();
+  if (!period) { repBooksMsg("Pick a month first.", true); return; }
+  const amount = Number((document.getElementById("repBooksCostAmount") || {}).value) || 0;
+  if (!(amount > 0)) { repBooksMsg("Enter the cost amount.", true); return; }
+  if (btn) btn.disabled = true;
+  const res = await repAdminInvoke({
+    action: "books_add_cost",
+    period: period,
+    category: (document.getElementById("repBooksCostCategory") || {}).value || "server_hosting",
+    amount: amount,
+    entry_date: (document.getElementById("repBooksCostDate") || {}).value || null,
+    note: ((document.getElementById("repBooksCostNote") || {}).value || "").trim() || null,
+    is_test: !!((document.getElementById("repBooksCostIsTest") || {}).checked)
+  });
+  if (btn) btn.disabled = false;
+  if (!res.ok) { repBooksMsg(res.message || "That cost entry did not save.", true); return; }
+  repBooksMsg("Cost added.", false);
+  repBooksLoadMonth();
+}
+
+async function repBooksDeleteCost(id) {
+  if (!window.confirm("Delete this cost entry? This changes the month's cost total, and any statement saved from it can be re-run to match.")) return;
+  const res = await repAdminInvoke({ action: "books_delete_cost", id: id });
+  if (!res.ok) { repBooksMsg(res.message || "That delete did not go through.", true); return; }
+  repBooksMsg("Cost entry deleted.", false);
+  repBooksLoadMonth();
+}
+
+const REP_BOOKS_METHOD_LABELS = { ach: "Direct deposit", check: "Mailed check", paypal: "PayPal" };
+
+function repBooksStatementFor(repId) {
+  return repBooksState.statements.find(function (s) { return s.rep_id === repId; }) || null;
+}
+
+function repBooksRenderStatements() {
+  const el = document.getElementById("repBooksStatements");
+  if (!el) return;
+  const reps = repProgState.reps || [];
+  if (!reps.length) {
+    el.innerHTML = '<p class="text-xs text-slate-400">No reps yet.</p>';
+    return;
+  }
+  el.innerHTML = reps.map(function (r) {
+    const s = repBooksStatementFor(r.id);
+    let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
+    html += '<div class="flex items-center justify-between gap-3">';
+    html += '<p class="text-sm font-bold text-slate-800">' + escapeHtml(r.full_name) + repProgTestBadge(r.is_test) + "</p>";
+    if (s) {
+      const paid = Number(s.paid_total) || 0;
+      const due = Number(s.balance_due) || 0;
+      html += due <= 0
+        ? '<span class="text-[10px] font-bold uppercase tracking-wider text-emerald-600">Paid in full</span>'
+        : (paid > 0
+          ? '<span class="text-[10px] font-bold uppercase tracking-wider text-amber-600">Partially paid</span>'
+          : '<span class="text-[10px] font-bold uppercase tracking-wider text-red-600">Unpaid</span>');
+    }
+    html += "</div>";
+    html += '<div class="flex flex-wrap items-end gap-3 mt-2">';
+    html += '<input type="number" id="repBooksGross_' + r.id + '" placeholder="This rep\'s accounts brought in ($)" value="' + (s ? s.rep_gross : "") + '" class="border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white flex-1 min-w-[180px]">';
+    html += '<button type="button" onclick="repBooksSaveStatement(\'' + r.id + '\', this)" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">' + (s ? "Re-run statement" : "Save statement") + "</button>";
+    html += "</div>";
+    if (s) {
+      html += '<div class="mt-2 space-y-1 text-sm text-slate-600">';
+      html += "<p>Account revenue: " + repProgMoney(s.rep_gross) + " of " + repProgMoney(s.total_gross) + " total · costs " + repProgMoney(s.total_costs) + "</p>";
+      html += "<p>Cost share: minus " + repProgMoney(s.cost_share) + " · owner fee share: minus " + repProgMoney(s.owner_fee_share) + " (fee " + repProgMoney(s.owner_fee) + " total)</p>";
+      html += "<p>Net revenue: " + repProgMoney(s.net) + "</p>";
+      html += '<p class="font-bold text-slate-800">Pay at ' + Math.round(Number(s.rate) * 100) + "%: " + repProgMoney(s.rep_pay) + " · paid so far: " + repProgMoney(s.paid_total) + " · balance due: " + repProgMoney(s.balance_due) + "</p>";
+      html += "</div>";
+      html += '<div id="repBooksPayments_' + s.id + '" class="mt-2"></div>';
+      html += '<div class="flex flex-wrap items-end gap-2 mt-3">';
+      html += '<input type="number" id="repBooksPayAmount_' + s.id + '" placeholder="Payment ($)" class="border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white w-32">';
+      html += '<input type="date" id="repBooksPayDate_' + s.id + '" class="border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white cursor-pointer">';
+      html += '<select id="repBooksPayMethod_' + s.id + '" class="border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white cursor-pointer"><option value="ach">Direct deposit</option><option value="check">Mailed check</option><option value="paypal">PayPal</option></select>';
+      html += '<input type="text" id="repBooksPayRef_' + s.id + '" placeholder="Reference (check no., etc.)" class="border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white flex-1 min-w-[140px]">';
+      html += '<button type="button" onclick="repBooksRecordPayment(\'' + s.id + '\', this)" class="px-4 py-2 rounded-xl btn-gradient text-white text-xs font-bold cursor-pointer">Record payment</button>';
+      html += "</div>";
+    }
+    html += "</div>";
+    return html;
+  }).join("");
+}
+
+async function repBooksSaveStatement(repId, btn) {
+  const period = repBooksState.period || repBooksPeriod();
+  if (!period) { repBooksMsg("Load a month first.", true); return; }
+  const gross = Number((document.getElementById("repBooksGross_" + repId) || {}).value) || 0;
+  if (btn) btn.disabled = true;
+  const res = await repAdminInvoke({ action: "books_save_statement", rep_id: repId, period: period, rep_gross: gross });
+  if (btn) btn.disabled = false;
+  if (!res.ok) { repBooksMsg(res.message || "The statement did not save. Enter the month figures first.", true); return; }
+  repBooksMsg("Statement saved.", false);
+  repBooksLoadMonth();
+}
+
+async function repBooksLoadPayments(statementId) {
+  const el = document.getElementById("repBooksPayments_" + statementId);
+  if (!el) return;
+  const res = await repAdminInvoke({ action: "books_list_payments", statement_id: statementId });
+  if (!res.ok) { el.innerHTML = '<p class="text-xs text-red-600">Payments did not load.</p>'; return; }
+  const rows = res.data || [];
+  repBooksState.payments[statementId] = rows;
+  if (!rows.length) {
+    el.innerHTML = '<p class="text-xs text-slate-400">No payments recorded yet.</p>';
+    return;
+  }
+  el.innerHTML = rows.map(function (p) {
+    let html = '<div class="flex items-center justify-between gap-3 border-t border-slate-100 py-1.5">';
+    html += '<p class="text-xs text-slate-600">' + repProgDate(p.paid_on) + " · " + escapeHtml(REP_BOOKS_METHOD_LABELS[p.method] || p.method) + (p.reference ? " · " + escapeHtml(p.reference) : "") + "</p>";
+    html += '<span class="flex items-center gap-2"><span class="text-xs font-bold text-slate-800">' + repProgMoney(p.amount) + "</span>";
+    html += '<button type="button" onclick="repBooksDeletePayment(\'' + p.id + '\', \'' + statementId + '\')" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer">Delete</button></span>';
+    html += "</div>";
+    return html;
+  }).join("");
+}
+
+async function repBooksRecordPayment(statementId, btn) {
+  const amount = Number((document.getElementById("repBooksPayAmount_" + statementId) || {}).value) || 0;
+  if (!(amount > 0)) { repBooksMsg("Enter the payment amount.", true); return; }
+  if (btn) btn.disabled = true;
+  const res = await repAdminInvoke({
+    action: "books_record_payment",
+    statement_id: statementId,
+    amount: amount,
+    paid_on: (document.getElementById("repBooksPayDate_" + statementId) || {}).value || null,
+    method: (document.getElementById("repBooksPayMethod_" + statementId) || {}).value || "ach",
+    reference: ((document.getElementById("repBooksPayRef_" + statementId) || {}).value || "").trim() || null
+  });
+  if (btn) btn.disabled = false;
+  if (!res.ok) { repBooksMsg(res.message || "That payment did not record.", true); return; }
+  repBooksMsg("Payment recorded.", false);
+  repBooksLoadMonth();
+}
+
+async function repBooksDeletePayment(id, statementId) {
+  if (!window.confirm("Delete this payment record? The statement's paid total and balance will change to match.")) return;
+  const res = await repAdminInvoke({ action: "books_delete_payment", id: id });
+  if (!res.ok) { repBooksMsg(res.message || "That delete did not go through.", true); return; }
+  repBooksMsg("Payment deleted.", false);
+  repBooksLoadMonth();
+}
+
+function repBooksLinesTableHtml(forPrint) {
+  const lines = repBooksState.lines || [];
+  if (!lines.length) return '<p class="text-xs text-slate-400">No summary lines for this month yet. Save the month figures first.</p>';
+  let html = '<table class="' + (forPrint ? "" : "w-full text-sm") + '"><thead><tr>';
+  html += "<th>Date</th><th>Wave account</th><th>Debit</th><th>Credit</th><th>Memo</th></tr></thead><tbody>";
+  for (const l of lines) {
+    if (l.kind === "info") {
+      html += '<tr><td>' + escapeHtml(repProgDate(l.line_date)) + '</td><td colspan="4" class="' + (forPrint ? "wb-info" : "text-slate-500 italic") + '">' + escapeHtml(l.memo) + "</td></tr>";
+    } else {
+      html += "<tr><td>" + escapeHtml(repProgDate(l.line_date)) + "</td><td>" + escapeHtml(l.wave_account) + '</td><td class="' + (forPrint ? "wb-num" : "text-right") + '">' + (l.debit != null ? repProgMoney(l.debit) : "") + '</td><td class="' + (forPrint ? "wb-num" : "text-right") + '">' + (l.credit != null ? repProgMoney(l.credit) : "") + "</td><td>" + escapeHtml(l.memo) + "</td></tr>";
+    }
+  }
+  html += "</tbody></table>";
+  return html;
+}
+
+function repBooksRenderLines() {
+  const el = document.getElementById("repBooksLines");
+  if (!el) return;
+  el.innerHTML = repBooksLinesTableHtml(false);
+}
+
+function repBooksCsvCell(v) {
+  const s = v === null || v === undefined ? "" : String(v);
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function repBooksDownloadCsv() {
+  const lines = repBooksState.lines || [];
+  if (!lines.length) { repBooksMsg("Load a month with figures first.", true); return; }
+  const rows = [["Date", "Wave Account", "Debit", "Credit", "Memo"]];
+  for (const l of lines) {
+    rows.push([
+      l.line_date || "",
+      l.wave_account || "",
+      l.debit != null ? Number(l.debit).toFixed(2) : "",
+      l.credit != null ? Number(l.credit).toFixed(2) : "",
+      l.memo || ""
+    ]);
+  }
+  const csv = rows.map(function (r) { return r.map(repBooksCsvCell).join(","); }).join("\n");
+  const blob = new Blob([csv], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "autolaunch-wave-" + (repBooksState.period || "month") + ".csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+}
+
+function repBooksPrint() {
+  const sheet = document.getElementById("wavePrintSheet");
+  if (!sheet) return;
+  const period = repBooksState.period || repBooksPeriod();
+  const label = period ? new Date(period + "-02T12:00:00").toLocaleDateString("en-US", { year: "numeric", month: "long" }) : "";
+  let h = '<p class="wb-brand" style="font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#444;">AutoLaunch</p>';
+  h += "<h1>Wave summary: " + escapeHtml(label) + "</h1>";
+  h += '<p class="wb-meta">Key these lines into Wave under the accounts named. Contractor payment lines are dated the day each payment was made; the rest are dated the last day of the month.</p>';
+  h += repBooksLinesTableHtml(true);
+  h += '<p class="wb-foot">Prepared from the AutoLaunch Owner tab books. Statement math uses the same payout calculation as the rep program statements.</p>';
+  sheet.innerHTML = h;
+  document.body.classList.add("printing-wave");
+  const clear = function () {
+    document.body.classList.remove("printing-wave");
+    window.removeEventListener("afterprint", clear);
+  };
+  window.addEventListener("afterprint", clear);
+  window.print();
+  setTimeout(clear, 1000);
+}
+
+async function repBooksLoadYtd() {
+  const year = Math.round(Number((document.getElementById("repBooksYear") || {}).value) || 0);
+  const el = document.getElementById("repBooksYtd");
+  if (!year || !el) { repBooksMsg("Enter a year first.", true); return; }
+  const res = await repAdminInvoke({ action: "books_rep_ytd", year: year });
+  if (!res.ok) { repBooksMsg(res.message || "The year totals did not load.", true); return; }
+  const rows = (res.data || []).filter(function (r) { return Number(r.paid_total) > 0 || Number(r.statement_pay_total) > 0; });
+  if (!rows.length) {
+    el.innerHTML = '<p class="text-xs text-slate-400">No rep pay recorded for ' + year + " yet.</p>";
+    return;
+  }
+  el.innerHTML = rows.map(function (r) {
+    let html = '<div class="border border-slate-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3">';
+    html += '<div><p class="text-sm font-bold text-slate-800">' + escapeHtml(r.rep_name) + repProgTestBadge(r.is_test) + "</p>";
+    html += '<p class="text-xs text-slate-500">Statements total ' + repProgMoney(r.statement_pay_total) + " for the year</p></div>";
+    html += '<div class="text-right"><p class="text-sm font-bold text-slate-800">Paid ' + repProgMoney(r.paid_total) + "</p>";
+    html += r.needs_1099
+      ? '<span class="text-[10px] font-bold uppercase tracking-wider text-red-600">1099-NEC needed</span>'
+      : '<span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Under $600</span>';
+    html += "</div></div>";
+    return html;
+  }).join("");
 }
 
 let ownerUnlocked = false;
