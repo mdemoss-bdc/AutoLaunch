@@ -177,6 +177,20 @@
 // the recurrence guard escalates instead. The action is
 // data-only: a failed row returns to pending with its error
 // cleared — the helper's normal claim path does the rest.
+//
+// Ask Luna screenshot escalations (2026-12-31, spec:
+// ask-luna-screenshot-diagnosis-spec-2026-12-31.md): a new
+// caller action, file_escalation, writes ONE proposal class,
+// screenshot_escalation, for cases a user escalated from Ask
+// Luna with a screenshot. The packet's identity block is
+// assembled inside this function from the verified session —
+// never from the request body. The class is escalation-only:
+// it is NOT in AUTO_APPLY_ACTIONS, gets no config row, is
+// skipped explicitly in the auto-apply pass, and execute /
+// dismiss / undo all refuse it. Outside Luna does the fixing
+// and writes the outcome back onto the row; the nightly
+// sweep additionally deletes the images of cases closed more
+// than 30 days (retention pass — facts and diagnosis stay).
 // =====================================================================
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -188,6 +202,15 @@ const cors = {
 };
 
 const VERIFY_MIN_HELPER = [2, 1, 142];
+// Ask Luna screenshot escalations (2026-12-31): the proposal
+// class support-chat files through file_escalation. Deliberately
+// absent from AUTO_APPLY_ACTIONS and from luna_repairs_config;
+// autoApplyForUser ALSO skips it explicitly (two guards, spec
+// §5), and the sweep's only contact with the class is the
+// 30-day image-retention pass over its CLOSED rows.
+const SCREENSHOT_ESCALATION_ACTION = "screenshot_escalation";
+const SCREENSHOT_RETENTION_MS = 30 * 24 * 3600 * 1000;
+const SCREENSHOT_BUCKET = "support-screenshots";
 const BUMP_MIN_POSTS_AHEAD = 5;
 const BUMP_MIN_AGE_MS = 30 * 60 * 1000;
 const UNDO_WINDOW_MS = 7 * 24 * 3600 * 1000;
@@ -2086,6 +2109,16 @@ async function executeRepair(
       return json({ ok: true, message: "Stuck post cleared — queue the car fresh once its video can be made." });
     }
 
+    case "screenshot_escalation": {
+      // Escalation-only (spec §5): the fix happens outside
+      // the app; there is no applier and no tap should ever
+      // "fix" one. Unreachable through the handler (which
+      // refuses the class first) and through auto-apply (which
+      // skips it) — the case exists so no path can ever fall
+      // through to a queue write.
+      return json({ ok: false, message: "That case is with Luna — she handles it outside the app and writes the result back here." }, 200);
+    }
+
     case "post_failure_cluster": {
       // Escalation-only: there is no data repair for a cluster and
       // no user tap should ever "fix" one. The card is an alert.
@@ -2725,6 +2758,12 @@ async function autoApplyForUser(
     "retry_failed_delete",
   ];
   const candidates = (open ?? []).filter((p: any) => {
+    // Explicit guard (spec §5, guard 2 of 2): screenshot
+    // escalations NEVER auto-apply. The select above already
+    // restricts to AUTO_APPLY_ACTIONS (guard 1), which excludes
+    // the class by construction; this skip stays even if a
+    // future change widens that select.
+    if (p.action === SCREENSHOT_ESCALATION_ACTION) return false;
     if (p.evidence?.escalated) return false;
     if (p.status === "ready") return true;
     if (DB_FACT_AUTO_ACTIONS.includes(p.action)) return true;
@@ -2899,6 +2938,253 @@ async function undoRepair(svc: any, userId: string, prop: any) {
 }
 
 // ---------------------------------------------------------------------
+// Ask Luna screenshot escalations (2026-12-31). support-chat calls
+// { action: "file_escalation" } on the caller's own JWT after its
+// vision pass; this function owns the write, like every other write
+// in the repairs pipeline. The packet's identity block is assembled
+// HERE, from the verified JWT user and this account's settings row
+// read with the service client — never from the request body, which
+// carries only diagnosis material (facts, diagnosis, image paths,
+// dedupe hints). A packet whose identity block cannot be completed
+// is refused with code "identity_incomplete" and NOTHING is
+// written; support-chat then falls back to the plain support
+// ticket it already filed (spec §4, hard rule).
+// ---------------------------------------------------------------------
+
+function escalationSlug(v: unknown): string {
+  return String(v ?? "").toLowerCase().replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^_+|_+$/g, "").slice(0, 40);
+}
+
+async function factsHash(facts: unknown): Promise<string> {
+  const text = JSON.stringify(facts ?? {});
+  const buf = await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function fileEscalation(svc: any, user: any, body: any) {
+  const userId = user.id as string;
+
+  // --- Identity block: authenticated session + settings ONLY -----
+  const email = typeof user.email === "string" ? user.email.trim() : "";
+  const { data: settings } = await svc.from("user_settings")
+    .select("dealership_name").eq("user_id", userId).maybeSingle();
+  let label = typeof settings?.dealership_name === "string"
+    ? settings.dealership_name.trim() : "";
+  if (!label) {
+    const meta = (user.user_metadata ?? {}) as any;
+    label = (typeof meta.name === "string" ? meta.name : "").trim();
+  }
+  if (!email || !label) {
+    console.log("luna-repairs file_escalation identity_incomplete",
+      JSON.stringify({
+        user_id: userId, has_email: !!email, has_label: !!label,
+      }));
+    return json({
+      ok: false, code: "identity_incomplete",
+      error: "The escalation packet could not be completed for this account.",
+    }, 200);
+  }
+
+  // --- Diagnosis material (model output, capped) ------------------
+  const summaryIn = typeof body?.diagnosis_summary === "string"
+    ? body.diagnosis_summary.trim().slice(0, 600) : "";
+  const diagnosis = typeof body?.diagnosis === "string"
+    ? body.diagnosis.trim().slice(0, 4000) : "";
+  if (!summaryIn || !diagnosis) {
+    return json({
+      ok: false, code: "bad_packet",
+      error: "The escalation packet is missing its diagnosis.",
+    }, 200);
+  }
+  const extractedFacts =
+    (body?.extracted_facts && typeof body.extracted_facts === "object")
+      ? body.extracted_facts : {};
+  const accountFacts =
+    (body?.account_facts && typeof body.account_facts === "object")
+      ? body.account_facts : {};
+
+  // Image paths: this user's own prefix in the private bucket only.
+  const rawPaths = Array.isArray(body?.image_paths) ? body.image_paths : [];
+  const imagePaths: string[] = [];
+  for (const p of rawPaths) {
+    if (typeof p !== "string") continue;
+    if (!p.startsWith(userId + "/")) continue;
+    if (p.includes("..")) continue;
+    if (!/\.(png|jpe?g|webp)$/i.test(p)) continue;
+    if (p.length > 300) continue;
+    if (!imagePaths.includes(p)) imagePaths.push(p);
+    if (imagePaths.length >= 3) break;
+  }
+
+  const ticketId = typeof body?.support_ticket_id === "string" &&
+    /^[0-9a-f-]{36}$/i.test(body.support_ticket_id)
+    ? body.support_ticket_id : null;
+
+  // Dedupe hints are verified against the caller's own rows before
+  // they key anything: a queue_row_id or VIN that is not this
+  // user's is dropped, never trusted.
+  let queueRowId: string | null = null;
+  let queueVin: string | null = null;
+  if (typeof body?.queue_row_id === "string" &&
+      /^[0-9a-f-]{36}$/i.test(body.queue_row_id)) {
+    const { data: q } = await svc.from("auto_posting_queue")
+      .select("id, vin").eq("id", body.queue_row_id)
+      .eq("user_id", userId).maybeSingle();
+    if (q) {
+      queueRowId = q.id;
+      queueVin = typeof q.vin === "string" ? q.vin : null;
+    }
+  }
+  let vin: string | null = null;
+  if (typeof body?.vin === "string" && body.vin.trim()) {
+    const v = body.vin.trim().slice(0, 32);
+    const { data: inv } = await svc.from("scraped_inventory")
+      .select("vin").eq("user_id", userId).eq("vin", v).maybeSingle();
+    if (inv) vin = v;
+  }
+  if (!vin) vin = queueVin;
+
+  // Dedupe identity (spec §4): the queue row when the case ties to
+  // one; else VIN + diagnosis class; else a hash of the extracted
+  // facts. Keyed to the item, never to the case status.
+  const diagnosisClass = escalationSlug(body?.diagnosis_class) ||
+    "screenshot_case";
+  let dedupeKey: string;
+  if (queueRowId) dedupeKey = "queue:" + queueRowId;
+  else if (vin) dedupeKey = "vin:" + vin + ":" + diagnosisClass;
+  else dedupeKey = "facts:" + (await factsHash(extractedFacts));
+
+  // A second screenshot of the same open problem updates the same
+  // case (fresh image references + a note), never a duplicate.
+  const { data: openRows } = await svc.from("luna_repairs")
+    .select("*").eq("user_id", userId)
+    .eq("action", SCREENSHOT_ESCALATION_ACTION)
+    .in("status", ["proposed", "needs_verify", "ready"])
+    .order("created_at", { ascending: true }).limit(50);
+  const existing = (openRows ?? []).find(
+    (r: any) => r?.evidence?.dedupe_key === dedupeKey);
+  if (existing) {
+    const ev = { ...(existing.evidence ?? {}) };
+    ev.image_paths = [...new Set([
+      ...(Array.isArray(ev.image_paths) ? ev.image_paths : []),
+      ...imagePaths,
+    ])].slice(0, 12);
+    const updates = Array.isArray(ev.updates) ? ev.updates : [];
+    updates.push({ at: new Date().toISOString(), summary: summaryIn });
+    ev.updates = updates.slice(-10);
+    await svc.from("luna_repairs").update({
+      evidence: ev, updated_at: new Date().toISOString(),
+    }).eq("id", existing.id);
+    return json({ ok: true, case_id: existing.id, deduped: true });
+  }
+
+  // A case that closed and genuinely recurs opens a NEW case that
+  // links back to the closed one (spec §4).
+  const { data: closedRows } = await svc.from("luna_repairs")
+    .select("id, evidence").eq("user_id", userId)
+    .eq("action", SCREENSHOT_ESCALATION_ACTION)
+    .in("status", ["applied", "dismissed", "expired", "failed", "undone"])
+    .order("updated_at", { ascending: false }).limit(50);
+  const prior = (closedRows ?? []).find(
+    (r: any) => r?.evidence?.dedupe_key === dedupeKey);
+
+  // The packet. The identity block is the FIRST field, by design.
+  const packet: any = {
+    identity: { user_id: userId, email, label },
+    source: "ask_luna_screenshot",
+    dedupe_key: dedupeKey,
+    diagnosis_class: diagnosisClass,
+    image_paths: imagePaths,
+    support_ticket_id: ticketId,
+    extracted_facts: extractedFacts,
+    diagnosis,
+    account_facts: accountFacts,
+    filed_at: new Date().toISOString(),
+  };
+  if (prior) packet.links_prior_case = prior.id;
+
+  const { data: inserted, error } = await svc.from("luna_repairs")
+    .insert({
+      user_id: userId,
+      action: SCREENSHOT_ESCALATION_ACTION,
+      vin,
+      queue_row_id: queueRowId,
+      lane: "ask",
+      actor: "ask_luna",
+      status: "proposed",
+      summary: summaryIn,
+      evidence: packet,
+    })
+    .select("id").single();
+  if (error) {
+    if ((error as any).code === "23505") {
+      // Lost a race with the open-proposal dedupe index: the case
+      // exists — report it as the dedupe it is.
+      const { data: raced } = await svc.from("luna_repairs")
+        .select("id").eq("user_id", userId)
+        .eq("action", SCREENSHOT_ESCALATION_ACTION)
+        .eq("queue_row_id", queueRowId)
+        .in("status", ["proposed", "needs_verify", "ready"])
+        .limit(1);
+      if (raced && raced.length) {
+        return json({ ok: true, case_id: raced[0].id, deduped: true });
+      }
+    }
+    console.error("luna-repairs file_escalation insert", error);
+    return json({
+      ok: false, code: "insert_failed",
+      error: "The escalation could not be filed.",
+    }, 200);
+  }
+  return json({ ok: true, case_id: inserted.id });
+}
+
+// ---------------------------------------------------------------------
+// Screenshot retention (approved default, 2026-12-31): images on
+// screenshot cases closed more than 30 days ago are deleted from
+// the private bucket by the nightly sweep. The extracted facts and
+// the diagnosis stay on the case record; the row is marked so the
+// pass never reprocesses it. Open cases are never touched.
+// ---------------------------------------------------------------------
+async function screenshotRetentionPass(svc: any): Promise<number> {
+  const cutoff = new Date(Date.now() - SCREENSHOT_RETENTION_MS)
+    .toISOString();
+  const { data: rows } = await svc.from("luna_repairs")
+    .select("id, evidence")
+    .eq("action", SCREENSHOT_ESCALATION_ACTION)
+    .in("status", ["applied", "dismissed", "expired", "failed", "undone"])
+    .lt("updated_at", cutoff)
+    .limit(200);
+  let deleted = 0;
+  for (const r of rows ?? []) {
+    const ev = (r.evidence && typeof r.evidence === "object")
+      ? r.evidence : {};
+    if (ev.images_deleted === true) continue;
+    const paths = (Array.isArray(ev.image_paths) ? ev.image_paths : [])
+      .filter((p: unknown) => typeof p === "string") as string[];
+    if (paths.length) {
+      const { error } = await svc.storage
+        .from(SCREENSHOT_BUCKET).remove(paths);
+      if (error) {
+        console.error("luna-repairs screenshot retention", error);
+        continue;
+      }
+      deleted += paths.length;
+    }
+    await svc.from("luna_repairs").update({
+      evidence: {
+        ...ev,
+        images_deleted: true,
+        images_deleted_at: new Date().toISOString(),
+      },
+    }).eq("id", r.id);
+  }
+  return deleted;
+}
+// ---------------------------------------------------------------------
 // Main handler
 // ---------------------------------------------------------------------
 
@@ -2935,9 +3221,15 @@ Deno.serve(async (req: Request) => {
       autoApplied += await autoApplyForUser(svc, u.user_id, config);
       autoRetried += await autoRetryForUser(svc, u.user_id, config);
     }
+    // Ask Luna screenshot retention (approved default,
+    // 2026-12-31): images on screenshot cases closed more than
+    // 30 days ago are deleted from the private bucket; the
+    // extracted facts and the diagnosis stay on the record.
+    const screenshotImagesDeleted = await screenshotRetentionPass(svc);
     return json({
       ok: true, users: (users ?? []).length,
       proposals_created: proposals, auto_applied: autoApplied, auto_retried: autoRetried,
+      screenshot_images_deleted: screenshotImagesDeleted,
     });
   }
 
@@ -2952,20 +3244,40 @@ Deno.serve(async (req: Request) => {
     return reportSweepFindings(svc, userId, body);
   }
 
+  // Ask Luna screenshot escalation (2026-12-31): support-chat's
+  // vision pass files its case here, on the caller's own JWT;
+  // the packet's identity block is assembled inside
+  // fileEscalation from the verified session, never from the
+  // request body.
+  if (action === "file_escalation") {
+    return fileEscalation(svc, user, body);
+  }
+
   if (action === "evaluate" || action === "list") {
     if (action === "evaluate") {
       await consumeVerdicts(svc, userId);
       await runDetection(svc, userId);
     }
-    const [{ data: open }, { data: activity }] = await Promise.all([
-      svc.from("luna_repairs").select("*").eq("user_id", userId)
-        .in("status", ["proposed", "needs_verify", "ready"])
-        .order("created_at", { ascending: true }).limit(50),
-      svc.from("luna_repairs").select("*").eq("user_id", userId)
-        .in("status", ["applied", "undone", "failed", "expired"])
-        .order("updated_at", { ascending: false }).limit(20),
-    ]);
-    return json({ ok: true, proposals: open ?? [], activity: activity ?? [] });
+    const [{ data: open }, { data: activity }, { data: shotCases }] =
+      await Promise.all([
+        svc.from("luna_repairs").select("*").eq("user_id", userId)
+          .in("status", ["proposed", "needs_verify", "ready"])
+          .order("created_at", { ascending: true }).limit(50),
+        svc.from("luna_repairs").select("*").eq("user_id", userId)
+          .in("status", ["applied", "undone", "failed", "expired"])
+          .order("updated_at", { ascending: false }).limit(20),
+        // The caller's screenshot cases, every status: the app
+        // renders them as status cards read straight off the
+        // row (spec §6 phase 1) — Sent to Luna / Fixed /
+        // Waiting on a decision / Closed.
+        svc.from("luna_repairs").select("*").eq("user_id", userId)
+          .eq("action", SCREENSHOT_ESCALATION_ACTION)
+          .order("created_at", { ascending: false }).limit(5),
+      ]);
+    return json({
+      ok: true, proposals: open ?? [], activity: activity ?? [],
+      screenshot_cases: shotCases ?? [],
+    });
   }
 
   if (action === "execute" || action === "dismiss" || action === "undo") {
@@ -2974,6 +3286,14 @@ Deno.serve(async (req: Request) => {
     const { data: prop } = await svc.from("luna_repairs")
       .select("*").eq("id", repairId).eq("user_id", userId).maybeSingle();
     if (!prop) return json({ error: "not found" }, 404);
+
+    // Screenshot escalations are never user-actionable: there
+    // is no in-app fix to apply, no card to dismiss away, and
+    // nothing to undo — the case closes only when Luna writes
+    // the outcome back onto the row (spec §5/§6).
+    if (prop.action === SCREENSHOT_ESCALATION_ACTION) {
+      return json({ ok: false, message: "That case is with Luna — it closes when she reports back, and its status shows on the case card." }, 200);
+    }
 
     if (action === "dismiss") {
       if (!["proposed", "needs_verify", "ready"].includes(prop.status)) {

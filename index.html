@@ -5724,7 +5724,13 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <div id="lunaRepairsSection" class="hidden space-y-2"></div>
       <!-- [LUNA-REPAIRS-342-MARKUP-END] -->
     <div id="lunaSupportMessages" class="flex-1 overflow-y-auto space-y-3 pr-1 min-h-[220px]"></div>
+    <div id="lunaSupportAttachRow" class="hidden flex-wrap gap-2"></div>
     <div class="flex items-end gap-2">
+      <button id="lunaSupportAttachBtn" type="button" title="Attach a screenshot"
+        class="hidden shrink-0 w-9 h-9 rounded-xl border border-slate-300 text-slate-500 hover:text-blue-600 hover:border-blue-300 flex items-center justify-center cursor-pointer">
+        <i class="fa-solid fa-paperclip"></i>
+      </button>
+      <input type="file" id="lunaSupportFileInput" accept="image/*" multiple class="hidden">
       <textarea id="lunaSupportInput" rows="2" maxlength="2000" placeholder="Ask about anything in AutoLaunch…"
         onkeydown="if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendLunaSupport(); }"
         class="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 resize-none"></textarea>
@@ -10853,6 +10859,7 @@ function lunaSupportHideThinking() {
 
 function openLunaSupport() {
   openModal("lunaSupportModal");
+  lunaSupportCheckCaps();
   lunaAssistantLoad();
   if (!lunaSupportHistory.length) {
     lunaSupportHistory.push({ role: "assistant", body: LUNA_SUPPORT_GREETING });
@@ -10915,9 +10922,19 @@ async function sendLunaSupport() {
   const input = document.getElementById("lunaSupportInput");
   const btn = document.getElementById("lunaSupportSendBtn");
   const text = ((input && input.value) || "").trim();
-  if (!text || lunaSupportBusy) return;
-  lunaSupportHistory.push({ role: "user", body: text });
-  lunaSupportRender("user", text);
+  // Screenshots (Phase 1, 2026-12-31): a message may be ONLY
+  // screenshots. The history entry carries a plain-text
+  // marker so the transcript stays readable; the images
+  // themselves ride as storage paths on the invoke below.
+  const staged = lunaSupportPilot ? lunaSupportStaged.slice() : [];
+  if ((!text && !staged.length) || lunaSupportBusy) return;
+  const bodyText = text || "[screenshot attached]";
+  lunaSupportHistory.push({ role: "user", body: bodyText });
+  if (staged.length) {
+    lunaSupportRenderUser(bodyText, staged.map((s) => s.url));
+  } else {
+    lunaSupportRender("user", text);
+  }
   input.value = "";
   // [LUNA-INVPLACE-350] A cleanly-parsed inventory question
   // typed here is answered locally under Your Personal
@@ -10928,7 +10945,7 @@ async function sendLunaSupport() {
   // mentions a car keeps going to the support chat untouched.
   const lunaIqIntent = (typeof lunaAssistantParseCommand === "function")
     ? lunaAssistantParseCommand(text, new Date()) : null;
-  if (lunaIqIntent && lunaIqIntent.kind === "inv_query" &&
+  if (!staged.length && lunaIqIntent && lunaIqIntent.kind === "inv_query" &&
       !(lunaIqIntent.unknown && lunaIqIntent.unknown.length)) {
     lunaAssistantRunInvQuery(lunaIqIntent);
     const lunaIqPointer = "Pulled that up under Your Personal Assistant \u2014 it\u2019s in the box on the left.";
@@ -10939,11 +10956,27 @@ async function sendLunaSupport() {
   lunaSupportBusy = true;
   if (btn) { btn.disabled = true; btn.classList.add("opacity-60"); }
   lunaSupportShowThinking();
+  // Upload the screenshots first; the function receives only
+  // their storage paths. A failed upload keeps the files
+  // staged and the message unsent — one more tap retries.
+  let shotPaths = [];
+  if (staged.length) {
+    try {
+      shotPaths = await lunaSupportUploadStaged();
+      lunaSupportClearStaged();
+    } catch (e) {
+      lunaSupportHideThinking();
+      lunaSupportRender("assistant", "I couldn't upload your screenshot just now — nothing was sent. Your files are still attached below; tap Send to try again.");
+      lunaSupportBusy = false;
+      if (btn) { btn.disabled = false; btn.classList.remove("opacity-60"); }
+      return;
+    }
+  }
   const lunaCtrl = new AbortController();
   const lunaKiller = setTimeout(() => lunaCtrl.abort(), LUNA_SUPPORT_TIMEOUT_MS);
   try {
     const { data, error } = await supabaseClient.functions.invoke("support-chat", {
-      body: { action: "chat", messages: lunaSupportHistory },
+      body: { action: "chat", messages: lunaSupportHistory, ...(shotPaths.length ? { images: shotPaths } : {}) },
       signal: lunaCtrl.signal,
     });
     lunaSupportHideThinking();
@@ -10991,6 +11024,194 @@ async function sendLunaSupportTicket() {
   }
 }
 
+
+// ---- Ask Luna screenshots (Phase 1, 2026-12-31) ----------------------
+// [ASKLUNA-SHOTS-401-JS-BEGIN]
+// A pilot account can attach up to 3 screenshots to a support
+// message: pick, paste, or drag. Files are downscaled by the app's
+// existing downscaleVehiclePhoto (1600px long-edge cap), staged as
+// chips under the chat, and uploaded to the private
+// support-screenshots bucket under the user's own prefix when the
+// message is sent; support-chat receives only the storage paths.
+// The attach button appears only when the function reports this
+// account is in the pilot (capabilities check when the box opens).
+const LUNA_SUPPORT_SHOT_BUCKET = "support-screenshots";
+const LUNA_SUPPORT_SHOT_MAX = 3;
+let lunaSupportStaged = [];   // {blob, ext, contentType, url}
+let lunaSupportPilot = false;
+let lunaSupportCapsBusy = false;
+
+async function lunaSupportCheckCaps() {
+  if (lunaSupportCapsBusy || lunaSupportPilot) return;
+  lunaSupportCapsBusy = true;
+  try {
+    const { data, error } = await supabaseClient.functions.invoke("support-chat", {
+      body: { action: "capabilities" },
+    });
+    if (!error && data && data.screenshot_pilot) {
+      lunaSupportPilot = true;
+      const btn = document.getElementById("lunaSupportAttachBtn");
+      if (btn) btn.classList.remove("hidden");
+    }
+  } catch (e) { /* fail-silent: no button, chat unchanged */ }
+  lunaSupportCapsBusy = false;
+}
+
+function lunaSupportRenderStaged() {
+  const row = document.getElementById("lunaSupportAttachRow");
+  if (!row) return;
+  row.innerHTML = "";
+  if (!lunaSupportStaged.length) {
+    row.classList.add("hidden");
+    row.classList.remove("flex");
+    return;
+  }
+  row.classList.remove("hidden");
+  row.classList.add("flex");
+  lunaSupportStaged.forEach(function (s, i) {
+    const chip = document.createElement("div");
+    chip.className = "relative w-14 h-14 rounded-lg overflow-hidden border border-slate-300";
+    const img = document.createElement("img");
+    img.src = s.url;
+    img.className = "w-full h-full object-cover";
+    img.alt = "";
+    chip.appendChild(img);
+    const x = document.createElement("button");
+    x.type = "button";
+    x.title = "Remove this screenshot";
+    x.className = "absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-slate-900/70 hover:bg-slate-900 text-white text-[10px] flex items-center justify-center cursor-pointer";
+    x.innerHTML = '<i class="fa-solid fa-xmark"></i>';
+    x.onclick = function () { lunaSupportUnstage(i); };
+    chip.appendChild(x);
+    row.appendChild(chip);
+  });
+}
+
+function lunaSupportUnstage(i) {
+  const s = lunaSupportStaged[i];
+  if (s) { try { URL.revokeObjectURL(s.url); } catch (e) {} }
+  lunaSupportStaged.splice(i, 1);
+  lunaSupportRenderStaged();
+}
+
+async function lunaSupportStageFiles(fileList) {
+  const files = Array.prototype.slice.call(fileList || []);
+  for (const file of files) {
+    if (lunaSupportStaged.length >= LUNA_SUPPORT_SHOT_MAX) {
+      lunaSupportRender("assistant", "I can take up to " + LUNA_SUPPORT_SHOT_MAX + " screenshots with one message — the rest are already attached below.");
+      break;
+    }
+    if (!/^image\//i.test(file.type || "") && !/\.(png|jpe?g|webp|heic|heif)$/i.test(file.name || "")) {
+      lunaSupportRender("assistant", "That file is not a picture I can use — screenshots need to be PNG, JPEG, or WebP.");
+      continue;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      lunaSupportRender("assistant", "That screenshot is over 10 MB — try a smaller one.");
+      continue;
+    }
+    const shot = await downscaleVehiclePhoto(file);
+    lunaSupportStaged.push({
+      blob: shot.blob, ext: shot.ext, contentType: shot.contentType,
+      url: URL.createObjectURL(shot.blob),
+    });
+  }
+  lunaSupportRenderStaged();
+}
+
+// Uploads the staged screenshots under the user's own prefix and
+// returns their storage paths (the function gets paths, never
+// bytes). Throws on the first failed upload; the staged files
+// stay staged so a retry is one more tap on Send.
+async function lunaSupportUploadStaged() {
+  const batch = Date.now() + "-" + Math.floor(Math.random() * 1e6);
+  const paths = [];
+  for (let i = 0; i < lunaSupportStaged.length; i++) {
+    const s = lunaSupportStaged[i];
+    const path = currentUser.id + "/" + batch + "/" + (i + 1) + "." + s.ext;
+    const { error } = await withTimeout(
+      supabaseClient.storage.from(LUNA_SUPPORT_SHOT_BUCKET)
+        .upload(path, s.blob, { upsert: false, contentType: s.contentType }),
+      45000,
+      "Upload timed out"
+    );
+    if (error) throw error;
+    paths.push(path);
+  }
+  return paths;
+}
+
+function lunaSupportClearStaged() {
+  for (const s of lunaSupportStaged) {
+    try { URL.revokeObjectURL(s.url); } catch (e) {}
+  }
+  lunaSupportStaged = [];
+  lunaSupportRenderStaged();
+}
+
+// Renders a user bubble with screenshot thumbnails (the staged
+// object URLs, this session only — chat history stays text).
+function lunaSupportRenderUser(text, urls) {
+  const box = document.getElementById("lunaSupportMessages");
+  if (!box) return;
+  const row = document.createElement("div");
+  row.className = "flex justify-end";
+  const bubble = document.createElement("div");
+  bubble.className = "max-w-[85%] rounded-2xl rounded-br-md bg-blue-600 text-white px-3.5 py-2 text-xs leading-relaxed whitespace-pre-wrap";
+  if (urls && urls.length) {
+    const strip = document.createElement("div");
+    strip.className = "flex gap-1.5 mb-1.5";
+    for (const u of urls) {
+      const img = document.createElement("img");
+      img.src = u;
+      img.className = "w-14 h-14 object-cover rounded-lg border border-white/40";
+      img.alt = "";
+      strip.appendChild(img);
+    }
+    bubble.appendChild(strip);
+  }
+  const span = document.createElement("span");
+  span.textContent = text;
+  bubble.appendChild(span);
+  row.appendChild(bubble);
+  box.appendChild(row);
+  box.scrollTop = box.scrollHeight;
+}
+
+(function lunaSupportAttachWire() {
+  const btn = document.getElementById("lunaSupportAttachBtn");
+  const input = document.getElementById("lunaSupportFileInput");
+  const ta = document.getElementById("lunaSupportInput");
+  const box = document.getElementById("lunaSupportBox");
+  if (btn && input) {
+    btn.addEventListener("click", () => input.click());
+    input.addEventListener("change", () => {
+      const files = input.files;
+      input.value = "";
+      lunaSupportStageFiles(files);
+    });
+  }
+  if (ta) {
+    ta.addEventListener("paste", (ev) => {
+      if (!lunaSupportPilot) return;
+      const items = (ev.clipboardData && ev.clipboardData.files) || [];
+      if (items && items.length) lunaSupportStageFiles(items);
+    });
+  }
+  if (box) {
+    box.addEventListener("dragover", (ev) => {
+      if (lunaSupportPilot) ev.preventDefault();
+    });
+    box.addEventListener("drop", (ev) => {
+      if (!lunaSupportPilot) return;
+      ev.preventDefault();
+      if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+        lunaSupportStageFiles(ev.dataTransfer.files);
+      }
+    });
+  }
+})();
+// [ASKLUNA-SHOTS-401-JS-END]
+
 // ---- Luna Repairs (Phase 1, 2026-11-17) ------------------------------
 // [LUNA-REPAIRS-342-JS-BEGIN]
 // Detection + one-tap fixes for the user's OWN bookkeeping, served by
@@ -11002,6 +11223,7 @@ async function sendLunaSupportTicket() {
 let lunaRepairsBusy = false;
 let lunaRepairsOpen = [];
 let lunaRepairsActivity = [];
+let lunaScreenshotCases = [];
 // [LUNA-PANEL-346] Recent Luna activity renders as a collapsible
 // drop-down, collapsed by default (Matt, 2026-11-18). The flag lives
 // outside the render so a reload after an Undo doesn't slam it shut
@@ -11073,6 +11295,62 @@ function lunaSweepPlain390(p) {
 }
 // [SWEEP-390-APP-END]
 
+
+// [ASKLUNA-SHOTS-401-CARDS-BEGIN] Screenshot cases (Phase 1,
+// 2026-12-31): a case the user escalated from this chat with a
+// screenshot renders as a STATUS card — no Fix it, no Not now.
+// Ask Luna never acts on these; outside Luna does the fixing and
+// writes the outcome back onto the row, and this card reads it:
+// status applied -> Fixed (evidence.resolution), dismissed ->
+// Closed with the reason, evidence.decision_needed -> Waiting on
+// a decision, otherwise Sent to Luna.
+function lunaRepairsIsShotCase(p) {
+  return !!p && p.action === "screenshot_escalation";
+}
+
+function lunaScreenshotStatusLine(c) {
+  const ev = (c && c.evidence) || {};
+  if (c.status === "applied") {
+    return "Fixed" + (typeof ev.resolution === "string" && ev.resolution
+      ? " — " + ev.resolution : "") + ".";
+  }
+  if (c.status === "dismissed") {
+    const why = (typeof ev.resolution === "string" && ev.resolution) ||
+      (typeof ev.close_reason === "string" && ev.close_reason) || "";
+    return "Closed" + (why ? " — " + why : "") + ".";
+  }
+  if (c.status === "expired" || c.status === "failed" || c.status === "undone") {
+    return "Closed.";
+  }
+  if (typeof ev.decision_needed === "string" && ev.decision_needed) {
+    return "Waiting on a decision before the fix can go ahead.";
+  }
+  return "Sent to Luna — she'll take it from here.";
+}
+
+function lunaScreenshotCard(c) {
+  const card = document.createElement("div");
+  card.setAttribute("data-repair-card", "1");
+  card.setAttribute("data-shot-case", "1");
+  card.className = "rounded-xl border border-indigo-300 bg-indigo-50 px-3.5 py-2.5 space-y-2";
+  const h = document.createElement("p");
+  h.className = "text-[11px] font-bold text-indigo-700 uppercase tracking-wide";
+  h.textContent = "Screenshot case";
+  card.appendChild(h);
+  const t = document.createElement("p");
+  t.className = "text-xs text-slate-800 leading-relaxed";
+  t.setAttribute("data-repair-summary", "1");
+  t.textContent = c.summary || "You sent Luna a screenshot case.";
+  card.appendChild(t);
+  const s = document.createElement("p");
+  s.className = "text-[11px] font-semibold text-slate-500";
+  s.setAttribute("data-shot-status", "1");
+  s.textContent = lunaScreenshotStatusLine(c);
+  card.appendChild(s);
+  return card;
+}
+// [ASKLUNA-SHOTS-401-CARDS-END]
+
 function lunaClusterPlain(p) {
   const ev = (p && p.evidence) || {};
   const n = Number(ev.count) || 0;
@@ -11092,11 +11370,12 @@ function lunaRepairsRender() {
   const sec = document.getElementById("lunaRepairsSection");
   if (!sec) return;
   sec.innerHTML = "";
-  if (!lunaRepairsOpen.length && !lunaRepairsActivity.length) {
+  if (!lunaRepairsOpen.length && !lunaRepairsActivity.length && !lunaScreenshotCases.length) {
     sec.classList.add("hidden");
     return;
   }
   sec.classList.remove("hidden");
+  for (const c of lunaScreenshotCases) sec.appendChild(lunaScreenshotCard(c));
   if (lunaRepairsOpen.some(function (p) { return !lunaRepairsIsCluster(p) && !lunaRepairsIsSweep390(p); })) {
     const h = document.createElement("p");
     h.className = "text-[11px] font-bold text-slate-500 uppercase tracking-wide";
@@ -11296,8 +11575,15 @@ function lunaRepairsRender() {
 async function lunaRepairsLoad() {
   const data = await lunaRepairsInvoke({ action: "evaluate" });
   if (!data || !data.ok) return;
-  lunaRepairsOpen = data.proposals || [];
-  lunaRepairsActivity = data.activity || [];
+  // Screenshot cases render as status cards, never as Fix
+  // cards or activity rows (Phase 1, 2026-12-31): filter
+  // them out of both lists even if an older function build
+  // returned them there.
+  lunaRepairsOpen = (data.proposals || []).filter((p) => !lunaRepairsIsShotCase(p));
+  lunaRepairsActivity = (data.activity || []).filter((p) => !lunaRepairsIsShotCase(p));
+  lunaScreenshotCases = Array.isArray(data.screenshot_cases)
+    ? data.screenshot_cases
+    : (data.proposals || []).filter((p) => lunaRepairsIsShotCase(p));
   lunaRepairsRender();
 }
 
