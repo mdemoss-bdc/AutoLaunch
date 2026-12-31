@@ -22,7 +22,7 @@
 //   dealership              Dealership seats (Phase 2, 2026-10-26;
 //                           prepaid terms added 2026-10-27): body
 //                           { plan: "dealership", dealership_id,
-//                           flavor: "post"|"group", seats: 1..50,
+//                           flavor: "post"|"group", seats: 1..50 (group min 3),
 //                           term_years?: 0|1|2|3 }. term_years 0 or
 //                           absent = the monthly seat subscription
 //                           below. term_years 1/2/3 = a ONE-TIME
@@ -38,13 +38,11 @@
 //                           admin member of that dealership (verified
 //                           against dealership_account_members with
 //                           the service role). Quantity = seats on
-//                           the flavor's VOLUME-tiered price (every
-//                           seat billed at the bracket rate for the
-//                           total count — Post 1-24 $75 /
-//                           25+ $69; Group 1-9 $99 / 10-24 $95 /
-//                           25+ $89 — the server enforces the 1..50
-//                           range, so the open tier never serves
-//                           51+). The Stripe customer belongs to the
+//                           the flavor's VOLUME-tiered price (flat
+//                           per-seat rate at every count since
+//                           2026-12-31: Post $75, Group $100 — the
+//                           server enforces the 1..50 range, so the
+//                           open tier never serves 51+). The Stripe customer belongs to the
 //                           DEALERSHIP (created with the admin's
 //                           email, stored on the dealership row) —
 //                           the webhook routes these subscriptions
@@ -293,15 +291,19 @@ const DEALER_FLAVOR_PRICE_ENV: Record<string, string> = {
 const DEALER_MAX_SEATS = 50;
 
 // Canonical dealership seat pricing (Phase 2 numbers, Matthew
-// 2026-10-26; Post 1-9 amended $79 -> $75 on 2026-10-27 — solo
-// parity, Matthew): EVERY seat bills at the bracket rate for the total
-// seat count. This table is the server-side source of truth for the
-// prepaid-term totals below — it mirrors the app's
-// DEALER_PRICE_TIERS and the volume tiers on the Stripe prices.
+// 2026-10-26; flattened 2026-12-31, Matthew: Post $75 and Group
+// $100 per seat at every seat count, no volume brackets): EVERY
+// seat bills at the flavor's flat rate. This table is the
+// server-side source of truth for the prepaid-term totals below —
+// it mirrors the app's DEALER_PRICE_TIERS and the volume tiers on
+// the Stripe prices. Group dealership purchases require at least
+// DEALER_GROUP_MIN_SEATS seats (enforced in the dealership branch
+// below); Post keeps a 1-seat minimum.
 const DEALER_SEAT_BRACKETS: Record<string, Array<[number, number]>> = {
-  post: [[9, 75], [24, 75], [50, 69]],
-  group: [[9, 99], [24, 95], [50, 89]],
+  post: [[50, 75]],
+  group: [[50, 100]],
 };
+const DEALER_GROUP_MIN_SEATS = 3;
 // The solo multi-year ladder (Matthew, 2026-10-26), applied to
 // dealership terms unchanged: 1yr 5% off, 2yr 10%, 3yr 15%.
 const DEALER_TERM_DISCOUNT_PCT: Record<number, number> = {
@@ -323,7 +325,7 @@ function dealerSeatRateDollars(flavor: string, seats: number): number {
 // monthlyDollars × 12 × years × (100 − pct) is already the cent
 // amount (dollars × 100 × (100 − pct)/100), and every factor is an
 // integer, so the result is always exact — e.g. 10 Group seats for
-// 1 year: $950 × 12 × 95 = 1,083,000¢ = $10,830.00.
+// 1 year: $1,000 × 12 × 95 = 1,140,000¢ = $11,400.00.
 function dealerTermTotalCents(
   flavor: string,
   seats: number,
@@ -529,7 +531,7 @@ Deno.serve(async (req) => {
   // Dealership seats (Phase 2). Everything about this purchase
   // hangs off the DEALERSHIP, not the buyer's personal billing:
   // admin membership is verified server-side, the seat count is
-  // range-checked (1..50), the Stripe customer is the dealership's
+  // range-checked (1..50; Group min 3), the Stripe customer is the dealership's
   // own (created on first purchase with the admin's email), and
   // the session/subscription metadata carries kind "dealership" +
   // dealership_id + flavor for the webhook.
@@ -548,6 +550,9 @@ Deno.serve(async (req) => {
     }
     if (!Number.isInteger(seats) || seats < 1 || seats > DEALER_MAX_SEATS) {
       return json({ ok: false, error: "invalid_seats" }, 400);
+    }
+    if (flavor === "group" && seats < DEALER_GROUP_MIN_SEATS) {
+      return json({ ok: false, error: "group_min_seats" }, 400);
     }
     if (![0, 1, 2, 3].includes(termYears)) {
       return json({ ok: false, error: "invalid_term" }, 400);

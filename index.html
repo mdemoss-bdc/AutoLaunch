@@ -1131,12 +1131,11 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
         <p class="hidden lg:block text-[13px] text-slate-600 leading-relaxed">You pay per salesperson who posts cars. The account that manages your store is free.</p>
         <p class="lg:hidden text-[13px] text-slate-600 leading-relaxed">You pay per salesperson who posts cars. The account that manages your store is free.</p>
         <div class="space-y-2 mt-4">
-          <p class="font-extrabold text-slate-900 text-sm">Self Post — <span class="text-blue-600">from $75/seat/mo</span></p>
-          <p class="font-extrabold text-slate-900 text-sm">Group — <span class="text-blue-600">from $99/seat/mo</span></p>
+          <p class="font-extrabold text-slate-900 text-sm">Self Post — <span class="text-blue-600">$75/seat/mo</span></p>
+          <p class="font-extrabold text-slate-900 text-sm">Group — <span class="text-blue-600">$100/seat/mo</span></p>
         </div>
         <div class="text-[13px] text-slate-600 leading-relaxed mt-3 space-y-1">
-          <p>10+ seats: $75 / $95 a seat</p>
-          <p>25+ seats: $69 / $89 a seat</p>
+          <p>Group plans start at 3 seats ($300/mo).</p>
           <p>Yearly prepaid saves 5–15%.</p>
         </div>
         <p class="text-xs font-bold text-slate-500 mt-auto pt-5">Dealership trial: start free for 4 days, with 2 seats to try.</p>
@@ -6530,21 +6529,20 @@ const SYNC_COOLDOWN_HOURS = { trial: 24, post: 18, automate: 12, group: 6, free:
 // freezes (see the free branches of computeAccessState).
 
 // Dealership seat pricing (Phase 2, Matthew's locked numbers
-// 2026-10-26): a dealership picks a flavor (Post or Group) and a
-// seat count from 1 to 50; EVERY seat is billed at the bracket rate
-// for the total count (Stripe volume tiers — the same math the
-// tiered Stripe prices compute). Brackets: 1-9 seats at the top
-// rate, 10-24 in the middle, 25-50 at the floor (Post's top and
-// middle brackets are both $75 since 2026-10-27 — the 1-9 rate
-// dropped $79 -> $75 for solo parity, Matthew). At 50 seats the
-// discount against the flat top rate is $300/mo on Post
-// ($3,450/mo) and $500/mo on Group ($4,450/mo). There is deliberately
-// NO bracket past 50: the seat picker stops there. One edit here
-// reprices the Dealership page; the Stripe prices must match.
+// 2026-10-26; flattened 2026-12-31, Matthew): a dealership picks
+// a flavor (Post or Group) and a seat count up to 50; EVERY seat
+// is billed at the flavor's flat rate (Post $75, Group $100 —
+// the same math the Stripe prices compute). Group purchases
+// require at least 3 seats (DEALER_MIN_SEATS; billing-checkout
+// enforces the same floor server-side). There is deliberately
+// NO seat count past 50: the seat picker stops there. One edit
+// here reprices the Dealership page; the Stripe prices must match.
 const DEALER_PRICE_TIERS = {
-  post:  [{ upTo: 9, perSeat: 75 }, { upTo: 24, perSeat: 75 }, { upTo: 50, perSeat: 69 }],
-  group: [{ upTo: 9, perSeat: 99 }, { upTo: 24, perSeat: 95 }, { upTo: 50, perSeat: 89 }]
+  post:  [{ upTo: 50, perSeat: 75 }],
+  group: [{ upTo: 50, perSeat: 100 }]
 };
+const DEALER_MIN_SEATS = { post: 1, group: 3 };
+function dealerMinSeats(flavor) { return DEALER_MIN_SEATS[flavor] || 1; }
 const DEALER_MAX_SEATS = 50;
 const DEALER_TRIAL_SEATS = 2;
 
@@ -10089,6 +10087,13 @@ function renderDealerBuyPanel(title, sub) {
 
 function dealerSetFlavor(flavor) {
   dealerBuy.flavor = flavor === "post" ? "post" : "group";
+  const minSeats = dealerMinSeats(dealerBuy.flavor);
+  const seatInput = document.getElementById("dealerSeatsInput");
+  if (seatInput) seatInput.min = minSeats;
+  if (dealerBuy.seats < minSeats) {
+    dealerBuy.seats = minSeats;
+    if (seatInput) seatInput.value = dealerBuy.seats;
+  }
   renderDealerBuyMath();
 }
 
@@ -10096,12 +10101,12 @@ function dealerSeatsChanged() {
   const input = document.getElementById("dealerSeatsInput");
   let n = input ? parseInt(input.value, 10) : dealerBuy.seats;
   if (!isFinite(n)) n = dealerBuy.seats;
-  dealerBuy.seats = Math.min(DEALER_MAX_SEATS, Math.max(1, n));
+  dealerBuy.seats = Math.min(DEALER_MAX_SEATS, Math.max(dealerMinSeats(dealerBuy.flavor), n));
   renderDealerBuyMath();
 }
 
 function dealerStepSeats(delta) {
-  dealerBuy.seats = Math.min(DEALER_MAX_SEATS, Math.max(1, dealerBuy.seats + delta));
+  dealerBuy.seats = Math.min(DEALER_MAX_SEATS, Math.max(dealerMinSeats(dealerBuy.flavor), dealerBuy.seats + delta));
   const input = document.getElementById("dealerSeatsInput");
   if (input) input.value = dealerBuy.seats;
   renderDealerBuyMath();
@@ -10158,7 +10163,7 @@ function renderDealerBuyMath() {
   const blurb = document.getElementById("dealerFlavorBlurb");
   if (blurb) blurb.innerText = flavor === "post"
     ? "Self Post: manual posting core — 10 queued posts a day per seat, inventory sync every 18 hours."
-    : "Group: the full kit — automation, Luca, channels, no plan cap on queued posts, inventory sync every 6 hours.";
+    : "Group: the full kit — automation, Luca, channels, no plan cap on queued posts, inventory sync every 6 hours. 3-seat minimum.";
   const payMethodsEl = document.getElementById("dealerPayMethods");
   if (payMethodsEl) payMethodsEl.innerHTML = paymentOptionsHtml();
   const bp = document.getElementById("dealerFlavorPost");
