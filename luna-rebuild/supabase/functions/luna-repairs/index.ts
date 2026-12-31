@@ -268,6 +268,15 @@ const IG_SOLD_ERROR_COOLDOWN_MS = 24 * 3600 * 1000;
 // Luna's own wedged proposals: a verify row that vanished, or a
 // target that vanished, is provable after a day of no movement.
 const UNSTICK_MIN_AGE_MS = 24 * 3600 * 1000;
+// Unstick re-mint cap (2026-12-31): the open-proposal dedupe
+// index forgets a card the moment it is dismissed or applied,
+// so a wedged target whose condition cannot change earned a
+// fresh identical card on every evaluation \u2014 hundreds of
+// cards cleared by hand in one day on the owner's account
+// while the underlying rows never moved. A target gets at
+// most one unstick card per window, whatever happened to the
+// last one; inside the window, the answer already given stands.
+const UNSTICK_REMINT_WINDOW_MS = 7 * 24 * 3600 * 1000;
 // correct_stale_stamp: the $500 price gate (Matthew, 2026-11-18)
 // bounds the class — sub-$500 divergence is intentional drift
 // behaviour, never a defect — and the stamp must be settled
@@ -762,6 +771,13 @@ function igReleaseSummary(label: string): string {
 }
 
 async function runDetection(svc: any, userId: string): Promise<number> {
+  // Orphaned-verify self-heal first: a needs_verify proposal
+  // whose verify job vanished is repaired (or closed and
+  // escalated) before any detector looks, so the unstick
+  // detector below never sees a healable wedge, and the
+  // enqueue pass at the end of this run re-issues healed
+  // checks in the same pass.
+  await healOrphanedVerifies(svc, userId);
   const { failed, pending, helperVersion } = await loadUserRows(svc, userId);
   let created = 0;
   const now = Date.now();
@@ -1302,6 +1318,7 @@ async function runDetection(svc: any, userId: string): Promise<number> {
         const { data: vrow } = await svc.from("auto_posting_queue")
           .select("id").eq("id", target.verify_queue_id).maybeSingle();
         if (vrow) continue;
+        if (await unstickMintedRecently(svc, userId, target.id, now)) continue;
         const ok = await insertProposal(svc, {
           user_id: userId,
           action: "unstick_verify_proposal",
@@ -1328,6 +1345,7 @@ async function runDetection(svc: any, userId: string): Promise<number> {
         const { data: trow } = await svc.from(table)
           .select("id").eq("id", target.queue_row_id).maybeSingle();
         if (trow) continue;
+        if (await unstickMintedRecently(svc, userId, target.id, now)) continue;
         const ok = await insertProposal(svc, {
           user_id: userId,
           action: "unstick_verify_proposal",
@@ -1840,6 +1858,97 @@ async function consumeVerdicts(svc: any, userId: string): Promise<void> {
     // The verify row is Luna's own bookkeeping; remove it once read.
     await svc.from("auto_posting_queue").delete().eq("id", vrow.id);
   }
+}
+
+// ---------------------------------------------------------------------
+// Orphaned-verify self-heal (2026-12-31). A needs_verify proposal
+// resolves ONLY when consumeVerdicts reads its verify job in a
+// terminal state \u2014 but a verify job can leave the queue without
+// ever reaching one (the scraper's exit-cancel deletes pending
+// verify rows by VIN, and queue housekeeping can do the same).
+// The proposal then points at a row that no longer exists: the
+// enqueue pass below skips it (pointer non-null), consumeVerdicts
+// can never see it, and the only way out used to be a human
+// tapping Fix on an unstick card \u2014 so the card WAS the repair,
+// and dismissing it re-minted it on every evaluation (the
+// 2026-12-31 backlog: 49 of 50 needs_verify rows on the owner's
+// account held pointers to deleted verify rows, some for weeks).
+// The heal does automatically what executeUnstick's orphan
+// branch does by hand, with the same accounting: first vanish,
+// count it and null the pointer, so the enqueue pass at the end
+// of this same run re-issues the check; second vanish, close
+// the proposal expired and escalate the pattern for agent-Luna
+// (spec \u00a711) instead of asking anyone again. A verify row that
+// still EXISTS is never touched here, in any state: pending and
+// processing rows are the helper's, terminal rows belong to
+// consumeVerdicts (which runs before detection on every
+// evaluate and sweep), and escalated proposals are parked for
+// agent-Luna by design.
+// ---------------------------------------------------------------------
+
+async function healOrphanedVerifies(svc: any, userId: string): Promise<void> {
+  const { data: waiting } = await svc.from("luna_repairs")
+    .select("*")
+    .eq("user_id", userId).eq("status", "needs_verify")
+    .not("verify_queue_id", "is", null)
+    .limit(100);
+  const rows = (waiting ?? []) as any[];
+  if (!rows.length) return;
+  const ids = rows.map((r: any) => r.verify_queue_id).filter(Boolean);
+  const { data: live } = await svc.from("auto_posting_queue")
+    .select("id").in("id", ids);
+  const liveIds = new Set((live ?? []).map((r: any) => r.id));
+  for (const prop of rows) {
+    if (!prop.verify_queue_id || liveIds.has(prop.verify_queue_id)) continue;
+    if (prop.evidence?.escalated) continue;
+    // A verdict already in evidence means consumeVerdicts judged
+    // this row; never second-guess a verdict.
+    if (prop.evidence?.verdict) continue;
+    const orphans = (Number(prop.evidence?.verify_orphans) || 0) + 1;
+    if (orphans >= 2) {
+      // Mirror executeUnstick's escalation in shape and words:
+      // the check itself is dropping rows, so the proposal
+      // closes and the pattern goes to agent-Luna.
+      await svc.from("luna_repairs").update({
+        status: "expired",
+        verify_queue_id: null,
+        evidence: {
+          ...prop.evidence,
+          verify_orphans: orphans,
+          escalated: {
+            at: new Date().toISOString(),
+            reason: "the verify job vanished twice in a row \u2014 the check that proves fixes is itself dropping rows",
+            failure: null,
+            reported: false,
+          },
+        },
+        summary: "Luna's live check disappeared twice in a row, so she closed this card and flagged the pattern \u2014 the checking tool itself needs a look. Nothing about the car was changed.",
+        updated_at: new Date().toISOString(),
+      }).eq("id", prop.id);
+    } else {
+      await svc.from("luna_repairs").update({
+        verify_queue_id: null,
+        evidence: { ...prop.evidence, verify_orphans: orphans },
+        updated_at: new Date().toISOString(),
+      }).eq("id", prop.id);
+    }
+  }
+}
+
+// Unstick re-mint cap: has an unstick card for this target been
+// minted inside the window, in ANY status? The open-proposal
+// dedupe index cannot answer this \u2014 it forgets dismissed and
+// applied cards \u2014 so the detector asks the table directly.
+async function unstickMintedRecently(
+  svc: any, userId: string, targetId: string, now: number,
+): Promise<boolean> {
+  const { data } = await svc.from("luna_repairs")
+    .select("id")
+    .eq("user_id", userId).eq("action", "unstick_verify_proposal")
+    .eq("queue_row_id", targetId)
+    .gt("created_at", new Date(now - UNSTICK_REMINT_WINDOW_MS).toISOString())
+    .limit(1);
+  return !!(data && data.length);
 }
 
 // ---------------------------------------------------------------------
