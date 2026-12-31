@@ -11324,6 +11324,17 @@ let lunaScreenshotCases = [];
 // on the user mid-task.
 let lunaRepairsActivityOpen = false;
 
+// [CLEARALL-402] Clear all state (2026-12-31): the server
+// count of the user's clearable proposals (status
+// "proposed", screenshot cases never counted) drives the
+// header control and the confirm's number — the loaded
+// proposal list is capped, so the count cannot come from
+// it. The confirm flag lives outside the render, like the
+// activity drop-down's, so a re-render never slams the
+// confirm shut mid-decision.
+let lunaRepairsProposedCount = 0;
+let lunaRepairsClearConfirm = false;
+
 async function lunaRepairsInvoke(body) {
   try {
     const { data, error } = await supabaseClient.functions.invoke("luna-repairs", { body });
@@ -11469,6 +11480,55 @@ function lunaRepairsRender() {
     return;
   }
   sec.classList.remove("hidden");
+  // [CLEARALL-402] Clear all header control: shown only
+  // while the user has clearable proposals. The first tap
+  // swaps in an inline confirm naming the count (the
+  // panel's own style, never a browser alert); the
+  // confirm's Clear all calls the function's dismiss_all.
+  if (lunaRepairsProposedCount > 0) {
+    const crow = document.createElement("div");
+    crow.className = "flex items-center gap-2";
+    const clbl = document.createElement("span");
+    clbl.className = "flex-1 text-[11px] font-bold text-slate-500 uppercase tracking-wide";
+    clbl.textContent = "Suggestions waiting";
+    crow.appendChild(clbl);
+    if (!lunaRepairsClearConfirm) {
+      const cbtn = document.createElement("button");
+      cbtn.type = "button";
+      cbtn.className = "px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold cursor-pointer";
+      cbtn.textContent = "Clear all";
+      cbtn.setAttribute("data-luna-clear-all", "1");
+      crow.appendChild(cbtn);
+    }
+    sec.appendChild(crow);
+    if (lunaRepairsClearConfirm) {
+      const cbox = document.createElement("div");
+      cbox.className = "rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 space-y-2";
+      const cq = document.createElement("p");
+      cq.className = "text-xs text-slate-800 leading-relaxed";
+      cq.textContent = "Clear all " + lunaRepairsProposedCount + (lunaRepairsProposedCount === 1 ? " suggestion" : " suggestions") + "? Luna will stop suggesting these fixes.";
+      cbox.appendChild(cq);
+      const cbrow = document.createElement("div");
+      cbrow.className = "flex items-center gap-2";
+      const csp = document.createElement("span");
+      csp.className = "flex-1";
+      cbrow.appendChild(csp);
+      const keep = document.createElement("button");
+      keep.type = "button";
+      keep.className = "px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer";
+      keep.textContent = "Keep them";
+      keep.setAttribute("data-luna-clear-cancel", "1");
+      cbrow.appendChild(keep);
+      const go = document.createElement("button");
+      go.type = "button";
+      go.className = "px-3.5 py-1.5 rounded-xl btn-gradient text-white text-xs font-bold cursor-pointer shadow-sm";
+      go.textContent = "Clear all";
+      go.setAttribute("data-luna-clear-confirm", "1");
+      cbrow.appendChild(go);
+      cbox.appendChild(cbrow);
+      sec.appendChild(cbox);
+    }
+  }
   for (const c of lunaScreenshotCases) sec.appendChild(lunaScreenshotCard(c));
   if (lunaRepairsOpen.some(function (p) { return !lunaRepairsIsCluster(p) && !lunaRepairsIsSweep390(p); })) {
     const h = document.createElement("p");
@@ -11673,6 +11733,16 @@ async function lunaRepairsLoad() {
   // cards or activity rows (Phase 1, 2026-12-31): filter
   // them out of both lists even if an older function build
   // returned them there.
+  // [CLEARALL-402] The Clear all count comes from the
+  // function (the proposal list itself is capped at 50
+  // rows). An older function build without the field falls
+  // back to counting the loaded proposals, which
+  // undercounts a big stack but never overstates it. A
+  // fresh load also closes any open clear-all confirm.
+  lunaRepairsProposedCount = typeof data.proposed_count === "number"
+    ? data.proposed_count
+    : (data.proposals || []).filter((p) => !lunaRepairsIsShotCase(p) && p.status === "proposed").length;
+  lunaRepairsClearConfirm = false;
   lunaRepairsOpen = (data.proposals || []).filter((p) => !lunaRepairsIsShotCase(p));
   lunaRepairsActivity = (data.activity || []).filter((p) => !lunaRepairsIsShotCase(p));
   lunaScreenshotCases = Array.isArray(data.screenshot_cases)
@@ -11697,6 +11767,26 @@ async function lunaRepairsAct(action, id, btn) {
   }
 }
 
+// [CLEARALL-402] Bulk clear: one invoke dismisses every
+// proposed row server-side; the panel then reloads into
+// whatever state the fresh lists give it.
+async function lunaRepairsClearAll(btn) {
+  if (lunaRepairsBusy) return;
+  lunaRepairsBusy = true;
+  if (btn) { btn.disabled = true; btn.classList.add("opacity-60"); }
+  try {
+    const data = await lunaRepairsInvoke({ action: "dismiss_all" });
+    if (data && data.message) showTikTokToast(data.message);
+    else if (!data) showTikTokToast("That didn\u2019t go through \u2014 try again in a moment.");
+  } catch (e) {
+    showTikTokToast("That didn\u2019t go through \u2014 try again in a moment.");
+  } finally {
+    lunaRepairsBusy = false;
+    lunaRepairsClearConfirm = false;
+    lunaRepairsLoad();
+  }
+}
+
 (function lunaRepairsWire() {
   const sec = document.getElementById("lunaRepairsSection");
   if (!sec) return;
@@ -11709,6 +11799,16 @@ async function lunaRepairsAct(action, id, btn) {
       lunaRepairsRender();
       return;
     }
+    // [CLEARALL-402] Clear all flow: the header button arms
+    // the inline confirm, Keep them disarms it, and the
+    // confirm's Clear all runs the bulk dismiss. None of
+    // these are repair actions.
+    const cAll = ev.target && ev.target.closest ? ev.target.closest("[data-luna-clear-all]") : null;
+    if (cAll) { lunaRepairsClearConfirm = true; lunaRepairsRender(); return; }
+    const cCancel = ev.target && ev.target.closest ? ev.target.closest("[data-luna-clear-cancel]") : null;
+    if (cCancel) { lunaRepairsClearConfirm = false; lunaRepairsRender(); return; }
+    const cGo = ev.target && ev.target.closest ? ev.target.closest("[data-luna-clear-confirm]") : null;
+    if (cGo) { lunaRepairsClearAll(cGo); return; }
     const btn = ev.target && ev.target.closest ? ev.target.closest("[data-repair-action]") : null;
     if (!btn) return;
     lunaRepairsAct(btn.getAttribute("data-repair-action"), btn.getAttribute("data-repair-id"), btn);

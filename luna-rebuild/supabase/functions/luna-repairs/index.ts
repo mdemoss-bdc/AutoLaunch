@@ -17,6 +17,14 @@
 //   { action: "execute", repair_id }  → re-check preconditions against
 //                                       live rows, then apply the fix.
 //   { action: "dismiss", repair_id }  → user said "not now".
+  //   { action: "dismiss_all" }        → user cleared the whole
+  //                                       suggestion stack at once
+  //                                       (panel Clear all, 2026-
+  //                                       12-31): every proposed
+  //                                       row of the caller's
+  //                                       flips to dismissed in
+  //                                       one update; the count
+  //                                       cleared comes back.
 //   { action: "undo", repair_id }    → restore before_state (7 days).
 //   { action: "sweep", secret }      → detection for ALL accounts
 //                                       (daily sweep, §12), plus the
@@ -3185,6 +3193,60 @@ async function screenshotRetentionPass(svc: any): Promise<number> {
   return deleted;
 }
 // ---------------------------------------------------------------------
+// Clear all (2026-12-31, Matthew's direction after a 242-card
+// stack): the panel's bulk dismiss. ONE update flips every
+// 'proposed' row of the CALLER's to 'dismissed' — the user id
+// comes from the verified session, never the request body.
+// Screenshot-escalation cases are excluded for exactly the
+// reason the single-row dispatch refuses them: a case closes
+// only when Luna writes the outcome back onto the row, never
+// by a user-side dismiss, so bulk behavior matches per-card
+// behavior. No other status is touched — 'needs_verify' and
+// 'ready' rows are mid-verification or verified-ready and are
+// still dismissed one card at a time, as before. Pending
+// verify jobs belonging to the flipped rows are retired in
+// the same pass, mirroring the single-row dismiss, so they
+// never linger in the helper's claim window.
+// ---------------------------------------------------------------------
+async function dismissAllRepairs(svc: any, userId: string) {
+  const { data: rows, error } = await svc.from("luna_repairs")
+    .update({ status: "dismissed", updated_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .eq("status", "proposed")
+    .neq("action", SCREENSHOT_ESCALATION_ACTION)
+    .select("id, verify_queue_id");
+  if (error) {
+    console.error("luna-repairs dismiss_all", error);
+    return json({ ok: false, message: "That didn't go through — try again in a moment." }, 200);
+  }
+  const cleared = rows ?? [];
+  const verifyIds = [...new Set(cleared
+    .map((r: any) => r.verify_queue_id).filter(Boolean))];
+  if (verifyIds.length) {
+    await svc.from("auto_posting_queue").delete()
+      .in("id", verifyIds).eq("status", "pending");
+  }
+  return json({
+    ok: true, cleared: cleared.length,
+    message: cleared.length
+      ? `Cleared ${cleared.length} ${cleared.length === 1 ? "suggestion" : "suggestions"}.`
+      : "No suggestions to clear.",
+  });
+}
+
+// The count the panel's Clear all confirm names: the caller's
+// proposed rows, screenshot cases excluded (they are cases,
+// not suggestions, and Clear all never touches them). The set
+// matches dismissAllRepairs' flip set exactly.
+async function countClearableProposals(svc: any, userId: string): Promise<number> {
+  const { count } = await svc.from("luna_repairs")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("status", "proposed")
+    .neq("action", SCREENSHOT_ESCALATION_ACTION);
+  return typeof count === "number" ? count : 0;
+}
+// ---------------------------------------------------------------------
 // Main handler
 // ---------------------------------------------------------------------
 
@@ -3258,7 +3320,7 @@ Deno.serve(async (req: Request) => {
       await consumeVerdicts(svc, userId);
       await runDetection(svc, userId);
     }
-    const [{ data: open }, { data: activity }, { data: shotCases }] =
+    const [{ data: open }, { data: activity }, { data: shotCases }, clearableCount] =
       await Promise.all([
         svc.from("luna_repairs").select("*").eq("user_id", userId)
           .in("status", ["proposed", "needs_verify", "ready"])
@@ -3273,11 +3335,25 @@ Deno.serve(async (req: Request) => {
         svc.from("luna_repairs").select("*").eq("user_id", userId)
           .eq("action", SCREENSHOT_ESCALATION_ACTION)
           .order("created_at", { ascending: false }).limit(5),
+        // [CLEARALL-402] The Clear all count: the caller's
+        // clearable proposals (proposed, screenshot cases
+        // excluded). The proposals list above is capped at
+        // 50 rows, so a big stack's true count comes from
+        // this count, never from the loaded list.
+        countClearableProposals(svc, userId),
       ]);
     return json({
       ok: true, proposals: open ?? [], activity: activity ?? [],
       screenshot_cases: shotCases ?? [],
+      proposed_count: clearableCount,
     });
+  }
+
+  // Clear all (2026-12-31): bulk-dismiss the caller's whole
+  // suggestion stack in one server-side action. No repair_id:
+  // the set is the caller's own proposed rows, nothing else.
+  if (action === "dismiss_all") {
+    return dismissAllRepairs(svc, userId);
   }
 
   if (action === "execute" || action === "dismiss" || action === "undo") {
