@@ -13,7 +13,16 @@
 //
 // Actions: list_applications, list_reps, list_contracts,
 // set_application_status, create_contract, delete_test_record,
-// payout_calc, reveal.
+// payout_calc, reveal, contract_confirm_link,
+// set_contract_confirmation.
+//
+// CANDIDATE (rep-confirm-build): adds the dealer-confirmation owner
+// actions. contract_confirm_link returns one contract's confirmation
+// URL for the Owner tab's copy/resend buttons (the token is a
+// capability, so it is fetched per contract, never listed).
+// set_contract_confirmation is the owner override: the database
+// function requires a note and records who, when, and the note on
+// the contract row.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -83,6 +92,17 @@ Deno.serve(async (req) => {
         p_dealer_registered_at: b["dealer_registered_at"],
         p_is_test: b["is_test"] === true,
         p_contract_ts: null,
+      });
+    case "contract_confirm_link":
+      return call("rep_owner_contract_confirm_token", {
+        p_contract_id: b["id"],
+      });
+    case "set_contract_confirmation":
+      return call("rep_owner_set_confirmation", {
+        p_contract_id: b["id"],
+        p_decision: b["decision"],
+        p_note: b["note"],
+        p_owner_id: userData.user.id,
       });
     case "delete_test_record":
       return call("rep_delete_test_record", { p_kind: b["kind"], p_id: b["id"] });

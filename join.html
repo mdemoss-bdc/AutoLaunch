@@ -17,6 +17,10 @@
   ol { padding-left:20px; }
   .note { font-size:13px; color:var(--muted); line-height:1.55; }
   code { background:#f1f5f9; border-radius:6px; padding:2px 6px; font-size:13px; }
+  .confirmBox { background:#f8fafc; border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-top:20px; }
+  .confirmBox label { display:flex; gap:10px; align-items:flex-start; font-size:15px; line-height:1.55; color:#334155; cursor:pointer; }
+  .confirmBox input { margin-top:3px; width:18px; height:18px; }
+  .cta { display:inline-block; margin-top:18px; background:var(--navy); color:#fff; font-weight:800; font-size:15px; padding:13px 22px; border-radius:12px; text-decoration:none; }
 </style>
 </head>
 <body>
@@ -30,15 +34,52 @@
     <ol>
       <li>You create your AutoLaunch account the normal way. Registration carries this rep's code with it: <code id="repToken">(reading link…)</code></li>
       <li>The moment registration completes, AutoLaunch's system creates a contract record naming that rep for your store, stamped with the server time. Because the contract and the registration happen together, the contract is always dated the day you register, which is what the program's credit rule requires.</li>
+      <li>The contract then waits for your confirmation. A rep is credited only when the dealership itself confirms the rep is theirs. You can confirm right here on this page (the checkbox below), or later from the confirmation link we send you. A contract nobody confirms within 7 days expires and gives no credit.</li>
       <li>You get the contract for your files, with a QR code beside the date. Scan it any time to check the record against our system.</li>
       <li>The rep is paid their share of the net revenue from your account for as long as you keep paying without a break longer than 30 days. That comes out of AutoLaunch's side. It never changes your price.</li>
     </ol>
+    <div class="confirmBox" id="confirmBox" style="display:none;">
+      <label>
+        <input type="checkbox" id="repConfirmBox">
+        <span id="repConfirmText">I confirm this is the sales rep who signed my dealership up for AutoLaunch. Checking this box confirms it during registration, so no separate confirmation step is needed later.</span>
+      </label>
+    </div>
+    <a class="cta" id="registerCta" href="https://autolaunch.org/">Create your account</a>
     <p class="note">Keep your rep code handy when you create your account. AutoLaunch matches your registration to this code and creates the contract record from it, stamped with the registration time and checked against the credit rule. If a code is missing or the rep is not approved and active, the account is created with no contract and no credit.</p>
   </div>
 </main>
 <script>
+  // Ship step: point this at the production Supabase REST endpoint.
+  // rep_signup_rep_name returns only the rep's name for a valid,
+  // active signup token, and nothing otherwise.
+  const REP_NAME_RPC = "https://api.autolaunch.org/rest/v1/rpc/rep_signup_rep_name";
+  const SUPABASE_ANON_KEY = "sb_publishable_hkEU-TniEPk-ShSxBZQ-kQ_zGrDUC8w";
+
   const t = new URLSearchParams(location.search).get("rep");
   document.getElementById("repToken").textContent = t ? t : "(no rep code in this link)";
+  const cta = document.getElementById("registerCta");
+  const box = document.getElementById("confirmBox");
+  const check = document.getElementById("repConfirmBox");
+  function syncCta() {
+    if (!t) { cta.href = "https://autolaunch.org/"; return; }
+    cta.href = "https://autolaunch.org/?rep=" + encodeURIComponent(t) + (check.checked ? "&repok=1" : "");
+  }
+  check.addEventListener("change", syncCta);
+  syncCta();
+  if (t) {
+    fetch(REP_NAME_RPC, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "apikey": SUPABASE_ANON_KEY,
+                 "Authorization": "Bearer " + SUPABASE_ANON_KEY },
+      body: JSON.stringify({ p_signup_token: t })
+    }).then(r => r.ok ? r.json() : null).then(name => {
+      if (name) {
+        document.getElementById("repConfirmText").textContent =
+          "I confirm " + name + " is the sales rep who signed my dealership up for AutoLaunch. Checking this box confirms it during registration, so no separate confirmation step is needed later.";
+        box.style.display = "block";
+      }
+    }).catch(() => {});
+  }
 </script>
 </body>
 </html>

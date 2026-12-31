@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Confirm Your AutoLaunch Sales Rep</title>
+<style>
+  :root { --navy:#0a1f44; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --bg:#f8fafc; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--navy); color:#fff; padding:34px 20px 28px; text-align:center; }
+  header h1 { margin:0 0 8px; font-size:26px; }
+  header p { margin:0 auto; max-width:560px; color:#cbd5e1; font-size:15px; line-height:1.5; }
+  main { max-width:640px; margin:0 auto; padding:28px 20px 60px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:26px; }
+  dl { margin:0; }
+  dt { font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin-top:18px; }
+  dt:first-child { margin-top:0; }
+  dd { margin:4px 0 0; font-size:17px; font-weight:600; }
+  .badge { display:inline-block; border-radius:999px; padding:5px 14px; font-size:13px; font-weight:800; }
+  .badge.pending { background:#fef3c7; color:#92400e; }
+  .badge.confirmed { background:#dcfce7; color:#166534; }
+  .badge.closed { background:#fee2e2; color:#991b1b; }
+  .note { font-size:13px; color:var(--muted); line-height:1.55; margin-top:22px; }
+  .err { color:#b91c1c; font-weight:600; }
+  .actions { display:flex; flex-wrap:wrap; gap:10px; margin-top:24px; }
+  button { border:0; border-radius:12px; padding:12px 18px; font-size:14px; font-weight:800; cursor:pointer; }
+  .yes { background:#166534; color:#fff; }
+  .no { background:#f1f5f9; color:#334155; }
+  button:disabled { opacity:.55; cursor:default; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Confirm Your Sales Rep</h1>
+  <p>AutoLaunch pays a sales rep only when the dealership itself confirms who signed them up. That confirmation is what this page is for.</p>
+</header>
+<main>
+  <div class="card" id="confirmCard">
+    <p id="confirmState">Checking the contract…</p>
+    <dl id="confirmFacts" style="display:none;">
+      <dt>Sales representative</dt><dd id="cRep"></dd>
+      <dt>Dealership</dt><dd id="cDealer"></dd>
+      <dt>Contract date</dt><dd id="cDate"></dd>
+      <dt>Status</dt><dd><span class="badge" id="cStatus"></span></dd>
+    </dl>
+    <div class="actions" id="confirmActions" style="display:none;">
+      <button type="button" class="yes" id="btnConfirm">Yes, this is our rep</button>
+      <button type="button" class="no" id="btnDecline">No, this is not our rep</button>
+    </div>
+    <p class="note" id="confirmNote">Confirming tells AutoLaunch to credit this rep for your account. It never changes your price. If this is not the rep who signed you up, choose No and no credit is given for this contract. This page shows contract facts only. It never shows tax IDs, bank details, or any other private information.</p>
+  </div>
+</main>
+<script>
+// Ship step: point these at the production Supabase REST endpoint.
+// Both RPCs are safe to call from a public page: the confirmation
+// token is the capability, the preview returns only the facts shown
+// on this page, and the decision function only acts on a contract
+// that is still awaiting confirmation.
+const REP_CONFIRM_PREVIEW_RPC = "https://api.autolaunch.org/rest/v1/rpc/rep_confirm_preview";
+const REP_CONFIRM_RPC = "https://api.autolaunch.org/rest/v1/rpc/rep_confirm_contract";
+const SUPABASE_ANON_KEY = "sb_publishable_hkEU-TniEPk-ShSxBZQ-kQ_zGrDUC8w";
+
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+function fmtET(iso) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York",
+    year: "numeric", month: "numeric", day: "numeric" }).formatToParts(new Date(iso));
+  const g = k => Number(parts.find(p => p.type === k).value);
+  return MONTHS[g("month") - 1] + " " + g("day") + ", " + g("year");
+}
+
+const state = document.getElementById("confirmState");
+const facts = document.getElementById("confirmFacts");
+const actions = document.getElementById("confirmActions");
+const token = new URLSearchParams(location.search).get("t");
+
+async function rpc(url, body) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "apikey": SUPABASE_ANON_KEY,
+               "Authorization": "Bearer " + SUPABASE_ANON_KEY },
+    body: JSON.stringify(body)
+  });
+  if (!res.ok) throw new Error("request failed: " + res.status);
+  return res.json();
+}
+
+function showStatus(status, expiresAt) {
+  const st = document.getElementById("cStatus");
+  if (status === "pending_confirmation") {
+    st.textContent = "Awaiting your confirmation";
+    st.className = "badge pending";
+    state.textContent = "Is this the sales rep who signed your dealership up for AutoLaunch? This request expires on " + fmtET(expiresAt) + ".";
+    actions.style.display = "flex";
+  } else if (status === "confirmed") {
+    st.textContent = "Confirmed";
+    st.className = "badge confirmed";
+    state.textContent = "This rep is confirmed for this dealership. Thank you.";
+  } else if (status === "declined") {
+    st.textContent = "Declined";
+    st.className = "badge closed";
+    state.textContent = "This contract was declined. No credit is given for it.";
+  } else {
+    st.textContent = "Expired";
+    st.className = "badge closed";
+    state.textContent = "This confirmation request has expired, so this contract gives no credit. If your rep is still working with you, ask them or AutoLaunch to send a fresh contract.";
+  }
+}
+
+async function decide(decision) {
+  const yes = document.getElementById("btnConfirm");
+  const no = document.getElementById("btnDecline");
+  yes.disabled = true; no.disabled = true;
+  try {
+    const rows = await rpc(REP_CONFIRM_RPC, { p_token: token, p_decision: decision });
+    const status = rows && rows[0] ? rows[0].confirmation_status : decision;
+    actions.style.display = "none";
+    showStatus(status, null);
+  } catch (e) {
+    state.textContent = "That did not go through just now. Please try again in a moment.";
+    state.className = "err";
+    yes.disabled = false; no.disabled = false;
+  }
+}
+
+(async () => {
+  if (!token) { state.textContent = "No confirmation token was given. Use the link AutoLaunch sent you."; state.className = "err"; return; }
+  try {
+    const rows = await rpc(REP_CONFIRM_PREVIEW_RPC, { p_token: token });
+    if (!rows || !rows.length) { state.textContent = "No contract matches that link. It may have been replaced by a newer one."; state.className = "err"; return; }
+    const r = rows[0];
+    document.getElementById("cRep").textContent = r.rep_name;
+    document.getElementById("cDealer").textContent = r.dealer_name;
+    document.getElementById("cDate").textContent = fmtET(r.contract_created_at);
+    facts.style.display = "block";
+    showStatus(r.confirmation_status, r.confirm_expires_at);
+    document.getElementById("btnConfirm").addEventListener("click", () => decide("confirmed"));
+    document.getElementById("btnDecline").addEventListener("click", () => decide("declined"));
+  } catch (e) {
+    state.textContent = "This page could not load just now. Please try again in a moment.";
+    state.className = "err";
+  }
+})();
+</script>
+</body>
+</html>
