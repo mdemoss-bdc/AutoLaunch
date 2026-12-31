@@ -4883,6 +4883,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           <div class="mt-6 pt-5 border-t border-slate-200">
             <div class="flex items-center justify-between gap-3 mb-3">
               <h4 class="font-bold text-sm text-slate-800">Support tickets</h4>
+              <button type="button" id="ownerTicketsViewToggle" onclick="ownerTicketsToggleDismissed()" class="text-xs font-bold text-slate-500 hover:text-slate-700 cursor-pointer">Show dismissed</button>
             </div>
             <p id="ownerTicketsCounts" class="text-xs font-medium mb-3 hidden"></p>
             <div id="ownerTicketsList" class="space-y-2">
@@ -7059,6 +7060,13 @@ async function loadOwnerSuggestions() {
 // owner-grant function (tickets_list) each time the Owner tab
 // opens, exactly like the suggestions inbox above.
 const OWNER_TICKET_UNVIEWED_STATUS = "open";
+const OWNER_TICKET_DISMISSED_STATUS = "dismissed";
+
+// Dismissed-tickets view state (2026-12-31): the panel defaults
+// to active tickets (owner-grant filter 'active' = everything
+// except dismissed); the header toggle flips to the dismissed
+// list, where each card can be undismissed back to 'open'.
+let ownerTicketsShowDismissed = false;
 
 function toggleOwnerTicketMsg(id) {
   const shortEl = document.getElementById("ownerTicketShort-" + id);
@@ -7076,7 +7084,7 @@ async function loadOwnerTickets() {
   const countsEl = document.getElementById("ownerTicketsCounts");
   if (!listEl || !isOwnerGrantUser()) return;
   listEl.innerHTML = '<p class="text-xs text-slate-400">Loading\u2026</p>';
-  const res = await ownerGrantInvoke({ action: "tickets_list", filter: "all" });
+  const res = await ownerGrantInvoke({ action: "tickets_list", filter: ownerTicketsShowDismissed ? "dismissed" : "active" });
   if (!res.ok) {
     listEl.innerHTML = '<p class="text-xs text-slate-400">Couldn\'t load tickets.</p>';
     if (countsEl) countsEl.classList.add("hidden");
@@ -7089,13 +7097,13 @@ async function loadOwnerTickets() {
   const defectUnviewed = unviewed.filter(function (t) { return !!t.suspected_defect; });
   if (countsEl) {
     countsEl.classList.remove("hidden");
-    countsEl.innerHTML = escapeHtml(unviewed.length + (unviewed.length === 1 ? " unviewed ticket" : " unviewed tickets")) +
+    countsEl.innerHTML = escapeHtml(ownerTicketsShowDismissed ? rows.length + (rows.length === 1 ? " dismissed ticket" : " dismissed tickets") : unviewed.length + (unviewed.length === 1 ? " unviewed ticket" : " unviewed tickets")) +
       (defectUnviewed.length
         ? ' \u00b7 <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">\u26a0 ' + defectUnviewed.length + " defect-suspected</span>"
         : "");
   }
   if (!rows.length) {
-    listEl.innerHTML = '<p class="text-xs text-slate-400">Nothing here.</p>';
+    listEl.innerHTML = '<p class="text-xs text-slate-400">' + (ownerTicketsShowDismissed ? "No dismissed tickets." : "Nothing here.") + "</p>";
     return;
   }
   listEl.innerHTML = rows.map(function (t) {
@@ -7119,9 +7127,46 @@ async function loadOwnerTickets() {
           '<button type="button" id="ownerTicketMsgBtn-' + t.id + '" onclick="toggleOwnerTicketMsg(\'' + t.id + '\')" class="mt-2 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">Show full message</button>';
       }
     }
-    html += '<p class="text-[11px] text-slate-400 mt-1.5">' + escapeHtml(t.submitter_email || "Unknown sender") + (when ? " \u00b7 " + when : "") + "</p></div>";
+    html += '<p class="text-[11px] text-slate-400 mt-1.5">' + escapeHtml(t.submitter_email || "Unknown sender") + (when ? " \u00b7 " + when : "") + "</p>";
+    if (ownerTicketsShowDismissed) {
+      html += '<div class="mt-2.5"><button type="button" onclick="ownerTicketUndismiss(\'' + t.id + '\', this)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">Undismiss</button></div>';
+    } else if (t.status === OWNER_TICKET_UNVIEWED_STATUS) {
+      html += '<div class="mt-2.5"><button type="button" onclick="ownerTicketDismiss(\'' + t.id + '\', this)" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">Dismiss</button></div>';
+    }
+    html += "</div>";
     return html;
   }).join("");
+}
+
+// Dismiss / undismiss (2026-12-31): Matthew's own cleanup of
+// the tickets inbox. The write goes through the owner-grant
+// function (ticket_dismiss / ticket_undismiss), which flips
+// support_tickets.status between 'open' and 'dismissed' — a
+// soft state: the row is retained, the default list (filter
+// 'active') excludes dismissed tickets, and the dismissed view
+// can bring a ticket back. On success the panel simply
+// re-reads, so the card is gone from the current view.
+async function ownerTicketDismiss(id, btn) {
+  if (!isOwnerGrantUser()) return;
+  if (btn) btn.disabled = true;
+  const res = await ownerGrantInvoke({ action: "ticket_dismiss", ticket_id: id });
+  if (res.ok) { loadOwnerTickets(); return; }
+  if (btn) { btn.disabled = false; btn.innerText = "Dismiss failed: tap to retry"; }
+}
+
+async function ownerTicketUndismiss(id, btn) {
+  if (!isOwnerGrantUser()) return;
+  if (btn) btn.disabled = true;
+  const res = await ownerGrantInvoke({ action: "ticket_undismiss", ticket_id: id });
+  if (res.ok) { loadOwnerTickets(); return; }
+  if (btn) { btn.disabled = false; btn.innerText = "Undismiss failed: tap to retry"; }
+}
+
+function ownerTicketsToggleDismissed() {
+  ownerTicketsShowDismissed = !ownerTicketsShowDismissed;
+  const toggle = document.getElementById("ownerTicketsViewToggle");
+  if (toggle) toggle.innerText = ownerTicketsShowDismissed ? "Back to tickets" : "Show dismissed";
+  loadOwnerTickets();
 }
 
 // Watchdog (read-only, 2026-11-12): accounts that look dark to the

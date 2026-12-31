@@ -46,11 +46,21 @@
 //     The owner inbox for support tickets (public.support_tickets;
 //     filed by support-chat, incl. auto-flagged suspected_defect
 //     tickets). filter: all (default) | unviewed (status 'open' —
-//     the filing default). Submitter email is resolved server-side
+//     the filing default) | active (everything except dismissed)
+//     | dismissed. Submitter email is resolved server-side
 //     from user_id. The table has no subject/body columns: subject
 //     maps from defect_summary (fallback snapshot_summary) and
-//     message is the transcript rendered as text. Read-only.
+//     message is the transcript rendered as text. The response
+//     also carries dismissed_count. Read-only.
 //     Newest first, cap 50.
+//   ticket_dismiss {ticket_id} / ticket_undismiss {ticket_id}
+//     Matthew's inbox cleanup (2026-12-31): flip a ticket's
+//     status 'open' -> 'dismissed' (or back). A soft state
+//     only — the row is retained, nothing is deleted, and
+//     filing is unaffected (support-chat always inserts new
+//     'open' rows). Dismiss refuses unless the ticket is
+//     'open'; undismiss refuses unless it is 'dismissed'.
+//     Both outcomes are audit-logged in public.owner_actions.
 //   watchdog_list
 //     Alert-only (2026-11-12): helper-served DWS accounts whose
 //     helper evidence (helper_seen_at) is over 48 hours old, and
@@ -518,6 +528,8 @@ Deno.serve(async (req) => {
       .order("created_at", { ascending: false })
       .limit(50);
     if (filter === "unviewed") q = q.eq("status", "open");
+    else if (filter === "active") q = q.neq("status", "dismissed");
+    else if (filter === "dismissed") q = q.eq("status", "dismissed");
     else if (filter !== "all") {
       return refuse("invalid_filter", "Pick one of the ticket views.");
     }
@@ -542,7 +554,46 @@ Deno.serve(async (req) => {
         submitter_email: await emailForUserId(svc, r.user_id),
       });
     }
-    return json({ ok: true, tickets: out });
+    const { count: dismissedCount } = await svc
+      .from("support_tickets")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "dismissed");
+    return json({ ok: true, tickets: out, dismissed_count: dismissedCount ?? 0 });
+  }
+
+  // ------------------------------------------------ ticket_dismiss
+  if (action === "ticket_dismiss" || action === "ticket_undismiss") {
+    const dismissing = action === "ticket_dismiss";
+    const ticketId = typeof body.ticket_id === "string" ? body.ticket_id.trim() : "";
+    if (!ticketId) return refuse("invalid_ticket", "That ticket reference is missing.");
+    const { data: ticketRows, error: readErr } = await svc
+      .from("support_tickets")
+      .select("id, user_id, status")
+      .eq("id", ticketId)
+      .limit(1);
+    if (readErr) return refuse("dismiss_failed", "Couldn't update that ticket.");
+    const ticket = (ticketRows || [])[0];
+    if (!ticket) return refuse("ticket_not_found", "That ticket no longer exists.");
+    const wantFrom = dismissing ? "open" : "dismissed";
+    if (ticket.status !== wantFrom) {
+      return refuse(
+        dismissing ? "ticket_not_open" : "ticket_not_dismissed",
+        dismissing ? "That ticket is not open." : "That ticket is not dismissed.",
+      );
+    }
+    const toStatus = dismissing ? "dismissed" : "open";
+    const { error: updErr } = await svc
+      .from("support_tickets")
+      .update({ status: toStatus })
+      .eq("id", ticketId)
+      .eq("status", wantFrom);
+    if (updErr) return refuse("dismiss_failed", "Couldn't update that ticket.");
+    await auditOwnerAction(svc, callerId, action, ticket.user_id, await emailForUserId(svc, ticket.user_id), {
+      ticket_id: ticketId,
+      from_status: wantFrom,
+      to_status: toStatus,
+    });
+    return json({ ok: true, ticket: { id: ticketId, status: toStatus } });
   }
 
   // ----------------------------------------------------- watchdog_list
