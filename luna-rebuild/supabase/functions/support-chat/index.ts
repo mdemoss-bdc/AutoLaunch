@@ -177,6 +177,11 @@ const SYNC_COOLDOWN_HOURS: Record<string, number> = {
 const MAX_BODY_CHARS = 2000;
 const MAX_TURNS = 12;
 const DAILY_MESSAGE_CAP = 100;
+// [ASKLUNA-SYNC-403] Rows the history action returns for the
+// client's cross-device thread hydration: the recent ~25
+// exchanges. Display bound only — the log itself is untouched.
+const HISTORY_DISPLAY_LIMIT = 50;
+
 
 // ---------------------------------------------------------------------
 // Gemini provider — same shape as luca-draft / listing-copy: free tier,
@@ -3244,6 +3249,35 @@ Deno.serve(async (req) => {
       const screenshotPilot = await getScreenshotPilot(user.id);
       return json({ ok: true, screenshot_pilot: screenshotPilot });
     }
+    if (action === "history") {
+      // [ASKLUNA-SYNC-403] Cross-device thread read path. Every
+      // chat exchange is already logged in support_messages
+      // (user turn inserted before generation, assistant reply
+      // after it); the app kept its thread in page memory only,
+      // so no client ever read the log back and a second device
+      // opened an empty box. This returns the caller's recent
+      // turns for hydration. The client runs under the caller's
+      // JWT, so RLS scopes the select to their own rows; the
+      // user_id filter is restated to match the ticket
+      // fallback read below. Read-only: a timed-out exchange
+      // appears exactly as logged — the user turn always, and
+      // Luna's reply when generation completed and logged it.
+      const { data: stored } = await supabase
+        .from("support_messages")
+        .select("role, body, created_at")
+        .eq("user_id", user.id)
+        .order("created_at", { ascending: false })
+        .limit(HISTORY_DISPLAY_LIMIT);
+      const storedMessages = (stored || [])
+        .reverse()
+        .map((m: any) => ({
+          role: m.role,
+          body: String(m.body).slice(0, MAX_BODY_CHARS),
+          created_at: m.created_at,
+        }));
+      return json({ ok: true, messages: storedMessages });
+    }
+
 
     if (action === "ticket") {
       // No model dependency: use the supplied transcript, or fall back

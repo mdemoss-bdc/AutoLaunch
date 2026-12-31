@@ -10947,6 +10947,50 @@ const LUNA_SUPPORT_GREETING = "Hi, I'm Luna — I can look at your account and h
 // flight, and past the bound a clear timeout line replaces silence.
 const LUNA_SUPPORT_TIMEOUT_MS = 90000;
 const LUNA_SUPPORT_TIMEOUT_MSG = "That took too long — try sending that again.";
+// [ASKLUNA-SYNC-403] Cross-device history: this thread used to
+// live only in this page's memory, so a second device (or a
+// reload) opened an empty box — even though the support-chat
+// function already logs every exchange server-side in
+// support_messages (the user turn before generation, Luna's
+// reply after it). On open, a fresh session hydrates the
+// recent thread through the function's history action; a live
+// session's turns are never clobbered, and a failed load
+// fails open to the greeting session exactly as before.
+let lunaSupportHydrated = false;
+function lunaSupportIsFreshSession() {
+  return !lunaSupportHistory.length ||
+    (lunaSupportHistory.length === 1 &&
+     lunaSupportHistory[0].role === "assistant" &&
+     lunaSupportHistory[0].body === LUNA_SUPPORT_GREETING);
+}
+async function lunaSupportHydrate() {
+  if (lunaSupportHydrated || !lunaSupportIsFreshSession()) {
+    lunaSupportHydrated = true;
+    return;
+  }
+  let data = null;
+  try {
+    const res = await supabaseClient.functions.invoke("support-chat", {
+      body: { action: "history" },
+    });
+    if (!res.error && res.data && res.data.ok !== false &&
+        Array.isArray(res.data.messages)) data = res.data;
+  } catch (e) { /* fail-open: the greeting session still works */ }
+  if (!data) return; // leave the flag unset — the next open retries
+  lunaSupportHydrated = true;
+  if (!data.messages.length) return;
+  // A turn sent while the load was in flight makes this session
+  // live; never overwrite it with the stored thread.
+  if (!lunaSupportIsFreshSession()) return;
+  const box = document.getElementById("lunaSupportMessages");
+  if (box) box.innerHTML = "";
+  lunaSupportHistory = data.messages.map((m) => ({
+    role: m.role === "user" ? "user" : "assistant",
+    body: String(m.body == null ? "" : m.body),
+  }));
+  lunaSupportHistory.forEach((m) => lunaSupportRender(m.role, m.body));
+}
+
 
 function lunaSupportRender(role, body) {
   const box = document.getElementById("lunaSupportMessages");
@@ -10990,6 +11034,7 @@ function openLunaSupport() {
     lunaSupportHistory.push({ role: "assistant", body: LUNA_SUPPORT_GREETING });
     lunaSupportRender("assistant", LUNA_SUPPORT_GREETING);
   }
+  lunaSupportHydrate();
   const input = document.getElementById("lunaSupportInput");
   if (input) setTimeout(() => input.focus(), 50);
 }
