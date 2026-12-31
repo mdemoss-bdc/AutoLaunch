@@ -10992,6 +10992,15 @@ async function finishVerifyListing342(message) {
         error_message: ruled.errorMessage
       });
       console.log(`[AutoLaunch] Verify listing settled with a verdict (queue item ${job.queueId}).`);
+      // [GHOST-410] a settled absence is a proven-gone
+      // listing — clear the ghost stamp in the same
+      // completion (fail-open; a no-op when the car
+      // already exited or was never stamped).
+      if (message.verdict &&
+          message.verdict.listing_present === false) {
+        await clearGhostPostedStamp410(job.userId, job.vin,
+          "verify_absent");
+      }
     } else {
       // v2.1.143: the reason rides the row itself — verify
       // rows are Luna's own bookkeeping, and luna-repairs
@@ -11912,6 +11921,88 @@ const PRICE_RECOVERY_VERSION_338 = (() => {
   try { return chrome.runtime.getManifest().version || ""; }
   catch (e) { return ""; }
 })();
+// [GHOST-410-BEGIN] — ghost-listing stamp clear
+// (v2.1.210, header note 115).
+//
+// 115. GHOST STAMP CLEAR (v2.1.210 — Matthew,
+//     2026-12-31): when a price update's preverify
+//     proves the listing is gone from Facebook
+//     (price_recovery_listing_gone), or a verify_listing
+//     verdict rules listing_present:false on a settled
+//     absence, the car's posted stamp is a ghost: the
+//     app keeps counting the car as posted and the
+//     scraper's drift pass keeps minting update_price
+//     rows against a listing that does not exist
+//     (L70032A, 2026-12-31: posted Dec 5, the listing
+//     vanished, a $513 drift minted an edit the helper
+//     could only fail — and nothing cleared the stamp).
+//     The settles for those two proven-gone outcomes
+//     clear the stamp as part of the same completion —
+//     marketplace_posted_at, marketplace_posted_price
+//     and marketplace_posted_stock back to NULL — so
+//     the car returns to unposted: the drift pass
+//     (which requires a stamp) stops minting, and a
+//     still-active car re-enters the ordinary post flow
+//     like any unposted car. The clear is scoped to
+//     the job's exact user_id + VIN and re-reads the
+//     row fresh at settle time; it fires ONLY when the
+//     row still exists, is still active, and still
+//     carries the stamp. An exited car's stamp belongs
+//     to the exit machinery (its delete job matches on
+//     the stamped price), and an absent row makes the
+//     clear a no-op (NT6910A: the sold car's row was
+//     already gone — nothing to clear, nothing
+//     written). Fail-open by construction: a failed
+//     clear never disturbs the job's own settle — the
+//     row keeps its honest failure record and the
+//     stamp question resurfaces on the next drift or
+//     verify, exactly as before this note. The
+//     reconcile sweeps are untouched: a phantom there
+//     is still a report, never a repair.
+// [PURE-GHOST-410-BEGIN] — extracted and
+// unit-exercised by the test harness; keep free of
+// DOM/chrome references (values in, values out).
+function decideGhostStampClear410(source, row) {
+  if (source !== "price_gone" && source !== "verify_absent") {
+    return { clear: false, reason: "unproven_source" };
+  }
+  if (!row) return { clear: false, reason: "row_absent" };
+  if (row.is_active !== true) {
+    return { clear: false, reason: "car_not_active" };
+  }
+  if (!row.marketplace_posted_at) {
+    return { clear: false, reason: "not_stamped" };
+  }
+  return { clear: true, reason: "ghost_stamp" };
+}
+// [PURE-GHOST-410-END]
+async function clearGhostPostedStamp410(userId, vin, source) {
+  try {
+    if (!userId || !vin) return false;
+    const rows = await sbGet(
+      `scraped_inventory?vin=eq.${encodeURIComponent(vin)}` +
+      `&user_id=eq.${userId}` +
+      `&select=is_active,marketplace_posted_at&limit=1`);
+    const row = rows && rows.length ? rows[0] : null;
+    const dec = decideGhostStampClear410(source, row);
+    if (!dec.clear) {
+      console.log(`[AutoLaunch] Ghost stamp clear skipped for VIN ${vin} (${source}): ${dec.reason}.`);
+      return false;
+    }
+    await sbPatch(
+      `scraped_inventory?vin=eq.${encodeURIComponent(vin)}&user_id=eq.${userId}`,
+      { marketplace_posted_at: null,
+        marketplace_posted_price: null,
+        marketplace_posted_stock: null });
+    console.log(`[AutoLaunch] Ghost stamp cleared for VIN ${vin} (${source}): the listing is gone from Facebook, so the car is unposted again.`);
+    return true;
+  } catch (e) {
+    console.warn("[AutoLaunch] Ghost stamp clear failed (the job's settle stands):",
+      e && e.message || e);
+    return false;
+  }
+}
+// [GHOST-410-END]
 // The ordinary price-failure settle (ladder rungs 2–3):
 // re-queue the SAME row with its markers, or fail it
 // terminally with the needs-you record. Settles the stored
@@ -11942,6 +12033,13 @@ async function settlePriceFailure338(job, reason, diags) {
     });
   } else {
     await applyFailed(queueId, errorMessage);
+  }
+  // [GHOST-410] the preverify proved the listing gone —
+  // clear the ghost stamp in the same completion
+  // (fail-open; the settle above stands either way).
+  if (dec.kind === "gone") {
+    await clearGhostPostedStamp410(job.userId,
+      (job.car && job.car.vin) || job.vin || null, "price_gone");
   }
   await logFailure(queueId,
     "price_recovery:" + dec.kind + " (" + dec.attempts + "/" +

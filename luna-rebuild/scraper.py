@@ -3599,11 +3599,17 @@ def _cancel_pending_queue_rows_for_exits(uid: str, exited_vins) -> int:
     still run; for a never-posted car cancelling is all that is
     needed. Held rows (awaiting_reel) are included — stock
     NT6927A exited 2026-11-20, its held post row survived 10
-    days, and it posted anyway. DELETE and SHARE rows are never
-    touched here (a delete for an exited car is exactly what
-    should run). Failures are logged and swallowed — cancelling
-    must never break the scrape. Returns the number of rows
-    cancelled."""
+    days, and it posted anyway. VERIFY_LISTING rows are
+    cancelled too (ghost fix, 2026-12-31): a listing check's
+    only consumer is a Luna Repairs proposal for a car in
+    inventory — an exited car has nothing to repair, and a
+    verdict read before the exit delete runs would race it
+    (NT6910A: a price edit minted off a sold car's stale
+    record was attempted a day after the car left). DELETE
+    and SHARE rows are never touched here (a delete for an
+    exited car is exactly what should run). Failures are
+    logged and swallowed — cancelling must never break the
+    scrape. Returns the number of rows cancelled."""
     vins = [v for v in dict.fromkeys(exited_vins or []) if v]
     if not vins:
         return 0
@@ -3616,7 +3622,7 @@ def _cancel_pending_queue_rows_for_exits(uid: str, exited_vins) -> int:
                 .select("id")
                 .eq("user_id", uid)
                 .in_("vin", chunk)
-                .in_("action", ["post", "update_price"])
+                .in_("action", ["post", "update_price", "verify_listing"])
                 .eq("status", "pending")
                 .execute()
             )
@@ -3642,7 +3648,7 @@ def _cancel_pending_queue_rows_for_exits(uid: str, exited_vins) -> int:
         return cancelled
     print(
         f"[✓] Sold-guard for user {uid[:8]}: cancelled {cancelled} "
-        "pending post/price-edit queue row(s) for exited cars."
+        "pending post/price-edit/listing-check queue row(s) for exited cars."
     )
     return cancelled
 
@@ -5208,9 +5214,10 @@ def mark_stale_inventory(uid: str, seen_vins: set, scope_keys=None) -> int:
             _deletes_queued = _queue_exit_listing_removals(uid, posted_exits)
         # Sold-guard (Matthew, 2026-11-30): the cars that just
         # exited must never be posted or price-edited later —
-        # cancel their still-pending post / update_price queue
-        # rows now. The delete rows queued above (for cars with
-        # a live listing) are then the only thing left to run.
+        # cancel their still-pending post / update_price /
+        # verify_listing queue rows now. The delete rows queued
+        # above (for cars with a live listing) are then the only
+        # thing left to run.
         _cancel_pending_queue_rows_for_exits(uid, stale)
         _prod_tally_note_exits(uid, flagged, _deletes_queued)
         return flagged
