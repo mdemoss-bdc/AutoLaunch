@@ -4930,6 +4930,90 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           </div>
         </div>
 
+
+        <!-- SALES REP PROGRAM CARD: applications, reps, contracts and
+             payout statements for the general rep program. Records here
+             cannot be deleted; only rows flagged as test records show a
+             delete button, and the server refuses all other deletes.
+             Tax IDs and bank details are stored encrypted and are only
+             ever shown as the last 4 digits. -->
+        <div class="glass-card rounded-2xl p-6">
+          <div class="flex items-center justify-between gap-3 mb-2">
+            <h3 class="font-bold text-lg">
+              Sales Rep Program
+            </h3>
+            <button
+              type="button"
+              onclick="loadRepProgram()"
+              class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer">
+              Refresh
+            </button>
+          </div>
+          <p class="text-sm text-slate-500 mb-4">
+            Reps earn 25% of the net revenue from the accounts credited to them. An account is credited only by a contract record in the system, dated the day the dealership registered or the day before. Applications land as pending; approving one creates the rep and their personal signup link. Records in this section cannot be deleted. Only test records can be removed.
+          </p>
+          <p id="repProgMsg" class="text-xs font-medium mb-3 hidden"></p>
+
+          <h4 class="font-bold text-sm text-slate-800 mb-2">Applications</h4>
+          <div id="repProgApplications" class="space-y-2 mb-6">
+            <p class="text-xs text-slate-400">Loading…</p>
+          </div>
+
+          <h4 class="font-bold text-sm text-slate-800 mb-2">Reps and signup links</h4>
+          <div id="repProgReps" class="space-y-2 mb-6">
+            <p class="text-xs text-slate-400">Loading…</p>
+          </div>
+
+          <h4 class="font-bold text-sm text-slate-800 mb-2">Contracts</h4>
+          <div id="repProgContracts" class="space-y-2 mb-6">
+            <p class="text-xs text-slate-400">Loading…</p>
+          </div>
+
+          <div class="mt-6 pt-5 border-t border-slate-200">
+            <h4 class="font-bold text-sm text-slate-800 mb-3">Create a contract</h4>
+            <p class="text-xs text-slate-500 mb-3">Owner initiated, for a dealership that registered directly. The system refuses the contract unless its date lands on the registration day or the day before, and refuses a second contract for the same dealership.</p>
+            <div class="grid sm:grid-cols-2 gap-3">
+              <select id="repContractRep" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white cursor-pointer">
+                <option value="">Pick a rep…</option>
+              </select>
+              <input type="text" id="repContractDealerName" placeholder="Dealership name" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+              <input type="text" id="repContractDealerId" placeholder="Dealership account user ID" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+              <input type="datetime-local" id="repContractRegAt" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+            </div>
+            <label class="flex items-center gap-2 mt-3 text-xs font-semibold text-slate-600 cursor-pointer">
+              <input type="checkbox" id="repContractIsTest">
+              Test contract (a test record is the only kind that can be deleted later)
+            </label>
+            <button
+              type="button"
+              onclick="repCreateContract(this)"
+              class="mt-3 px-5 py-2.5 rounded-xl btn-gradient text-white font-bold text-sm cursor-pointer">
+              Create contract
+            </button>
+          </div>
+
+          <div class="mt-6 pt-5 border-t border-slate-200">
+            <h4 class="font-bold text-sm text-slate-800 mb-3">Payout statement</h4>
+            <p class="text-xs text-slate-500 mb-3">Pick a rep and enter the month's figures. The statement follows the program agreement: pro rata cost share, the phased owner operator fee, then the rep's rate on the net. In production the receipts come from Stripe; here the figures are entered by hand.</p>
+            <div class="grid sm:grid-cols-2 gap-3">
+              <select id="repPayoutRep" onchange="repRenderPayoutAccounts()" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white cursor-pointer">
+                <option value="">Pick a rep…</option>
+              </select>
+              <input type="number" id="repPayoutRepGross" placeholder="This rep's accounts brought in ($)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+              <input type="number" id="repPayoutTotalGross" placeholder="All accounts brought in ($)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+              <input type="number" id="repPayoutTotalCosts" placeholder="Total operating costs ($)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+              <input type="number" id="repPayoutAccounts" placeholder="Paying accounts (all stores)" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+            </div>
+            <div id="repPayoutAccountsList" class="mt-3"></div>
+            <button
+              type="button"
+              onclick="repRunPayout()"
+              class="mt-3 px-5 py-2.5 rounded-xl btn-gradient text-white font-bold text-sm cursor-pointer">
+              Run statement
+            </button>
+            <div id="repPayoutOut" class="mt-4"></div>
+          </div>
+        </div>
         </div><!-- /ownerToolsWrap -->
       </div><!-- /settingsPanelOwner -->
 
@@ -30972,6 +31056,267 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 // the QR code. Leaving the Owner tab re-locks it: switchSettingsTab
 // calls lockOwnerTab() for every other tab. A lost phone is reset by
 // Luna server-side (delete the owner_totp row) at Matthew's request.
+
+// ===== SALES REP PROGRAM (Owner tab) =====
+// Applications, reps, contracts and payout statements for the
+// general rep program. Everything here talks to the rep-admin Edge
+// Function, which checks the caller is the owner again server-side
+// (same pattern as owner-grant) and reads through database functions
+// that return last-4 values only. Tax IDs and bank details are stored
+// encrypted and are never rendered in full anywhere in this UI.
+// Records cannot be deleted: the delete buttons below render only
+// on rows flagged as test records, and the server refuses every
+// other delete even if a button were forced.
+let repProgState = { applications: [], reps: [], contracts: [] };
+
+async function repAdminInvoke(body) {
+  try {
+    const { data, error } = await supabaseClient.functions.invoke("rep-admin", { body: body });
+    if (error) return { ok: false, message: "The rep program tools did not answer. They may not be live yet." };
+    return data || { ok: false, message: "No answer from the server. Try again." };
+  } catch (e) {
+    return { ok: false, message: "The request did not go through. Try again." };
+  }
+}
+
+function repProgMsg(text, isError) {
+  const el = document.getElementById("repProgMsg");
+  if (!el) return;
+  el.innerText = text || "";
+  el.classList.toggle("hidden", !text);
+  el.className = "text-xs font-medium mb-3 " + (isError ? "text-red-600" : "text-emerald-600");
+}
+
+function repProgDate(iso) {
+  if (!iso) return "";
+  try { return new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" }); }
+  catch (e) { return ""; }
+}
+
+function repProgMoney(n) {
+  const v = Number(n) || 0;
+  return "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function repProgTestBadge(isTest) {
+  return isTest ? ' <span class="text-[10px] font-bold uppercase tracking-wider text-amber-600">Test</span>' : "";
+}
+
+function repProgStatusBadge(status) {
+  const colors = {
+    pending: "text-amber-600", approved: "text-emerald-600", declined: "text-red-600",
+    active: "text-emerald-600", ended: "text-slate-500"
+  };
+  return '<span class="text-[10px] font-bold uppercase tracking-wider ' + (colors[status] || "text-slate-500") + '">' + escapeHtml(status) + "</span>";
+}
+
+async function loadRepProgram() {
+  const appsEl = document.getElementById("repProgApplications");
+  if (!appsEl || !isOwnerGrantUser()) return;
+  const apps = await repAdminInvoke({ action: "list_applications" });
+  if (!apps.ok) { repProgMsg(apps.message || "Could not load the rep program.", true); return; }
+  repProgState.applications = apps.data || [];
+  const reps = await repAdminInvoke({ action: "list_reps" });
+  if (reps.ok) repProgState.reps = reps.data || [];
+  const contracts = await repAdminInvoke({ action: "list_contracts" });
+  if (contracts.ok) repProgState.contracts = contracts.data || [];
+  renderRepApplications();
+  renderRepReps();
+  renderRepContracts();
+  repFillRepSelects();
+}
+
+function renderRepApplications() {
+  const el = document.getElementById("repProgApplications");
+  if (!el) return;
+  if (!repProgState.applications.length) {
+    el.innerHTML = '<p class="text-xs text-slate-400">No applications yet.</p>';
+    return;
+  }
+  el.innerHTML = repProgState.applications.map(function (a) {
+    let pay = escapeHtml(a.payout_method || "");
+    if (a.payout_method === "ach") pay += " · account ending " + escapeHtml(a.bank_account_last4 || "????");
+    if (a.payout_method === "paypal") pay += " · " + escapeHtml(a.paypal_email || "");
+    let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
+    html += '<div class="flex items-center justify-between gap-3">';
+    html += '<p class="text-sm font-bold text-slate-800">' + escapeHtml(a.full_name) + repProgTestBadge(a.is_test) + "</p>";
+    html += repProgStatusBadge(a.status);
+    html += "</div>";
+    html += '<p class="text-xs text-slate-500 mt-1">' + escapeHtml(a.email) + " · " + escapeHtml(a.phone) + " · applied " + repProgDate(a.created_at) + "</p>";
+    html += '<p class="text-xs text-slate-500">' + escapeHtml(a.mailing_address) + "</p>";
+    html += '<p class="text-xs text-slate-500">Payout: ' + pay + " · Tax ID ending " + escapeHtml(a.tax_id_last4 || "????") + "</p>";
+    html += '<div class="flex flex-wrap gap-2 mt-2">';
+    if (a.status === "pending") {
+      html += '<button type="button" onclick="repSetApplicationStatus(\'' + a.id + '\', \'approved\')" class="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs font-bold cursor-pointer">Approve</button>';
+      html += '<button type="button" onclick="repSetApplicationStatus(\'' + a.id + '\', \'declined\')" class="px-3 py-1.5 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-xs font-bold cursor-pointer">Decline</button>';
+    }
+    if (a.is_test) {
+      html += '<button type="button" onclick="repDeleteTestRecord(\'application\', \'' + a.id + '\')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold cursor-pointer">Delete test record</button>';
+    }
+    html += "</div></div>";
+    return html;
+  }).join("");
+}
+
+function renderRepReps() {
+  const el = document.getElementById("repProgReps");
+  if (!el) return;
+  if (!repProgState.reps.length) {
+    el.innerHTML = '<p class="text-xs text-slate-400">No reps yet. Approve an application and the rep appears here with their signup link.</p>';
+    return;
+  }
+  el.innerHTML = repProgState.reps.map(function (r) {
+    const link = "https://autolaunch.org/join?rep=" + r.signup_token;
+    let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
+    html += '<div class="flex items-center justify-between gap-3">';
+    html += '<p class="text-sm font-bold text-slate-800">' + escapeHtml(r.full_name) + repProgTestBadge(r.is_test) + "</p>";
+    html += repProgStatusBadge(r.status);
+    html += "</div>";
+    html += '<p class="text-xs text-slate-500 mt-1">Rate: ' + Math.round(Number(r.commission_rate) * 100) + "% of net · since " + repProgDate(r.created_at) + "</p>";
+    html += '<p class="text-xs text-slate-500 break-all">Signup link: ' + escapeHtml(link) + "</p>";
+    if (r.is_test) {
+      html += '<div class="flex flex-wrap gap-2 mt-2"><button type="button" onclick="repDeleteTestRecord(\'rep\', \'' + r.id + '\')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold cursor-pointer">Delete test record</button></div>';
+    }
+    html += "</div>";
+    return html;
+  }).join("");
+}
+
+function renderRepContracts() {
+  const el = document.getElementById("repProgContracts");
+  if (!el) return;
+  if (!repProgState.contracts.length) {
+    el.innerHTML = '<p class="text-xs text-slate-400">No contracts yet.</p>';
+    return;
+  }
+  el.innerHTML = repProgState.contracts.map(function (c) {
+    let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
+    html += '<div class="flex items-center justify-between gap-3">';
+    html += '<p class="text-sm font-bold text-slate-800">' + escapeHtml(c.dealer_name) + repProgTestBadge(c.is_test) + "</p>";
+    html += repProgStatusBadge(c.status);
+    html += "</div>";
+    html += '<p class="text-xs text-slate-500 mt-1">Rep: ' + escapeHtml(c.rep_name) + " · Code: " + escapeHtml(c.verification_code) + "</p>";
+    html += '<p class="text-xs text-slate-500">Contract dated ' + repProgDate(c.created_at) + " · dealership registered " + repProgDate(c.dealer_registered_at) + "</p>";
+    if (c.is_test) {
+      html += '<div class="flex flex-wrap gap-2 mt-2"><button type="button" onclick="repDeleteTestRecord(\'contract\', \'' + c.id + '\')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold cursor-pointer">Delete test record</button></div>';
+    }
+    html += "</div>";
+    return html;
+  }).join("");
+}
+
+function repFillRepSelects() {
+  const opts = repProgState.reps
+    .filter(function (r) { return r.status === "active"; })
+    .map(function (r) { return '<option value="' + r.id + '">' + escapeHtml(r.full_name) + "</option>"; })
+    .join("");
+  const cSel = document.getElementById("repContractRep");
+  if (cSel) cSel.innerHTML = '<option value="">Pick a rep…</option>' + opts;
+  const pSel = document.getElementById("repPayoutRep");
+  if (pSel) {
+    const prev = pSel.value;
+    pSel.innerHTML = '<option value="">Pick a rep…</option>' + opts;
+    if (prev) pSel.value = prev;
+  }
+}
+
+async function repSetApplicationStatus(id, status) {
+  const res = await repAdminInvoke({ action: "set_application_status", id: id, status: status });
+  if (!res.ok) { repProgMsg(res.message || "That review did not go through.", true); return; }
+  repProgMsg(status === "approved" ? "Application approved. The rep and their signup link are ready below." : "Application declined.", false);
+  loadRepProgram();
+}
+
+async function repDeleteTestRecord(kind, id) {
+  if (!window.confirm("Delete this test record? Real records cannot be deleted, and the server will refuse this if the record is not flagged as a test record.")) return;
+  const res = await repAdminInvoke({ action: "delete_test_record", kind: kind, id: id });
+  if (!res.ok) { repProgMsg(res.message || "That delete was refused.", true); return; }
+  repProgMsg("Test record deleted.", false);
+  loadRepProgram();
+}
+
+async function repCreateContract(btn) {
+  const repId = (document.getElementById("repContractRep") || {}).value || "";
+  const dealerName = ((document.getElementById("repContractDealerName") || {}).value || "").trim();
+  const dealerId = ((document.getElementById("repContractDealerId") || {}).value || "").trim();
+  const regAtRaw = (document.getElementById("repContractRegAt") || {}).value || "";
+  const isTest = !!((document.getElementById("repContractIsTest") || {}).checked);
+  if (!repId) { repProgMsg("Pick a rep first.", true); return; }
+  if (!dealerName || !dealerId || !regAtRaw) { repProgMsg("Fill in the dealership name, its account user ID, and its registration date and time.", true); return; }
+  if (btn) btn.disabled = true;
+  const res = await repAdminInvoke({
+    action: "create_contract",
+    rep_id: repId,
+    dealer_user_id: dealerId,
+    dealer_name: dealerName,
+    dealer_registered_at: new Date(regAtRaw).toISOString(),
+    is_test: isTest
+  });
+  if (btn) btn.disabled = false;
+  if (!res.ok) { repProgMsg(res.message || "The contract was refused. Check the credit rule window and whether this dealership already has a contract.", true); return; }
+  const row = (res.data && res.data[0]) || {};
+  repProgMsg("Contract created. Verification code " + (row.verification_code || "") + ".", false);
+  loadRepProgram();
+}
+
+// The payout math mirrors rep_payout_calc in the database, which the
+// build test suite proves against the same numbers. Rates come from
+// each rep's own record (25% for the general program).
+function repOwnerFeeForCalc(payingAccounts) {
+  const n = Number(payingAccounts) || 0;
+  if (n <= 25) return 500;
+  if (n <= 50) return 1000;
+  return 1500 + 30 * (n - 50);
+}
+
+function repPayoutCalcMirror(repGross, totalGross, totalCosts, payingAccounts, rate) {
+  const share = totalGross > 0 ? repGross / totalGross : 0;
+  const fee = repOwnerFeeForCalc(payingAccounts);
+  const costShare = Math.round(totalCosts * share * 100) / 100;
+  const feeShare = Math.round(fee * share * 100) / 100;
+  const net = repGross - costShare - feeShare;
+  return { share: share, fee: fee, costShare: costShare, feeShare: feeShare, net: net, pay: Math.round(net * rate * 100) / 100 };
+}
+
+function repRenderPayoutAccounts() {
+  const el = document.getElementById("repPayoutAccountsList");
+  const sel = document.getElementById("repPayoutRep");
+  if (!el || !sel) return;
+  const mine = repProgState.contracts.filter(function (c) { return c.rep_id === sel.value && c.status === "active"; });
+  if (!sel.value) { el.innerHTML = ""; return; }
+  el.innerHTML = mine.length
+    ? '<p class="text-xs text-slate-500">Credited accounts: ' + mine.map(function (c) { return escapeHtml(c.dealer_name); }).join(", ") + "</p>"
+    : '<p class="text-xs text-slate-400">This rep has no credited accounts yet.</p>';
+}
+
+function repRunPayout() {
+  const sel = document.getElementById("repPayoutRep");
+  const out = document.getElementById("repPayoutOut");
+  if (!sel || !out) return;
+  const rep = repProgState.reps.find(function (r) { return r.id === sel.value; });
+  if (!rep) { repProgMsg("Pick a rep for the statement.", true); return; }
+  const num = function (id) { return Number((document.getElementById(id) || {}).value) || 0; };
+  const repGross = num("repPayoutRepGross");
+  const totalGross = num("repPayoutTotalGross");
+  const totalCosts = num("repPayoutTotalCosts");
+  const accounts = num("repPayoutAccounts");
+  const rate = Number(rep.commission_rate) || 0.25;
+  const c = repPayoutCalcMirror(repGross, totalGross, totalCosts, accounts, rate);
+  const mine = repProgState.contracts.filter(function (x) { return x.rep_id === rep.id && x.status === "active"; });
+  let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
+  html += '<p class="text-sm font-bold text-slate-800">Statement for ' + escapeHtml(rep.full_name) + "</p>";
+  html += '<p class="text-xs text-slate-500 mt-1">Credited accounts: ' + (mine.length ? mine.map(function (x) { return escapeHtml(x.dealer_name); }).join(", ") : "none") + "</p>";
+  html += '<div class="mt-2 space-y-1 text-sm text-slate-600">';
+  html += "<p>Account revenue: " + repProgMoney(repGross) + "</p>";
+  html += "<p>Cost share (" + Math.round(c.share * 1000) / 10 + "% of " + repProgMoney(totalCosts) + "): minus " + repProgMoney(c.costShare) + "</p>";
+  html += "<p>Owner operator fee: " + repProgMoney(c.fee) + " total, this rep's share minus " + repProgMoney(c.feeShare) + "</p>";
+  html += "<p>Net revenue: " + repProgMoney(c.net) + "</p>";
+  html += '<p class="font-bold text-slate-800">Pay at ' + Math.round(rate * 100) + "%: " + repProgMoney(c.pay) + "</p>";
+  html += "</div></div>";
+  out.innerHTML = html;
+}
+
+
 let ownerUnlocked = false;
 
 function ownerLockMsg(text, isError) {
@@ -30995,6 +31340,7 @@ async function renderOwnerLock() {
     wrap.classList.remove("hidden");
     loadOwnerGrantTools();
     loadOwnerUsers();
+    loadRepProgram();
     return;
   }
   wrap.classList.add("hidden");
