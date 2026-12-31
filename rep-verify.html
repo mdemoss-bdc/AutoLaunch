@@ -21,6 +21,10 @@
   .badge.active { background:#dcfce7; color:#166534; }
   .badge.ended { background:#fee2e2; color:#991b1b; }
   .note { font-size:13px; color:var(--muted); line-height:1.55; margin-top:22px; }
+  .statebox { border-radius:12px; padding:14px 16px; margin-top:18px; font-size:14.5px; line-height:1.55; }
+  .statebox.endedbox { background:#fef2f2; border:1px solid #fecaca; color:#991b1b; }
+  .statebox.discardbox { background:#f1f5f9; border:1px solid var(--line); color:var(--ink); }
+  .statebox a { font-weight:700; }
   .err { color:#b91c1c; font-weight:600; }
 </style>
 </head>
@@ -40,6 +44,8 @@
       <dt>Dealership registered</dt><dd id="vRegDate"></dd>
       <dt>Status</dt><dd><span class="badge" id="vStatus"></span></dd>
     </dl>
+    <div class="statebox endedbox" id="endedNotice" style="display:none;"></div>
+    <div class="statebox discardbox" id="discardedNotice" style="display:none;"></div>
     <p class="note">A printed contract is a copy. If anything on the paper does not match what this page shows, the paper has been changed and this record governs. This page shows contract facts only. It never shows tax IDs, bank details, or any other private information.</p>
   </div>
 </main>
@@ -79,8 +85,40 @@ function fmtET(iso) {
     document.getElementById("vContractDate").textContent = fmtET(r.contract_created_at);
     document.getElementById("vRegDate").textContent = fmtET(r.dealer_registered_at);
     const st = document.getElementById("vStatus");
-    st.textContent = r.status === "active" ? "Active" : "Ended";
-    st.className = "badge " + (r.status === "active" ? "active" : "ended");
+    const discarded = !!r.discarded_at;
+    const ended = !!r.ended_at;
+    if (discarded) {
+      st.textContent = "Discarded — no longer active";
+      st.className = "badge ended";
+    } else if (ended) {
+      st.textContent = "Ended";
+      st.className = "badge ended";
+    } else {
+      st.textContent = r.status === "active" ? "Active" : "Ended";
+      st.className = "badge " + (r.status === "active" ? "active" : "ended");
+    }
+    if (ended) {
+      const en = document.getElementById("endedNotice");
+      en.textContent = (r.ended_reason === "payment_lapse_over_30_days"
+        ? "Ended: the dealership stopped paying for over 30 days, recorded "
+        : "Ended, recorded ") + fmtET(r.ended_at) + ". Commission on this contract has ended.";
+      en.style.display = "block";
+    }
+    if (discarded) {
+      const dn = document.getElementById("discardedNotice");
+      const lead = document.createElement("span");
+      lead.textContent = "Discarded — no longer active. This contract was replaced on "
+        + fmtET(r.discarded_at) + " by contract " + r.superseded_by_code + ". ";
+      dn.appendChild(lead);
+      if (r.superseded_by_token) {
+        const a = document.createElement("a");
+        a.href = "rep-verify.html?t=" + encodeURIComponent(r.superseded_by_token);
+        a.textContent = "View the current contract";
+        dn.appendChild(a);
+        dn.appendChild(document.createTextNode("."));
+      }
+      dn.style.display = "block";
+    }
     state.style.display = "none";
     const dl = document.getElementById("verifyFacts");
     dl.style.display = "block"; dl.classList.remove("hidden");

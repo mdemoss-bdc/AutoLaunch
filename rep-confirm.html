@@ -129,6 +129,17 @@ async function decide(decision) {
     const rows = await rpc(REP_CONFIRM_PREVIEW_RPC, { p_token: token });
     if (!rows || !rows.length) { state.textContent = "No contract matches that link. It may have been replaced by a newer one."; state.className = "err"; return; }
     const r = rows[0];
+    if (r.discarded_at) {
+      document.getElementById("cRep").textContent = r.rep_name;
+      document.getElementById("cDealer").textContent = r.dealer_name;
+      document.getElementById("cDate").textContent = fmtET(r.contract_created_at);
+      facts.style.display = "block";
+      const st = document.getElementById("cStatus");
+      st.textContent = "Replaced";
+      st.className = "badge closed";
+      state.textContent = "This contract has been replaced by a newer contract, so it can no longer be confirmed or declined. If you are working with a rep, use the newest contract they sent you.";
+      return;
+    }
     document.getElementById("cRep").textContent = r.rep_name;
     document.getElementById("cDealer").textContent = r.dealer_name;
     document.getElementById("cDate").textContent = fmtET(r.contract_created_at);

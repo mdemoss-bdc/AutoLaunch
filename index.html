@@ -31747,7 +31747,9 @@ function renderRepContracts() {
   }
   el.innerHTML = repProgState.contracts.map(function (c) {
     const cs = c.confirmation_status || "confirmed";
-    const awaiting = cs === "pending_confirmation" || cs === "expired";
+    const discarded = !!c.discarded_at;
+    const ended = !!c.ended_at;
+    const awaiting = !discarded && (cs === "pending_confirmation" || cs === "expired");
     let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
     html += '<div class="flex items-center justify-between gap-3">';
     html += '<p class="text-sm font-bold text-slate-800">' + escapeHtml(c.dealer_name) + repProgTestBadge(c.is_test) + "</p>";
@@ -31755,11 +31757,17 @@ function renderRepContracts() {
     html += "</div>";
     html += '<p class="text-xs text-slate-500 mt-1">Rep: ' + escapeHtml(c.rep_name) + " · Code: " + escapeHtml(c.verification_code) + "</p>";
     html += '<p class="text-xs text-slate-500">Contract dated ' + repProgDate(c.created_at) + " · dealership registered " + repProgDate(c.dealer_registered_at) + "</p>";
-    if (cs === "pending_confirmation" && c.confirm_expires_at) {
+    if (!discarded && cs === "pending_confirmation" && c.confirm_expires_at) {
       html += '<p class="text-xs text-amber-600">Awaiting the dealership. This request expires ' + repProgDate(c.confirm_expires_at) + ".</p>";
     }
-    if (cs === "expired") {
+    if (!discarded && cs === "expired") {
       html += '<p class="text-xs text-slate-500">The dealership never answered, so this contract gives no credit. An override below can still settle it, with a note.</p>';
+    }
+    if (ended) {
+      html += '<p class="text-xs text-red-600">Ended ' + repProgDate(c.ended_at) + ": the dealership stopped paying for over 30 days. Commission on this contract has ended.</p>";
+    }
+    if (discarded) {
+      html += '<p class="text-xs text-slate-500">Discarded — no longer active. Replaced ' + repProgDate(c.discarded_at) + " by contract " + escapeHtml(c.superseded_by_code || "") + ".</p>";
     }
     if ((cs === "confirmed" || cs === "declined") && c.confirmation_decided_at) {
       html += '<p class="text-xs text-slate-500">' +
@@ -31771,8 +31779,11 @@ function renderRepContracts() {
       html += '<p class="text-xs text-slate-500">Override note: ' + escapeHtml(c.override_note) + "</p>";
     }
     html += '<div class="flex flex-wrap gap-2 mt-2">';
-    if (cs === "pending_confirmation") {
+    if (!discarded && cs === "pending_confirmation") {
       html += '<button type="button" onclick="repCopyConfirmLink(\'' + c.id + '\')" class="px-3 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-800 text-xs font-bold cursor-pointer">Copy confirmation link</button>';
+    }
+    if (cs === "confirmed" && !ended && !discarded) {
+      html += '<button type="button" onclick="repOwnerEndContract(\'' + c.id + '\')" class="px-3 py-1.5 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-xs font-bold cursor-pointer">End contract (payment lapse)</button>';
     }
     if (awaiting) {
       html += '<button type="button" onclick="repOwnerSetConfirmation(\'' + c.id + '\', \'confirmed\')" class="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs font-bold cursor-pointer">Confirm (override)</button>';
@@ -31829,6 +31840,20 @@ async function repOwnerSetConfirmation(id, decision) {
   loadRepProgram();
 }
 
+async function repOwnerEndContract(id) {
+  const ok = window.confirm("Mark this contract ended for a payment lapse over 30 days? The ending and its reason are recorded on the contract with the server date, commission on it stops, and the mark cannot be removed.");
+  if (!ok) return;
+  const res = await repAdminInvoke({
+    action: "end_contract", id: id, reason: "payment_lapse_over_30_days"
+  });
+  if (!res.ok) {
+    repProgMsg(res.message || "That did not go through.", true);
+    return;
+  }
+  repProgMsg("Contract marked ended for a payment lapse over 30 days. The ending is on the record.", false);
+  loadRepProgram();
+}
+
 // Payout views: identical to the originals above except the
 // credited filter, which now counts confirmed contracts only.
 
@@ -31836,7 +31861,7 @@ function repRenderPayoutAccounts() {
   const el = document.getElementById("repPayoutAccountsList");
   const sel = document.getElementById("repPayoutRep");
   if (!el || !sel) return;
-  const mine = repProgState.contracts.filter(function (c) { return c.rep_id === sel.value && c.status === "active" && c.confirmation_status === "confirmed"; });
+  const mine = repProgState.contracts.filter(function (c) { return c.rep_id === sel.value && c.status === "active" && c.confirmation_status === "confirmed" && !c.discarded_at && !c.ended_at; });
   if (!sel.value) { el.innerHTML = ""; return; }
   el.innerHTML = mine.length
     ? '<p class="text-xs text-slate-500">Credited accounts: ' + mine.map(function (c) { return escapeHtml(c.dealer_name); }).join(", ") + "</p>"
@@ -31856,7 +31881,7 @@ function repRunPayout() {
   const accounts = num("repPayoutAccounts");
   const rate = Number(rep.commission_rate) || 0.25;
   const c = repPayoutCalcMirror(repGross, totalGross, totalCosts, accounts, rate);
-  const mine = repProgState.contracts.filter(function (x) { return x.rep_id === rep.id && x.status === "active" && x.confirmation_status === "confirmed"; });
+  const mine = repProgState.contracts.filter(function (x) { return x.rep_id === rep.id && x.status === "active" && x.confirmation_status === "confirmed" && !x.discarded_at && !x.ended_at; });
   let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
   html += '<p class="text-sm font-bold text-slate-800">Statement for ' + escapeHtml(rep.full_name) + "</p>";
   html += '<p class="text-xs text-slate-500 mt-1">Credited accounts: ' + (mine.length ? mine.map(function (x) { return escapeHtml(x.dealer_name); }).join(", ") : "none") + "</p>";

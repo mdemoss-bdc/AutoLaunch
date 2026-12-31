@@ -31,6 +31,11 @@
 // set_contract_confirmation is the owner override: the database
 // function requires a note and records who, when, and the note on
 // the contract row.
+//
+// CANDIDATE (rep-discard-build): adds end_contract, the owner route
+// for the section 5 ended stamp. The database function takes only a
+// confirmed contract, validates the reason vocabulary, and records
+// the server time, the reason, and the owner on the contract row.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -174,6 +179,12 @@ Deno.serve(async (req) => {
       return call("rep_books_delete_payment", { p_id: b["id"] });
     case "books_rep_ytd":
       return call("rep_books_rep_ytd", { p_year: b["year"] });
+    case "end_contract":
+      return call("rep_owner_end_contract", {
+        p_contract_id: b["id"],
+        p_reason: b["reason"],
+        p_owner_id: userData.user.id,
+      });
     case "delete_test_record":
       return call("rep_delete_test_record", { p_kind: b["kind"], p_id: b["id"] });
     case "payout_calc":
