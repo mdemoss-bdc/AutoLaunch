@@ -16,6 +16,14 @@
 // payout_calc, reveal, contract_confirm_link,
 // set_contract_confirmation.
 //
+// CANDIDATE (wave-books-build): adds the bookkeeping actions
+// (books_*), all backed by the rep_books_* database functions in
+// 003_rep_books.sql. books_get_month returns one month's figures,
+// cost entries, saved statements, Wave summary lines, and contract
+// events in a single payload so the Owner tab Books section renders
+// from one call. The books tables hold no PII: figures, costs, and
+// payment amounts/methods/references only.
+//
 // CANDIDATE (rep-confirm-build): adds the dealer-confirmation owner
 // actions. contract_confirm_link returns one contract's confirmation
 // URL for the Owner tab's copy/resend buttons (the token is a
@@ -104,6 +112,68 @@ Deno.serve(async (req) => {
         p_note: b["note"],
         p_owner_id: userData.user.id,
       });
+    case "books_get_month": {
+      const period = String(b["period"] || "");
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+        return json({ ok: false, error: "a month (YYYY-MM) is required" }, 400);
+      }
+      const parts: Record<string, unknown> = {};
+      const grab = async (key: string, fn: string, args: Record<string, unknown>) => {
+        const { data, error } = await sb.rpc(fn, args);
+        if (error) return error.message;
+        parts[key] = data;
+        return null;
+      };
+      const failed =
+        (await grab("figures", "rep_books_get_figures", { p_period: period })) ||
+        (await grab("costs", "rep_books_list_costs", { p_period: period })) ||
+        (await grab("statements", "rep_books_list_statements", { p_period: period })) ||
+        (await grab("lines", "rep_books_month_lines", { p_period: period })) ||
+        (await grab("events", "rep_books_contract_events", { p_period: period }));
+      if (failed) return json({ ok: false, error: failed }, 400);
+      return json({ ok: true, data: parts });
+    }
+    case "books_set_figures":
+      return call("rep_books_set_figures", {
+        p_period: b["period"],
+        p_income_post: b["income_post"],
+        p_income_automate: b["income_automate"],
+        p_income_group: b["income_group"],
+        p_stripe_fees: b["stripe_fees"],
+        p_refunds_chargebacks: b["refunds_chargebacks"],
+        p_paying_accounts: b["paying_accounts"],
+      });
+    case "books_add_cost":
+      return call("rep_books_add_cost", {
+        p_period: b["period"],
+        p_category: b["category"],
+        p_amount: b["amount"],
+        p_entry_date: b["entry_date"] || null,
+        p_note: b["note"] || null,
+        p_is_test: b["is_test"] === true,
+      });
+    case "books_delete_cost":
+      return call("rep_books_delete_cost", { p_id: b["id"] });
+    case "books_save_statement":
+      return call("rep_books_save_statement", {
+        p_rep_id: b["rep_id"],
+        p_period: b["period"],
+        p_rep_gross: b["rep_gross"],
+      });
+    case "books_record_payment":
+      return call("rep_books_record_payment", {
+        p_statement_id: b["statement_id"],
+        p_amount: b["amount"],
+        p_paid_on: b["paid_on"] || null,
+        p_method: b["method"],
+        p_reference: b["reference"] || null,
+      });
+    case "books_list_payments":
+      return call("rep_books_list_payments", { p_statement_id: b["statement_id"] });
+    case "books_delete_payment":
+      return call("rep_books_delete_payment", { p_id: b["id"] });
+    case "books_rep_ytd":
+      return call("rep_books_rep_ytd", { p_year: b["year"] });
     case "delete_test_record":
       return call("rep_delete_test_record", { p_kind: b["kind"], p_id: b["id"] });
     case "payout_calc":
