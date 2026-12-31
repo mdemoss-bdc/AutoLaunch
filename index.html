@@ -2832,7 +2832,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     <button onclick="setPillFilter('UNPOSTED')" id="pillUnposted" class="px-3.5 py-1 rounded-full bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 font-semibold cursor-pointer flex items-center gap-1.5 shadow-sm shrink-0 whitespace-nowrap">
       <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Not posted yet <span id="pillUnpostedCount">0</span>
     </button>
-    <button onclick="setPillFilter('POSTED')" id="pillPosted" class="px-3.5 py-1 rounded-full bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 font-semibold cursor-pointer flex items-center gap-1.5 shadow-sm shrink-0 whitespace-nowrap">
+    <button onclick="setPillFilter('POSTED')" id="pillPosted" title="Posted cars in your current inventory" class="px-3.5 py-1 rounded-full bg-white hover:bg-slate-50 text-slate-600 border border-slate-300 font-semibold cursor-pointer flex items-center gap-1.5 shadow-sm shrink-0 whitespace-nowrap">
       <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Posted <span id="pillPostedCount">0</span>
     </button>
     <button onclick="toggleNeedsAttentionOnly()" id="needsPriceChip" style="display:none" class="px-3.5 py-1 rounded-full bg-amber-500 hover:bg-amber-600 text-white font-bold shadow-sm cursor-pointer items-center gap-1.5 shrink-0 whitespace-nowrap">
@@ -4215,6 +4215,8 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
                 onchange="changeOperatingHoursTimes()"
                 class="border border-slate-300 rounded-lg px-2 py-1 text-sm text-slate-900 bg-white">
             </label>
+
+            <span id="opHoursTimezoneLabel" class="text-xs text-slate-500"></span>
 
             <span id="opHoursStatus" class="text-xs font-semibold text-slate-500"></span>
 
@@ -6191,6 +6193,29 @@ function ophoursFormatMinutes(totalMin) {
   hh = hh % 12;
   if (hh === 0) hh = 12;
   return hh + ":" + String(mm).padStart(2, "0") + " " + suffix;
+}
+function ophoursBrowserTimezone() {
+  try {
+    return (window.Intl && Intl.DateTimeFormat)
+      ? (Intl.DateTimeFormat().resolvedOptions().timeZone || null)
+      : null;
+  } catch (e) { return null; }
+}
+// Friendly label for an IANA zone (check pass, 2026-12-31):
+// "America/New_York" renders as "Eastern Standard Time
+// (America/New York)" via Intl; any zone Intl cannot name falls
+// back to the IANA name itself, so the label can never disagree
+// with the stored value it describes.
+function ophoursTimezoneLabel(tzName) {
+  const raw = String(tzName || "");
+  if (!raw) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: raw, timeZoneName: "long" }).formatToParts(new Date());
+    for (const p of parts) {
+      if (p.type === "timeZoneName" && p.value) return p.value + " (" + raw.replace(/_/g, " ") + ")";
+    }
+  } catch (e) { /* fall through to the IANA name */ }
+  return raw.replace(/_/g, " ");
 }
 function operatingHoursGateOpen() {
   return ophoursEvaluate(operatingHoursEnabled, operatingHoursStart,
@@ -13563,6 +13588,41 @@ async function updateLastSyncDisplay() {
 
         }
 
+        // One source (check pass, 2026-12-31): this label used
+        // to show the newest inventory row's last_updated, a
+        // row-write time rather than a sync time, so it disagreed
+        // with the "Last sync" summary card (1:16 AM against the
+        // card's 1:31 AM for the same sync). Both now read the
+        // newest sync_summaries row: run_finished_at, falling
+        // back to run_started_at, exactly the card's value. The
+        // inventory query below stays as the fallback for an
+        // account with no summary row yet.
+        try {
+            const { data: sumRows } =
+                await supabaseClient
+                    .from("sync_summaries")
+                    .select("run_finished_at, run_started_at")
+                    .eq("user_id", currentUser.id)
+                    .order("run_finished_at", {
+                        ascending: false
+                    })
+                    .limit(1);
+
+            const sumTime = sumRows && sumRows.length
+                ? (sumRows[0].run_finished_at || sumRows[0].run_started_at)
+                : null;
+
+            if (sumTime) {
+
+                syncLabel.innerText =
+                    "Last Sync: " +
+                    new Date(sumTime).toLocaleString();
+
+                return;
+
+            }
+        } catch (sumErr) { /* fail open to the inventory fallback below */ }
+
         const { data } =
             await supabaseClient
                 .from("scraped_inventory")
@@ -14828,14 +14888,18 @@ if (npChip) {
   const npCars = rawInventory.filter(c => !isSold(c) && carNeedsAttention(c));
   const npCount = npCars.length;
   document.getElementById("needsPriceCount").innerText = npCount.toLocaleString("en-US");
-  // Tooltip (UI polish, 2026-12-31): the split by the app's own
-  // attention reasons — no price, missing exterior color, missing
-  // interior color — counted live from hasPrice/postingGaps, the same
-  // predicates that produce the headline count. A car can carry more
-  // than one reason, so the parts can add up past the headline.
-  const npNoPrice = npCars.filter(c => !hasPrice(c)).length;
-  const npExt = npCars.filter(c => postingGaps(c).some(g => g.key === "color")).length;
-  const npInt = npCars.filter(c => postingGaps(c).some(g => g.key === "interior_color")).length;
+  // Tooltip (UI polish, 2026-12-31; counting fixed by the check
+  // pass, 2026-12-31): the split by each car's PRIMARY attention
+  // reason via attentionReasonOf — the one counting scheme. Each
+  // car is counted exactly once, so the parts always add up to
+  // the headline count beside them. (The first version counted a
+  // car under every reason it carried: 32 + 3 + 130 = 165 parts
+  // against a 157-car pill.)
+  const npReasonCounts = { price: 0, color: 0, interior_color: 0 };
+  npCars.forEach(c => { const r = attentionReasonOf(c); if (r) npReasonCounts[r]++; });
+  const npNoPrice = npReasonCounts.price;
+  const npExt = npReasonCounts.color;
+  const npInt = npReasonCounts.interior_color;
   const npParts = [];
   if (npNoPrice) npParts.push(npNoPrice.toLocaleString("en-US") + " need a price");
   if (npExt) npParts.push(npExt.toLocaleString("en-US") + " missing exterior color");
@@ -14993,6 +15057,36 @@ function showMoreTableRows() {
   // checkboxes from it, exactly like a full render does.
   syncInventorySelectionUI();
 }
+
+// Scroll lazy-load (check pass, 2026-12-31): scrolling to the
+// bottom of the list loads the next chunk, the same increment
+// the "Show more cars" button loads (the button stays). The
+// inventory scrolls inside <main> (h-screen, overflow-y-auto),
+// not the window, so the listener sits on the document in the
+// CAPTURE phase: scroll events do not bubble, but capture sees
+// every container's scroll, this one included. The check is
+// rAF-throttled and only fires while a Show more button is
+// actually on screen: a button in a hidden view has no client
+// rects, so other pages and the hidden inventory view never
+// trigger a load.
+let invScrollLoadTicking = false;
+function invScrollNearBottomLoad() {
+  invScrollLoadTicking = false;
+  const tableBtn = document.getElementById("tableShowMoreBtn");
+  const gridBtn = document.getElementById("gridShowMoreBtn");
+  const btn = (tableBtn && tableBtn.getClientRects().length) ? tableBtn
+    : (gridBtn && gridBtn.getClientRects().length) ? gridBtn : null;
+  if (!btn) return;
+  if (btn.getBoundingClientRect().top <= window.innerHeight + 600) {
+    if (btn.id === "tableShowMoreBtn") showMoreTableRows();
+    else showMoreGridCars();
+  }
+}
+document.addEventListener("scroll", function () {
+  if (invScrollLoadTicking) return;
+  invScrollLoadTicking = true;
+  window.requestAnimationFrame(invScrollNearBottomLoad);
+}, { capture: true, passive: true });
 
 // Phone filter bar: show/hide the 8-select bar (phones only — the CSS rule
 // that hides it does not exist at >=768px, and this toggle is only reachable
@@ -15163,6 +15257,23 @@ function postingGaps(car) {
 // Each row still shows its own specific fix button.
 function carNeedsAttention(car) {
   return !!car && (!hasPrice(car) || postingGaps(car).length > 0);
+}
+// ONE attention-reason scheme (check pass, 2026-12-31): a car's
+// PRIMARY reason it cannot post yet, by priority — price first,
+// then exterior color, then interior color. The attention pill's
+// tooltip and the auto-post health bar both count through this
+// function, so the two surfaces can never tell different stories
+// about the same car, and a split by reason always sums to the
+// number of cars counted (each car lands in exactly one bucket).
+// Returns null when the car needs no attention; carNeedsAttention
+// above is exactly (attentionReasonOf(car) !== null) for a car.
+function attentionReasonOf(car) {
+  if (!car) return null;
+  if (!hasPrice(car)) return "price";
+  const gaps = postingGaps(car);
+  if (gaps.some(g => g.key === "color")) return "color";
+  if (gaps.some(g => g.key === "interior_color")) return "interior_color";
+  return null;
 }
 function carColorsHtml(car) {
   const part = (label, val) => colorMissingValue(val)
@@ -15531,6 +15642,11 @@ function autoPostBlockerOf(car) {
 
 function setAutoPostBlockerFilter(kind) {
   autoPostBlockerFilter = autoPostBlockerFilter === kind ? null : kind;
+  // Ready/Attention mutual exclusion (check pass, 2026-12-31): the
+  // blocker pills and the amber attention chip are two views of the
+  // same worklist. Arming one disarms the other, so the two can
+  // never combine into an impossible AND that shows 0 cars.
+  if (autoPostBlockerFilter) needsAttentionOnly = false;
   applyFilters();
 }
 
@@ -15539,7 +15655,23 @@ function renderAutoPostHealth() {
   if (!bar) return;
   if (!autoPostEnabledSetting || !Array.isArray(rawInventory)) { bar.style.display = "none"; return; }
   const counts = { ready: 0, price: 0, colors: 0, photos: 0, filter: 0 };
-  rawInventory.forEach(car => { const b = autoPostBlockerOf(car); if (b) counts[b]++; });
+  rawInventory.forEach(car => {
+    const b = autoPostBlockerOf(car);
+    if (!b) return;
+    if (b === "price" || b === "colors" || b === "photos") {
+      // One counting scheme (check pass, 2026-12-31): price and
+      // colors derive from attentionReasonOf, the same per-car
+      // primary-reason function the attention pill's tooltip
+      // uses. A car in this population with no attention reason
+      // is here for photos alone.
+      const r = attentionReasonOf(car);
+      if (r === "price") counts.price++;
+      else if (r === "color" || r === "interior_color") counts.colors++;
+      else if (b === "photos") counts.photos++;
+    } else {
+      counts[b]++;
+    }
+  });
   const held = counts.price + counts.colors + counts.photos;
   const total = counts.ready + held + counts.filter;
   const flaggedCount = (reelFlaggedToday.day === localDayKey(new Date())) ? reelFlaggedToday.vins.size : 0;
@@ -15565,6 +15697,7 @@ function renderAutoPostHealth() {
 let needsAttentionOnly = false;
 function toggleNeedsAttentionOnly() {
   needsAttentionOnly = !needsAttentionOnly;
+  if (needsAttentionOnly) autoPostBlockerFilter = null;
   applyFilters();
 }
 
@@ -15704,7 +15837,7 @@ function gridCardHtml(car) {
       </div>
       <div class="p-4 pb-2 flex-1">
         <div data-action="details" data-vin="${vinAttr}" class="cursor-pointer">
-          <strong class="text-sm font-bold text-slate-950 block leading-tight">${escapeHtml(car.year || '')} ${escapeHtml(displayMakeText(car.make) || '')} ${escapeHtml(displayModelText(car.model) || '')}${car.trim ? ' ' + escapeHtml(String(car.trim)) : ''}</strong>
+          <strong class="text-sm font-bold text-slate-950 block leading-tight">${escapeHtml(car.year || '')} ${escapeHtml(displayMakeText(car.make) || '')} ${escapeHtml(displayModelText(car.model) || '')}${richTrimDisplay(car) ? ' ' + escapeHtml(richTrimDisplay(car)) : ''}</strong>
         </div>
         <div class="text-[11px] text-slate-500 mt-1">Stock: ${escapeHtml(car.stock_num || car.stock_number || 'N/A')} &bull; VIN: ${escapeHtml(car.vin || 'N/A')}</div>
         ${carColorsHtml(car)}
@@ -15852,7 +15985,7 @@ function tableRowHtml(car) {
 
     <div>
   <strong class="text-xs font-bold text-slate-950 block leading-tight">
-    ${escapeHtml(car.year || '')} ${escapeHtml(displayMakeText(car.make) || '')} ${escapeHtml(displayModelText(car.model) || '')}${car.trim ? ' ' + escapeHtml(String(car.trim)) : ''}
+    ${escapeHtml(car.year || '')} ${escapeHtml(displayMakeText(car.make) || '')} ${escapeHtml(displayModelText(car.model) || '')}${richTrimDisplay(car) ? ' ' + escapeHtml(richTrimDisplay(car)) : ''}
   </strong>
 
   <div class="text-[10px] text-slate-500 mt-1">
@@ -17550,7 +17683,7 @@ async function postNowVehicle(vin) {
   if (!listed) return;
   const car = await ensureFullCar(listed);
   if (vacationModeEnabled) {
-    alert("Vacation mode is on — posting is paused, so nothing was queued.\n\nTurn vacation mode off and tap Post Now again.");
+    alert("Vacation mode is on: posting is paused, so nothing was queued. Sold cars still come down while vacation mode is on.\n\nTurn vacation mode off and tap Post Now again.");
     return;
   }
   if (car.marketplace_posted_at) {
@@ -20760,7 +20893,7 @@ function gsProofLine(key) {
       return r.fbConfirmedAtMs
         ? "You confirmed you're signed in to Facebook in this Chrome"
         : "Already covered — this account's setup was completed before this checklist existed";
-    case "post": return (r.postedCars || 0) + (r.postedCars === 1 ? " car" : " cars") + " posted";
+    case "post": return (r.postedCars || 0) + (r.postedCars === 1 ? " car" : " cars") + " posted all-time";
     default: return "Done";
   }
 }
@@ -21521,6 +21654,7 @@ async function takeOverHelperLease() {
     if (!localId) return; // no helper answered in this tab — nothing to take over with
     if (btn) btn.disabled = true;
     try {
+        const takeoverVersion = await requestLocalHelperVersion396();
         const patch = {
             helper_lease_id: localId,
             helper_lease_expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
@@ -21532,6 +21666,7 @@ async function takeOverHelperLease() {
             helper_active_instance: localId,
             helper_active_at: new Date().toISOString()
         };
+        if (takeoverVersion) patch.helper_active_version = takeoverVersion;
         const { data: upd, error } = await supabaseClient
             .from("user_settings")
             .update(patch)
@@ -21563,8 +21698,15 @@ function renderHelperActive396(row, localInstanceId) {
         el.innerText = "Active computer: not set yet. It is set automatically by whichever computer you use AutoLaunch on, and only that computer's helper can claim your queued posts.";
         return;
     }
-    const ver = row && typeof row.helper_active_version === "string" && row.helper_active_version
-        ? "helper " + row.helper_active_version : "helper version not recorded";
+    // Latest reported wins (check pass, 2026-12-31): when the
+    // active computer is THIS one, the version this tab's helper
+    // just reported (helperPongVersion) is newer information than
+    // the stored claim stamp, so the line names it.
+    const liveVer = (localInstanceId && id === localInstanceId && typeof helperPongVersion === "string" && helperPongVersion) ? helperPongVersion : null;
+    const ver = liveVer
+        ? "helper " + liveVer
+        : (row && typeof row.helper_active_version === "string" && row.helper_active_version
+            ? "helper " + row.helper_active_version : "helper version not recorded");
     const atMs = row ? Date.parse(row.helper_active_at || "") : NaN;
     const when = isFinite(atMs) ? new Date(atMs).toLocaleString() : "an unknown time";
     let text = "Active computer: instance " + id.slice(0, 8) + ", " + ver + ", active since " + when + ". Only this computer can claim your queued posts; using AutoLaunch on another computer makes that one active instead.";
@@ -21620,14 +21762,22 @@ async function claimActiveMachine396() {
         if (!localId) return;
         const { data, error } = await supabaseClient
             .from("user_settings")
-            .select("helper_active_instance, helper_active_at")
+            .select("helper_active_instance, helper_active_at, helper_active_version")
             .eq("user_id", currentUser.id)
             .maybeSingle();
         if (error) return;
         const stampMs = data ? Date.parse(data.helper_active_at || "") : NaN;
         const mine = !!data && data.helper_active_instance === localId;
-        if (mine && isFinite(stampMs) && (now - stampMs) < 60 * 60 * 1000) return;
         const version = await requestLocalHelperVersion396();
+        // Version freshness (check pass, 2026-12-31): the stored
+        // helper_active_version used to freeze at whatever build
+        // claimed this machine, so after a helper update the
+        // computers list kept naming the old build (it said
+        // 2.1.208 while 2.1.209 was already running). A version
+        // change is a reason to write even when the machine and
+        // the stamp are both current.
+        const storedVersion = data && typeof data.helper_active_version === "string" ? data.helper_active_version : null;
+        if (mine && isFinite(stampMs) && (now - stampMs) < 60 * 60 * 1000 && (!version || version === storedVersion)) return;
         const patch = {
             helper_active_instance: localId,
             helper_active_at: new Date(now).toISOString()
@@ -28136,13 +28286,18 @@ function clearFilters() {
       const el = document.getElementById(id);
       if (el) el.value = "";
     });
+    // Check pass (2026-12-31): Clear also disarms the Ready and
+    // Attention pills. A "clear" that left a pill armed restored an
+    // empty list and looked broken.
+    autoPostBlockerFilter = null;
+    needsAttentionOnly = false;
     populateFilterDropdowns();
     applyFilters();
 }
 // The bar's Clear button only shows while at least one filter is set.
 function updateClearFiltersVisibility() {
   const ids = ["filterLocation", "filterYear", "filterMake", "filterModel", "filterCondition", "filterColor", "filterPriceRange", "filterMileageRange"];
-  const anyActive = !!lunaInvQueryOverride || ids.some(id => { const el = document.getElementById(id); return el && el.value !== ""; });
+  const anyActive = !!lunaInvQueryOverride || needsAttentionOnly || !!autoPostBlockerFilter || ids.some(id => { const el = document.getElementById(id); return el && el.value !== ""; });
   const btn = document.getElementById("clearFiltersBtn");
   if (btn) btn.classList.toggle("hidden", !anyActive);
 }
@@ -28552,6 +28707,13 @@ function renderOperatingHoursControl() {
   if (startEl && operatingHoursStart) startEl.value = operatingHoursStart;
   const endEl = document.getElementById("opHoursEnd");
   if (endEl && operatingHoursEnd) endEl.value = operatingHoursEnd;
+  const tzLabel = document.getElementById("opHoursTimezoneLabel");
+  if (tzLabel) {
+    const tzName = operatingHoursTimezone || ophoursBrowserTimezone();
+    tzLabel.textContent = tzName
+      ? "Times are in your timezone: " + ophoursTimezoneLabel(tzName) + "."
+      : "";
+  }
   const status = document.getElementById("opHoursStatus");
   if (status) {
     if (!operatingHoursEnabled) {
