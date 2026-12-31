@@ -954,7 +954,7 @@ async function soldSweepCloseIntents(
   summary: FinishSummary,
   dryRun: boolean,
   budget: { used: number },
-  vacationIds: Set<string>,
+  heldIds: Set<string>,
 ): Promise<void> {
   const { data: intents } = await db
     .from("instagram_posts")
@@ -966,7 +966,7 @@ async function soldSweepCloseIntents(
     if (budget.used >= SOLD_SWEEP_LIMIT) break;
     const vin = intent.vin as string | null;
     if (!vin) continue;
-    if (vacationIds.has(intent.user_id as string)) continue; // [VACATION-374] paused account
+    if (heldIds.has(intent.user_id as string)) continue; // [OPHOURS-408] held outside the operating window; vacation no longer pauses sold handling (v2.1.209)
     const state = await inventoryState(db, intent.user_id as string, vin);
     if (!state.known || !state.sold) continue;
     budget.used++;
@@ -997,7 +997,7 @@ async function soldSweepPublished(
   summary: FinishSummary,
   dryRun: boolean,
   budget: { used: number },
-  vacationIds: Set<string>,
+  heldIds: Set<string>,
 ): Promise<void> {
   const { data: rows } = await db
     .from("instagram_posts")
@@ -1010,7 +1010,7 @@ async function soldSweepPublished(
 
   for (const row of rows ?? []) {
     const userId = row.user_id as string;
-    if (vacationIds.has(userId)) continue; // [VACATION-374] paused account — no marks, no deletes
+    if (heldIds.has(userId)) continue; // [OPHOURS-408] held outside the operating window; vacation no longer pauses sold handling (v2.1.209) — marks and deletes flow on vacation
     const vin = row.vin as string | null;
     const mediaId = row.media_id as string | null;
     if (!vin || !mediaId) continue;
@@ -1587,6 +1587,7 @@ async function resumeTimedOutPublishes(
   summary: FinishSummary,
   dryRun: boolean,
   vacationIds: Set<string>,
+  heldIds: Set<string>,
 ): Promise<void> {
   const { data: rows } = await db
     .from("instagram_posts")
@@ -1597,7 +1598,8 @@ async function resumeTimedOutPublishes(
   const resumable = (rows ?? []).filter((row) =>
     row.container_id && !row.media_id &&
     row.error_code === "media_processing_timeout" &&
-    !vacationIds.has(row.user_id as string)
+    !vacationIds.has(row.user_id as string) &&
+    !heldIds.has(row.user_id as string)
   ).slice(0, RESUME_CHECK_LIMIT);
   const connCache = new Map<string, ConnCheck>();
   for (const row of resumable) {
@@ -1736,12 +1738,109 @@ async function resumeTimedOutPublishes(
 // publishes, no sold marks, no sold deletes, no reclaims —
 // until the switch turns back off and the next run resumes
 // exactly where things left off.
+// (v2.1.209, [OPHOURS-408] below): sold handling is the
+// one exception now — soldSweepCloseIntents and
+// soldSweepPublished no longer skip vacation accounts,
+// so a car that sells during its rep's vacation still
+// comes down; every publishing pass still skips them.
+// The operating-hours hold applies to ALL passes, sold
+// handling included.
 async function loadVacationUserIds(db: Db): Promise<Set<string>> {
   const { data } = await db
     .from("user_settings")
     .select("user_id")
     .eq("vacation_mode_enabled", true);
   return new Set((data ?? []).map((r) => r.user_id as string));
+}
+
+// [OPHOURS-408] Operating hours (helper v2.1.209 generation):
+// the mirror of the app's [PURE-OPHOURS] semantics — window
+// start inclusive, end exclusive; start > end wraps
+// midnight; start = end reads as all day; an account is
+// held only when the gate is enabled AND both times
+// parse. "Now" is judged in the account's stored IANA
+// timezone (operating_hours_timezone). The held set is
+// loaded once per run beside the vacation set, and EVERY
+// pass holds for a held account — sold handling
+// included: inside the window a run behaves exactly as
+// it did before this gate existed.
+function opHoursToMinutes408(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(value).trim());
+  if (!m) return null;
+  const hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  if (isNaN(hh) || isNaN(mm) || hh > 23 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+function opHoursMinutesInTimezone408(tzName: unknown, dateObj: Date): number {
+  const d = dateObj instanceof Date ? dateObj : new Date();
+  let parts: Intl.DateTimeFormatPart[] | null = null;
+  try {
+    parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: (typeof tzName === "string" && tzName) ? tzName : undefined,
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    }).formatToParts(d);
+  } catch (_e) {
+    try {
+      parts = new Intl.DateTimeFormat("en-US", {
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+      }).formatToParts(d);
+    } catch (_e2) {
+      parts = null;
+    }
+  }
+  if (!parts) return d.getHours() * 60 + d.getMinutes();
+  let hh = 0;
+  let mm = 0;
+  for (const p of parts) {
+    if (p.type === "hour") hh = parseInt(p.value, 10) % 24;
+    if (p.type === "minute") mm = parseInt(p.value, 10);
+  }
+  return (isNaN(hh) ? 0 : hh) * 60 + (isNaN(mm) ? 0 : mm);
+}
+function opHoursWindowOpen408(
+  nowMin: number,
+  startMin: number | null,
+  endMin: number | null,
+): boolean {
+  if (startMin === null || endMin === null) return true;
+  if (startMin === endMin) return true;
+  if (startMin < endMin) return nowMin >= startMin && nowMin < endMin;
+  return nowMin >= startMin || nowMin < endMin;
+}
+function opHoursBlocks408(
+  row: {
+    operating_hours_start?: unknown;
+    operating_hours_end?: unknown;
+    operating_hours_timezone?: unknown;
+  },
+  now: Date,
+): boolean {
+  const startMin = opHoursToMinutes408(row.operating_hours_start);
+  const endMin = opHoursToMinutes408(row.operating_hours_end);
+  if (startMin === null || endMin === null) return false;
+  const nowMin = opHoursMinutesInTimezone408(row.operating_hours_timezone, now);
+  return !opHoursWindowOpen408(nowMin, startMin, endMin);
+}
+
+async function loadOpHoursHeldUserIds(db: Db): Promise<Set<string>> {
+  const { data } = await db
+    .from("user_settings")
+    .select("user_id, operating_hours_start, operating_hours_end, operating_hours_timezone")
+    .eq("operating_hours_enabled", true);
+  const now = new Date();
+  const held = new Set<string>();
+  for (const r of data ?? []) {
+    if (opHoursBlocks408(r as {
+      operating_hours_start?: unknown;
+      operating_hours_end?: unknown;
+      operating_hours_timezone?: unknown;
+    }, now)) {
+      held.add(r.user_id as string);
+    }
+  }
+  return held;
 }
 
 // The finisher itself. dryRun reports the same decisions with no
@@ -1760,6 +1859,14 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   const vacationIds = await loadVacationUserIds(db);
   if (vacationIds.size) {
     console.log(`instagram-post: vacation mode — skipping ${vacationIds.size} account(s) this run`);
+  }
+
+  // [OPHOURS-408] Accounts outside their operating-hours
+  // window, loaded once per run: every pass holds for
+  // them until the window opens.
+  const opHoursHeldIds = await loadOpHoursHeldUserIds(db);
+  if (opHoursHeldIds.size) {
+    console.log(`instagram-post: operating hours — holding ${opHoursHeldIds.size} account(s) outside their window this run`);
   }
 
   // 0) Reclaim abandoned claims: a finisher that died mid-publish
@@ -1781,7 +1888,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   const stale = (staleRaw ?? []).filter((row) => !(
     row.container_id && !row.media_id &&
     row.error_code === "media_processing_timeout"
-  ) && !vacationIds.has(row.user_id as string));
+  ) && !vacationIds.has(row.user_id as string) && !opHoursHeldIds.has(row.user_id as string));
   if (stale.length) {
     summary.reclaimed = stale.length;
     if (!dryRun) {
@@ -1811,7 +1918,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   for (const u of autoUsers ?? []) {
     if (parks >= FINISH_PARK_LIMIT) break;
     const userId = u.user_id as string;
-    if (vacationIds.has(userId)) continue; // [VACATION-374] paused account — park nothing
+    if (vacationIds.has(userId) || opHoursHeldIds.has(userId)) continue; // [VACATION-374] paused account — park nothing; [OPHOURS-408] outside the window — park nothing
     const chk = await checkConnection(db, userId);
     if (chk.err) continue; // not connected / expired / unreadable — nothing to park
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(); // [IG-WINDOW-376] 30d park window (was 7d): backlog cars wait >7d under the daily cap; staleness is guarded by the active+photo and one-post-ever checks, not row age
@@ -1901,7 +2008,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   for (const u of autoUsers ?? []) {
     if (parks >= FINISH_PARK_LIMIT) break;
     const userId = u.user_id as string;
-    if (vacationIds.has(userId)) continue; // [VACATION-374] paused account — park nothing
+    if (vacationIds.has(userId) || opHoursHeldIds.has(userId)) continue; // [VACATION-374] paused account — park nothing; [OPHOURS-408] outside the window — park nothing
     const chk = await checkConnection(db, userId);
     if (chk.err) continue; // not connected / expired / unreadable — nothing to park
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(); // [IG-WINDOW-376] 30d park window (was 7d): backlog cars wait >7d under the daily cap; staleness is guarded by the active+photo and one-post-ever checks, not row age
@@ -1978,7 +2085,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   // never publish one. The sweep shares its action budget with
   // the delete phase after the finish pass.
   const sweepBudget = { used: 0 };
-  await soldSweepCloseIntents(db, summary, dryRun, sweepBudget, vacationIds);
+  await soldSweepCloseIntents(db, summary, dryRun, sweepBudget, opHoursHeldIds);
 
   // Claim one parked intent atomically (awaiting_reel ->
   // finishing): exactly one publisher may ever proceed with it,
@@ -2009,7 +2116,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   let freshStarts = 0;
   for (const intent of intents ?? []) {
     const userId = intent.user_id as string;
-    if (vacationIds.has(userId)) { summary.skipped++; continue; } // [VACATION-374] paused account
+    if (vacationIds.has(userId) || opHoursHeldIds.has(userId)) { summary.skipped++; continue; } // [VACATION-374] paused account; [OPHOURS-408] outside the window
     const vin = intent.vin as string | null;
     if (!vin) {
       summary.skipped++;
@@ -2122,12 +2229,12 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
   // [IG-RESUME-363] Resume pass, after the finish pass so
   // brand-new posts go first: publish the timed-out containers
   // Meta has since finished processing.
-  await resumeTimedOutPublishes(db, summary, dryRun, vacationIds);
+  await resumeTimedOutPublishes(db, summary, dryRun, vacationIds, opHoursHeldIds);
 
   // [IG-SOLD-359] The delete sweep proper: two-sweep-confirmed
   // takedowns of published posts for sold/exited cars, gated on
   // the same auto-delete-on-exit switch as Marketplace.
-  await soldSweepPublished(db, summary, dryRun, sweepBudget, vacationIds);
+  await soldSweepPublished(db, summary, dryRun, sweepBudget, opHoursHeldIds);
 
   // [IG-MANUAL-375] SETTLE PASS — an instagram-channel queue
   // row's work is done when its intent resolves, and this pass
@@ -2151,6 +2258,7 @@ async function finishPending(db: Db, dryRun: boolean): Promise<FinishSummary> {
       .limit(50);
     for (const row of igRows ?? []) {
       const rowUserId = row.user_id as string;
+      if (opHoursHeldIds.has(rowUserId)) continue; // [OPHOURS-408] outside the window — settling waits for the next in-window run
       const rowVin = row.vin as string | null;
       if (!rowVin) continue;
       const { data: posts } = await db
