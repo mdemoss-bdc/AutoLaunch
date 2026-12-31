@@ -3221,6 +3221,100 @@ async function fileEscalationViaRepairs(
     return null;
   }
 }
+
+// ---------------------------------------------------------------------
+// Screenshot case notices (Phase 2, 2026-12-31; spec §6 phase 2).
+// When one of the caller's Ask Luna screenshot cases reaches an
+// outcome, a Luna message announcing it belongs in this thread —
+// authored server-side into support_messages, so it waits in the
+// synced history and appears on whatever device the user opens
+// next (the [ASKLUNA-SYNC-403] read path above is the delivery
+// surface; there is no parallel channel).
+//
+// luna-repairs owns the case rows, so it composes the notice
+// text and owns the claim/delivery flags; this function owns
+// support_messages, so it performs the insert — on the caller's
+// history load, the one moment a fresh session reads the log.
+// Exactly-once: the claim is atomic in luna-repairs; before
+// inserting, the stored thread is checked for the claim's exact
+// text (composed once and stored on the case), so a pass that
+// inserted but crashed before confirming confirms on the next
+// open instead of inserting a second copy. Fail-open throughout:
+// any failure here returns plain history, exactly as before.
+// ---------------------------------------------------------------------
+
+async function callRepairsNoticeAction(
+  auth: string, payload: Record<string, unknown>,
+): Promise<any | null> {
+  try {
+    const res = await fetch(
+      Deno.env.get("SUPABASE_URL") + "/functions/v1/luna-repairs",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": auth,
+          "apikey": Deno.env.get("SUPABASE_ANON_KEY")!,
+        },
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+async function deliverCaseNotices(
+  supabase: any, auth: string, user: any,
+): Promise<any[]> {
+  const appended: any[] = [];
+  try {
+    const claim = await callRepairsNoticeAction(
+      auth, { action: "claim_case_notices" });
+    const notices = (claim && claim.ok && Array.isArray(claim.notices))
+      ? claim.notices : [];
+    if (!notices.length) return appended;
+    const delivered: any[] = [];
+    for (const n of notices.slice(0, 10)) {
+      const text = typeof n?.text === "string" ? n.text : "";
+      const caseId = typeof n?.case_id === "string" ? n.case_id : "";
+      const kind = (n?.kind === "decision" || n?.kind === "resolution")
+        ? n.kind : "";
+      if (!text || !caseId || !kind) continue;
+      const { count } = await supabase.from("support_messages")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", user.id).eq("role", "assistant")
+        .eq("body", text);
+      if (typeof count === "number" && count > 0) {
+        // Already in the stored thread (an earlier pass inserted
+        // it and died before confirming): confirm, never copy.
+        delivered.push({ case_id: caseId, kind });
+        continue;
+      }
+      const { error } = await supabase.from("support_messages")
+        .insert({ user_id: user.id, role: "assistant", body: text });
+      if (error) continue; // the claim lease frees it for a later open
+      delivered.push({ case_id: caseId, kind });
+      appended.push({
+        role: "assistant",
+        body: text.slice(0, MAX_BODY_CHARS),
+        created_at: new Date().toISOString(),
+      });
+    }
+    if (delivered.length) {
+      await callRepairsNoticeAction(auth, {
+        action: "confirm_case_notices", notices: delivered,
+      });
+    }
+  } catch {
+    // Fail-open: a notice must never break the thread load.
+  }
+  return appended;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ ok: false, error: "POST only" }, 405);
@@ -3275,7 +3369,15 @@ Deno.serve(async (req) => {
           body: String(m.body).slice(0, MAX_BODY_CHARS),
           created_at: m.created_at,
         }));
-      return json({ ok: true, messages: storedMessages });
+      // [ASKLUNA-PHASE2-404] Screenshot case notices: any
+      // outcome notices the caller's cases are owed are
+      // claimed from luna-repairs, inserted into the stored
+      // thread above, and appended here so they render in
+      // this very open. Fail-open: deliverCaseNotices
+      // returns [] on any failure and plain history loads
+      // exactly as before.
+      const caseNotices = await deliverCaseNotices(supabase, auth, user);
+      return json({ ok: true, messages: [...storedMessages, ...caseNotices] });
     }
 
 

@@ -222,6 +222,18 @@ const VERIFY_MIN_HELPER = [2, 1, 142];
 const SCREENSHOT_ESCALATION_ACTION = "screenshot_escalation";
 const SCREENSHOT_RETENTION_MS = 30 * 24 * 3600 * 1000;
 const SCREENSHOT_BUCKET = "support-screenshots";
+// [ASKLUNA-PHASE2-404] Resolution notices (spec §6 phase 2):
+// when a screenshot case reaches an outcome, the user gets ONE
+// Luna message in their Ask Luna thread saying so. This function
+// composes the notice text deterministically and owns the
+// claim/delivery flags on the case row (evidence.notice_*);
+// support-chat performs the actual support_messages insert on
+// the caller's next history load and confirms delivery back.
+// Claim lease: a claim left undelivered longer than this (a
+// crashed or abandoned delivery pass) becomes claimable again —
+// the retry dedupes against the stored thread by exact text, so
+// a re-delivery can never duplicate the message.
+const SCREENSHOT_NOTICE_LEASE_MS = 15 * 60 * 1000;
 const BUMP_MIN_POSTS_AHEAD = 5;
 const BUMP_MIN_AGE_MS = 30 * 60 * 1000;
 const UNDO_WINDOW_MS = 7 * 24 * 3600 * 1000;
@@ -3263,6 +3275,214 @@ async function fileEscalation(svc: any, user: any, body: any) {
 }
 
 // ---------------------------------------------------------------------
+// Screenshot case notices (Phase 2, 2026-12-31; spec §6 phase 2).
+// Phase 1 left the outcome on the case card, which the user sees
+// only by opening the repairs area. Phase 2 adds the proactive
+// half: a Luna message in the user's Ask Luna THREAD, authored
+// server-side into support_messages, so it waits in the synced
+// history on whatever device they open next.
+//
+// Division of labor mirrors file_escalation: this function owns
+// every luna_repairs write, so it owns the notice state on the
+// case row; support-chat owns support_messages, so it performs
+// the insert (on the caller's history load — the sync read path)
+// and confirms delivery back here.
+//
+// Notice kinds, and why only these two:
+// - "resolution": the case reached a terminal state — applied
+//   (Fixed), or dismissed / expired / failed / undone (Closed),
+//   the same grouping the case card uses. The card shows one
+//   line and, for the object form of evidence.resolution the
+//   outcome writer uses, no detail at all; the thread message
+//   carries the outcome in plain words where the user actually
+//   asked the question.
+// - "decision": the case is open with evidence.decision_needed
+//   written. Not a resolution, but it can sit indefinitely and
+//   the card's one line is easy to miss; the message uses the
+//   card's own approved sentence and never exposes the internal
+//   decision detail (spec §6). Its own slot: if the case later
+//   resolves, the resolution notice still fires.
+// - "Sent to Luna" (proposed, no decision pending) gets NO
+//   notice: her diagnosis reply already ends with the handoff
+//   line saying exactly that, in the same thread, seconds
+//   earlier. A second message would be a pure duplicate.
+//
+// Exactly-once, per (case, kind): the text is composed ONCE, at
+// first claim, and stored in the slot (evidence.notice_<kind>);
+// a claim is an optimistic-concurrency update keyed on the
+// row's updated_at, so two racing claim passes cannot both
+// win; delivery flips the slot to "delivered", which is final.
+// An undelivered claim older than SCREENSHOT_NOTICE_LEASE_MS
+// is claimable again with the SAME stored text, and
+// support-chat dedupes the insert against the stored thread by
+// that exact text — so a delivery that inserted but crashed
+// before confirming still lands exactly one message. A
+// terminal outcome supersedes an undelivered decision claim:
+// the "waiting" text would be stale on arrival, so the slot is
+// marked "superseded" in the same update that claims the
+// resolution, and it can never fire late.
+// ---------------------------------------------------------------------
+
+function screenshotVehiclePhrase(row: any): string {
+  const ev = (row?.evidence && typeof row.evidence === "object")
+    ? row.evidence : {};
+  const facts = (ev.extracted_facts && typeof ev.extracted_facts === "object")
+    ? ev.extracted_facts : {};
+  const vehicles = Array.isArray(facts.vehicles) ? facts.vehicles : [];
+  const v = vehicles.find((x: any) =>
+    x && (x.year || x.make || x.model)) ?? null;
+  if (!v) return "";
+  const parts = [v.year, v.make, v.model, v.trim]
+    .map((s: unknown) => typeof s === "string"
+      ? s.trim()
+      : (typeof s === "number" ? String(s) : ""))
+    .filter(Boolean);
+  return parts.length ? "the " + parts.join(" ") : "";
+}
+
+function screenshotOutcomeText(row: any): string {
+  const ev = (row?.evidence && typeof row.evidence === "object")
+    ? row.evidence : {};
+  const res = ev.resolution;
+  if (typeof res === "string" && res.trim()) return res.trim();
+  if (res && typeof res === "object" &&
+      typeof res.note === "string" && res.note.trim()) {
+    return res.note.trim();
+  }
+  if (typeof ev.close_reason === "string" && ev.close_reason.trim()) {
+    return ev.close_reason.trim();
+  }
+  return "";
+}
+
+function screenshotSentence(text: string): string {
+  const t = text.trim();
+  if (!t) return "";
+  return /[.!?]$/.test(t) ? t : t + ".";
+}
+
+// The notice a case is owed right now, or null. Terminal states
+// are checked first: a resolved case never yields the decision
+// notice, even if decision_needed is still sitting in evidence
+// (nothing clears it when the outcome lands).
+function screenshotNoticeFor(row: any): { kind: string; text: string } | null {
+  const ev = (row?.evidence && typeof row.evidence === "object")
+    ? row.evidence : {};
+  const vehicle = screenshotVehiclePhrase(row);
+  const about = vehicle ? " about " + vehicle : "";
+  if (row.status === "applied") {
+    const note = screenshotSentence(screenshotOutcomeText(row));
+    return {
+      kind: "resolution",
+      text: ("Your screenshot case" + about + " is fixed." +
+        (note ? " " + note : "")).slice(0, 1200),
+    };
+  }
+  if (["dismissed", "expired", "failed", "undone"].includes(row.status)) {
+    const note = screenshotSentence(screenshotOutcomeText(row));
+    return {
+      kind: "resolution",
+      text: ("Your screenshot case" + about + " has been closed." +
+        (note ? " " + note : "")).slice(0, 1200),
+    };
+  }
+  if (typeof ev.decision_needed === "string" && ev.decision_needed.trim()) {
+    return {
+      kind: "decision",
+      text: "Your screenshot case" + about +
+        " is waiting on a decision before the fix can go ahead." +
+        " There is nothing you need to do. Luna will post here" +
+        " again when there is news.",
+    };
+  }
+  return null;
+}
+
+async function claimCaseNotices(svc: any, userId: string) {
+  const { data: rows } = await svc.from("luna_repairs")
+    .select("*").eq("user_id", userId)
+    .eq("action", SCREENSHOT_ESCALATION_ACTION)
+    .order("updated_at", { ascending: false }).limit(25);
+  const claimed: any[] = [];
+  const now = Date.now();
+  for (const row of rows ?? []) {
+    const want = screenshotNoticeFor(row);
+    if (!want) continue;
+    const ev = (row.evidence && typeof row.evidence === "object")
+      ? { ...row.evidence } : {};
+    const slotKey = "notice_" + want.kind;
+    const slot = (ev[slotKey] && typeof ev[slotKey] === "object")
+      ? ev[slotKey] : null;
+    if (slot?.state === "delivered") continue;
+    if (slot?.state === "claimed" && typeof slot.at === "string" &&
+        now - Date.parse(slot.at) < SCREENSHOT_NOTICE_LEASE_MS) {
+      continue; // a delivery pass is already carrying this one
+    }
+    if (want.kind === "resolution") {
+      const d = (ev.notice_decision &&
+        typeof ev.notice_decision === "object")
+        ? ev.notice_decision : null;
+      if (d && d.state === "claimed") {
+        ev.notice_decision = { ...d, state: "superseded" };
+      }
+    }
+    // The text is composed once, at first claim, and never
+    // recomposed: the stored text is the dedupe key support-chat
+    // checks the thread against, so it must not drift between
+    // a crashed delivery and its retry.
+    const text = (slot && typeof slot.text === "string" && slot.text)
+      ? slot.text : want.text;
+    ev[slotKey] = {
+      state: "claimed", at: new Date(now).toISOString(), text,
+    };
+    const { data: updated } = await svc.from("luna_repairs")
+      .update({
+        evidence: ev, updated_at: new Date(now).toISOString(),
+      })
+      .eq("id", row.id).eq("user_id", userId)
+      .eq("updated_at", row.updated_at)
+      .select("id");
+    if (!updated || !updated.length) continue; // lost the race
+    claimed.push({ case_id: row.id, kind: want.kind, text });
+  }
+  return claimed;
+}
+
+async function confirmCaseNotices(svc: any, userId: string, body: any) {
+  const list = Array.isArray(body?.notices) ? body.notices : [];
+  let confirmed = 0;
+  for (const item of list.slice(0, 25)) {
+    const caseId = typeof item?.case_id === "string" ? item.case_id : "";
+    const kind = (item?.kind === "decision" || item?.kind === "resolution")
+      ? item.kind : "";
+    if (!caseId || !kind) continue;
+    const { data: row } = await svc.from("luna_repairs")
+      .select("id, evidence, updated_at").eq("id", caseId)
+      .eq("user_id", userId)
+      .eq("action", SCREENSHOT_ESCALATION_ACTION).maybeSingle();
+    if (!row) continue;
+    const ev = (row.evidence && typeof row.evidence === "object")
+      ? { ...row.evidence } : {};
+    const slotKey = "notice_" + kind;
+    const slot = (ev[slotKey] && typeof ev[slotKey] === "object")
+      ? ev[slotKey] : null;
+    if (!slot || slot.state !== "claimed") continue;
+    ev[slotKey] = {
+      ...slot, state: "delivered",
+      delivered_at: new Date().toISOString(),
+    };
+    const { data: updated } = await svc.from("luna_repairs")
+      .update({
+        evidence: ev, updated_at: new Date().toISOString(),
+      })
+      .eq("id", row.id).eq("updated_at", row.updated_at)
+      .select("id");
+    if (updated && updated.length) confirmed++;
+  }
+  return confirmed;
+}
+
+// ---------------------------------------------------------------------
 // Screenshot retention (approved default, 2026-12-31): images on
 // screenshot cases closed more than 30 days ago are deleted from
 // the private bucket by the nightly sweep. The extracted facts and
@@ -3440,6 +3660,21 @@ Deno.serve(async (req: Request) => {
   // request body.
   if (action === "file_escalation") {
     return fileEscalation(svc, user, body);
+  }
+  // Screenshot case notices (Phase 2, 2026-12-31): support-chat
+  // claims the caller's undelivered case notices during its
+  // history load, inserts them into the caller's thread, and
+  // confirms delivery back. Both actions scope to the verified
+  // session's own cases — the case ids in a confirm body are
+  // re-checked against the caller's rows before anything flips.
+  if (action === "claim_case_notices") {
+    return json({ ok: true, notices: await claimCaseNotices(svc, userId) });
+  }
+
+  if (action === "confirm_case_notices") {
+    return json({
+      ok: true, confirmed: await confirmCaseNotices(svc, userId, body),
+    });
   }
 
   // Attention count for the Ask Luna sidebar badge (2026-12-31):
