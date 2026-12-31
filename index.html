@@ -22,12 +22,15 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" type="image/x-icon" href="icons/favicon.ico">
 <link rel="icon" type="image/png" sizes="48x48" href="icons/favicon-48.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdnjs.cloudflare.com">
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
 <link rel="stylesheet" href="app.css">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-<!-- Supabase JS Client -->
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"></noscript>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap">
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Inter:wght@400;500;600;700&display=swap');
 
 :root {
   --ink: #0f172a;
@@ -585,6 +588,15 @@ body.dark-shell :is(#checkoutConfirmModal, #authOverlay, #settingsModal, #queueM
   .mobile-collapsible-header:not(.mobile-header-open) { display: none; }
 }
 /* Pills bar scrolls internally on narrow screens instead of widening the page */
+/* UI polish (2026-12-31): on desktop the eight filter selects share
+   one row (equal flexible widths) instead of the last one — Mileage —
+   wrapping onto a row of its own. Below that width they still wrap,
+   but into even rows. */
+@media (min-width: 768px) {
+  #filterBar > div { flex: 1 1 0; min-width: 92px; }
+  #filterBar select { width: 100%; }
+  #filterBar > button { flex: 0 0 auto; }
+}
 .pills-scroll { scrollbar-width: none; }
 .pills-scroll::-webkit-scrollbar { display: none; }
 /* Ask Luna two-column balance (346, 2026-11-18): on wide screens the
@@ -920,7 +932,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
   </style>
   <div class="al-wrap">
     <div class="al-brand">
-      <img src="icons/logo-mark-512.png" alt="AutoLaunch logo">
+      <img src="icons/icon-180.png" alt="AutoLaunch logo">
       <div>
         <span class="al-name">AutoLaunch</span>
         <span class="al-tag">0 to Posted</span>
@@ -981,7 +993,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     </div>
     <div class="w-full max-w-4xl shrink-0 px-2">
       <div class="flex justify-center">
-        <video controls playsinline preload="none" poster="assets/promo-poster.jpg" src="assets/promo-commercial.mp4" class="h-[430px] sm:h-[520px] w-auto max-w-full rounded-2xl shadow-2xl border border-slate-200 bg-slate-900"></video>
+        <video controls playsinline preload="none" poster="assets/promo-poster.jpg" src="assets/promo-commercial.mp4" width="1080" height="1920" style="aspect-ratio: 9 / 16; width: min(1082px, 100%);" class="h-[430px] sm:h-[520px] w-auto max-w-full rounded-2xl shadow-2xl border border-slate-200 bg-slate-900"></video>
       </div>
       <p class="text-center text-xs font-bold text-slate-500 mt-2">Watch: AutoLaunch in action (55 seconds)</p>
     </div>
@@ -1040,7 +1052,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     </div>
     <div class="auth-form-col">
     <div class="flex items-center gap-3 justify-center mb-2">
-      <img src="icons/logo-mark-512.png" alt="AutoLaunch" class="w-12 h-12 rounded-2xl shadow-lg shadow-blue-500/25 object-cover">
+      <img src="icons/icon-180.png" alt="AutoLaunch" class="w-12 h-12 rounded-2xl shadow-lg shadow-blue-500/25 object-cover">
       <div>
         <span class="brand-title font-extrabold text-2xl tracking-tight text-slate-900 block">AutoLaunch</span>
         <span class="text-[10px] font-bold tracking-widest text-blue-600 uppercase">0 TO POSTED</span>
@@ -1476,7 +1488,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
   <div class="p-4 space-y-4 overflow-y-auto">
     <div class="sidebar-brand flex items-center justify-between px-2 pt-1 pb-1">
       <div class="sidebar-brand-inner flex items-center gap-2.5">
-        <img src="icons/logo-mark-512.png" alt="AutoLaunch" class="sidebar-brand-logo w-7 h-7 rounded-lg shadow-md shadow-blue-500/20 object-cover">
+        <img src="icons/icon-180.png" alt="AutoLaunch" class="sidebar-brand-logo w-7 h-7 rounded-lg shadow-md shadow-blue-500/20 object-cover">
         <div>
           <span class="brand-title font-black text-xl text-slate-900 tracking-tight block leading-none">AutoLaunch</span>
           <span class="text-[9px] font-bold tracking-widest text-blue-600 uppercase block mt-1">0 TO POSTED</span>
@@ -1529,7 +1541,10 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       </a>
       <a href="#" data-nav="closer" onclick="showCloserPage(); return false;" class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer">
         <i class="fa-solid fa-robot w-4 text-blue-600 text-xs"></i>
-        <span>Luca · AI Assistant</span>
+        <span class="flex flex-col">
+          <span>Luca · AI Assistant</span>
+          <span class="text-[10px] font-medium text-slate-400 leading-tight">Drafts replies to buyers</span>
+        </span>
       </a>
     </div>
 
@@ -1575,7 +1590,10 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       </a>
       <a href="#" onclick="openLunaSupport(); return false;" class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer">
         <span class="w-4 text-center text-xs">🌙</span>
-        <span>Ask Luna</span>
+        <span class="flex flex-col">
+          <span>Ask Luna</span>
+          <span class="text-[10px] font-medium text-slate-400 leading-tight">Repairs, fixes and help</span>
+        </span>
         <span id="lunaReminderNavBadge" class="ml-auto rounded-full bg-rose-500 text-white text-[10px] font-bold" style="display:none; min-width:18px; height:18px; line-height:18px; padding:0 5px; text-align:center;">0</span>
       </a>
       <a href="#" onclick="openSuggestionModal(); return false;" class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer">
@@ -1973,7 +1991,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           <h2 class="font-extrabold text-base text-slate-900">Prospects is part of Automate</h2>
         </div>
         <div id="prospectsTeaserVideoSlot" class="hidden"></div>
-        <p class="text-sm text-slate-600 leading-relaxed">On Automate, everyone who messages you about a car lands here automatically — sorted from New to Sold, flagged when a buyer goes quiet, and counted when they buy. Your account is on the Self Post plan, which doesn't include Prospects.</p>
+        <p class="text-sm text-slate-600 leading-relaxed">On Automate, every buyer you save lands here, sorted from New to Sold, flagged when a buyer goes quiet, and counted when they buy. Your account is on the Self Post plan, which doesn't include Prospects.</p>
         <button onclick="openPlanPurchase()" class="px-5 py-2.5 rounded-xl btn-gradient text-white font-bold text-sm cursor-pointer">View plans</button>
       </div>
     </div>
@@ -2030,7 +2048,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       </button>
       <div>
         <h1 class="text-3xl font-black text-slate-900">Luca <span class="text-slate-400 font-bold text-xl">· AI Assistant</span></h1>
-        <p class="text-slate-500 mt-1">Luca answers your buyer chats the way <em>you</em> would. He learns from your corrections, follows the instructions you give him, and hands the chat back the moment it needs a human. Set him up below. <span class="text-blue-600 font-semibold cursor-pointer" onclick="openGuide('luca')">How Luca works →</span> <span class="text-blue-600 font-semibold cursor-pointer" onclick="openGuide('messages')">Get your messages flowing →</span></p>
+        <p class="text-slate-500 mt-1">Luca drafts your buyer replies the way <em>you</em> would. He learns from your corrections, follows the instructions you give him, and flags the moment a chat needs a human. Set him up below. <span class="text-blue-600 font-semibold cursor-pointer" onclick="openGuide('luca')">How Luca works →</span> <span class="text-blue-600 font-semibold cursor-pointer" onclick="openGuide('messages')">Get your messages flowing →</span></p>
       </div>
       <button type="button" onclick="openPasteChatModal()" class="ml-auto shrink-0 px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 font-bold text-xs flex items-center gap-2 shadow-sm cursor-pointer hover:bg-slate-50">
         <i class="fa-solid fa-paste text-[10px]"></i>
@@ -2039,7 +2057,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     </div>
 
     <div class="p-4 rounded-2xl bg-blue-50 border border-blue-200 text-xs text-blue-900 leading-relaxed">
-      🌙 <strong>Luca only drafts — you always send.</strong> Your profile below is what he works from: your name, your schedule, your lot, your credit-app link, your rules. He answers buyers from your live inventory and never invents a price, a payment, or a promise.
+      🌙 <strong>Luca only drafts — you always send.</strong> Your profile below is what he works from: your name, your schedule, your lot, your credit-app link, your rules. He drafts from your live inventory and never invents a price, a payment, or a promise.
     </div>
 
     <div id="lucaAutoReplySection" class="hidden space-y-6">
@@ -2113,12 +2131,12 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
         <div>
           <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Your name</label>
           <input type="text" id="clRepName" placeholder="e.g. John" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
-          <p class="text-[11px] text-slate-400 mt-1">Luca assists you — and signs as you when he replies.</p>
+          <p class="text-[11px] text-slate-400 mt-1">Luca assists you, and his drafts are signed as you.</p>
         </div>
         <div>
           <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">Online credit-app link</label>
           <input type="url" id="clCreditUrl" placeholder="https://yourstore.com/credit-application" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
-          <p class="text-[11px] text-slate-400 mt-1">When a prospect wants to apply, Luca sends them this link — he never talks rates or promises approvals.</p>
+          <p class="text-[11px] text-slate-400 mt-1">When a prospect wants to apply, Luca puts this link in the draft. He never talks rates or promises approvals.</p>
         </div>
       </div>
 
@@ -2233,7 +2251,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <input type="time" id="clEnd-sun" value="19:00" class="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600">
           </div>
         </div>
-        <p class="text-[11px] text-slate-400 mt-2">Tap a day off for your day off — the store may still be open that day, so Luca offers your next work day instead. This same week repeats all year, and Luca books visits inside your hours on the days you're in.</p>
+        <p class="text-[11px] text-slate-400 mt-2">Tap a day off for your day off — the store may still be open that day, so Luca offers your next work day instead. This same week repeats all year, and Luca offers visit times inside your hours on the days you're in.</p>
       </div>
       </div>
 
@@ -2260,7 +2278,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <div>
         <label class="block font-bold text-slate-600 uppercase tracking-wider text-[10px] mb-1.5">🎓 Teach Luca — your goals &amp; house rules</label>
         <textarea id="clInstructions" rows="5" placeholder="Tell Luca how you sell, in your own words — he follows this in every draft. e.g. 'Our goal is to always get the customer to show up at the lot.' 'Always try to turn the chat into a set appointment.' 'Ask about a trade-in early.' 'Never message a buyer after 9 pm.'" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
-        <p class="text-[11px] text-slate-400 mt-1">Anything you write here becomes Luca's standing orders — your goals, your phrases, your rules. He also learns your voice on his own from the replies you actually send (see Prospects). Safety rules he can never break — no invented prices, payments, or promises — still win over anything written here.</p>
+        <p class="text-[11px] text-slate-400 mt-1">Anything you write here becomes Luca's standing orders — your goals, your phrases, your rules. He also learns your voice from the drafts you edit before you send them (see Prospects). Safety rules he can never break — no invented prices, payments, or promises — still win over anything written here.</p>
       </div>
 
       <div class="flex items-center gap-3 pt-1">
@@ -2274,7 +2292,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <ul class="text-sm text-slate-600 mt-2 leading-relaxed list-disc pl-5 space-y-1">
         <li>He never invents a price, a payment, an APR, or a financing promise. Prices come only from your listings.</li>
         <li>Haggling, financing numbers, trade-in values, or an upset buyer: Luca never commits to a number. The draft stays inside your rules and the call stays yours.</li>
-        <li>Every reply he drafts or sends is logged where you can read it.</li>
+        <li>Every draft he writes is logged where you can read it, and so is every auto-reply he sends.</li>
       </ul>
     </div>
 
@@ -2347,7 +2365,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.208 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.209 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -2450,6 +2468,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
         www.dealershipinventory.com
 
       </a>
+      <i class="fa-solid fa-arrow-up-right-from-square text-[9px] text-blue-500 -ml-1" title="Opens your inventory website in a new tab"></i>
 
       <span>&bull;</span>
 
@@ -2472,6 +2491,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
 
       <span>&bull;</span>
 
+      <span class="flex items-center gap-2 flex-nowrap" id="syncScheduleGroup">
       <span class="flex items-center gap-1.5">
         <span class="text-slate-500 font-medium">Auto-sync</span>
         <label class="relative inline-flex items-center cursor-pointer" title="Manual sync still works when off">
@@ -2511,14 +2531,15 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           <option value="22">10 PM</option>
           <option value="23">11 PM</option>
         </select>
-        <span id="preferredSyncHint" class="text-slate-400" style="font-size:10px"></span>
+        <span id="preferredSyncHint" class="text-white" style="font-size:10px;color:#fff"></span>
+      </span>
       </span>
 
       <span>&bull;</span>
 
       <span class="flex items-center gap-1.5">
         <span id="vacationModeLabel" class="text-slate-500 font-medium">Vacation mode</span>
-        <label class="relative inline-flex items-center cursor-pointer" title="Pause everything for this account — no syncs, no posts, no deletes, no price edits — until you turn it back off">
+        <label class="relative inline-flex items-center cursor-pointer" title="Pause posting for this account: no new posts, no reposts, and no price edits until you turn it back off. Sold vehicles still come down: their listings are removed as usual.">
           <input type="checkbox" id="chkVacationMode" onchange="toggleVacationModeSetting(this)" class="sr-only peer">
           <div class="w-8 h-4 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-blue-600"></div>
         </label>
@@ -2593,13 +2614,23 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
   </div>
 
   <!-- 5-Card Vibrant Automation Ribbon -->
-  <div class="mobile-collapsible-header grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+  <!-- Slim status bar (UI polish, 2026-12-31): the collapsed form of
+       the five cards below. The collapse choice is remembered per
+       account on this device; new accounts start expanded. -->
+  <div id="ribbonSlimBar" class="glass-card rounded-xl px-3.5 py-2 shadow-sm flex items-center gap-2 text-[11px] text-slate-600" style="display:none">
+    <i class="fa-solid fa-bolt text-blue-600 text-[10px] shrink-0"></i>
+    <span id="ribbonSlimText" class="flex-1 truncate font-semibold"></span>
+    <button type="button" onclick="setRibbonCollapsed(false)" class="shrink-0 px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold cursor-pointer">Expand</button>
+  </div>
+  <div id="ribbonCardsWrap" class="mobile-collapsible-header grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
     
     <!-- 1. Automations -->
     <div onclick="openSettingsModal()" class="glass-card ribbon-card rounded-xl p-3.5 flex flex-col justify-between shadow-sm space-y-2 cursor-pointer transition hover:border-blue-300">
       <div class="flex items-start justify-between">
         <span class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
           <i class="fa-solid fa-bolt text-blue-600 text-xs"></i> Automations
+          <button type="button" title="How Automations work" aria-label="How Automations work" onclick="event.stopPropagation(); openGuide('automations')" class="w-4 h-4 rounded-full border border-blue-300 text-blue-600 text-[9px] font-black flex items-center justify-center cursor-pointer hover:bg-blue-50 shrink-0">?</button>
+          <button type="button" title="Collapse these cards to a one-line status bar" aria-label="Collapse automation cards" onclick="event.stopPropagation(); setRibbonCollapsed(true)" class="text-slate-400 hover:text-slate-700 cursor-pointer shrink-0"><i class="fa-solid fa-chevron-up text-[10px]"></i></button>
         </span>
         <label onclick="event.stopPropagation()" class="relative inline-flex items-center cursor-pointer">
           <input type="checkbox" id="chkRibbonAutoMain" onchange="toggleRibbonSetting('auto_main')" class="sr-only peer">
@@ -2609,9 +2640,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <div>
         <p id="ribbonMasterStatusLabel" class="text-[10px] text-slate-500 leading-snug">Some automations on — see below</p>
         <div class="flex items-center gap-1.5 pt-1">
-          <span class="text-[10px] text-blue-600 font-semibold" onclick="event.stopPropagation(); openSettingsModal()">Settings</span>
-          <span class="text-[10px] text-slate-300">·</span>
-          <span class="text-[10px] text-blue-600 font-semibold" onclick="event.stopPropagation(); openGuide('automations')">How it works</span>
+          <span class="text-[10px] text-blue-600 font-semibold" onclick="event.stopPropagation(); openSettingsModal()">Automation Rules</span>
         </div>
       </div>
     </div>
@@ -2620,7 +2649,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     <div onclick="openAutoPostModal()" class="glass-card ribbon-card rounded-xl p-3.5 flex flex-col justify-between shadow-sm space-y-2 cursor-pointer transition hover:border-blue-300">
       <div class="flex items-start justify-between">
         <span class="text-xs font-bold text-slate-900 flex items-center gap-1">
-          Auto-post new arrivals <i class="fa-solid fa-chevron-right text-[9px] text-slate-400"></i>
+          Auto-post new arrivals <i class="fa-solid fa-chevron-right text-[9px] text-slate-400"></i> <button type="button" title="How Auto-post works" aria-label="How Auto-post works" onclick="event.stopPropagation(); openGuide('autopost')" class="w-4 h-4 rounded-full border border-blue-300 text-blue-600 text-[9px] font-black flex items-center justify-center cursor-pointer hover:bg-blue-50 shrink-0">?</button>
         </span>
         <label onclick="event.stopPropagation()" class="relative inline-flex items-center cursor-pointer">
           <input type="checkbox" id="chkRibbonArrivals" onchange="toggleRibbonSetting('auto_arrivals')" class="sr-only peer">
@@ -2629,9 +2658,6 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       </div>
       <div>
         <p id="ribbonAutoPostStatusLabel" class="text-[10px] text-slate-500">Off</p>
-        <span class="text-[10px] text-blue-600 flex items-center gap-1 pt-1 font-semibold" onclick="event.stopPropagation(); openGuide('autopost')">
-          <i class="fa-solid fa-circle-info text-[9px]"></i> How it works
-        </span>
       </div>
     </div>
 
@@ -2639,7 +2665,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     <div onclick="openAutoRepostModal()" class="glass-card ribbon-card rounded-xl p-3.5 flex flex-col justify-between shadow-sm space-y-2 cursor-pointer transition hover:border-blue-300">
       <div class="flex items-start justify-between">
         <span class="text-xs font-bold text-slate-900 flex items-center gap-1">
-          Auto delete & repost <i class="fa-solid fa-chevron-right text-[9px] text-slate-400"></i>
+          Auto delete & repost <i class="fa-solid fa-chevron-right text-[9px] text-slate-400"></i> <button type="button" title="How Auto delete &amp; repost works" aria-label="How Auto delete and repost works" onclick="event.stopPropagation(); openGuide('repost')" class="w-4 h-4 rounded-full border border-blue-300 text-blue-600 text-[9px] font-black flex items-center justify-center cursor-pointer hover:bg-blue-50 shrink-0">?</button>
         </span>
         <label onclick="event.stopPropagation()" class="relative inline-flex items-center cursor-pointer">
           <input type="checkbox" id="chkRibbonRepost" onchange="toggleRibbonSetting('auto_repost')" class="sr-only peer">
@@ -2648,9 +2674,6 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       </div>
       <div>
         <p id="repostFrequencyLabel" class="text-[10px] text-slate-500">Every 3 days</p>
-        <span class="text-[10px] text-blue-600 flex items-center gap-1 pt-1 font-semibold" onclick="event.stopPropagation(); openGuide('repost')">
-          <i class="fa-solid fa-circle-info text-[9px]"></i> How it works
-        </span>
       </div>
     </div>
 
@@ -2658,17 +2681,14 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     <div onclick="openPostingSafetyModal()" class="glass-card ribbon-card rounded-xl p-3.5 flex flex-col justify-between shadow-sm space-y-2 cursor-pointer transition hover:border-blue-300">
       <div class="flex items-start justify-between">
         <span class="text-xs font-bold text-slate-900 flex items-center gap-1">
-          Safe posting limits <i class="fa-solid fa-chevron-right text-[9px] text-slate-400"></i>
+          Safe posting limits <i class="fa-solid fa-chevron-right text-[9px] text-slate-400"></i> <button type="button" title="How Safe posting limits work" aria-label="How Safe posting limits work" onclick="event.stopPropagation(); openGuide('safety')" class="w-4 h-4 rounded-full border border-blue-300 text-blue-600 text-[9px] font-black flex items-center justify-center cursor-pointer hover:bg-blue-50 shrink-0">?</button>
         </span>
       </div>
       <div>
-        <p id="ribbonSafetyLimitLabel" class="text-[10px] text-slate-500">Loading today’s count…</p>
+        <p id="ribbonSafetyLimitLabel" class="text-[10px] text-slate-500" title="Today only: cars posted today plus post jobs still queued, against your daily posting limit">Loading today’s count…</p>
         <div class="w-full bg-slate-200 rounded-full h-1 mt-1.5 mb-1.5">
           <div id="ribbonSafetyBar" class="bg-amber-500 h-1 rounded-full w-[2%]"></div>
         </div>
-        <span class="text-[10px] text-blue-600 flex items-center gap-1 font-semibold" onclick="event.stopPropagation(); openGuide('safety')">
-          <i class="fa-solid fa-circle-info text-[9px]"></i> How it works
-        </span>
       </div>
     </div>
 
@@ -2676,14 +2696,11 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     <div onclick="openPostingPreferencesModal()" class="glass-card ribbon-card rounded-xl p-3.5 flex flex-col justify-between shadow-sm space-y-2 cursor-pointer transition hover:border-blue-300">
       <div class="flex items-start justify-between">
         <span class="text-xs font-bold text-slate-900 flex items-center gap-1">
-          Posting preferences <i class="fa-solid fa-chevron-right text-[9px] text-slate-400"></i>
+          Posting preferences <i class="fa-solid fa-chevron-right text-[9px] text-slate-400"></i> <button type="button" title="How Posting preferences work" aria-label="How Posting preferences work" onclick="event.stopPropagation(); openGuide('preferences')" class="w-4 h-4 rounded-full border border-blue-300 text-blue-600 text-[9px] font-black flex items-center justify-center cursor-pointer hover:bg-blue-50 shrink-0">?</button>
         </span>
       </div>
       <div>
         <p id="ribbonPrefsStatusLabel" class="text-[10px] text-slate-500 truncate">AI text · Medium</p>
-        <span class="text-[10px] text-blue-600 flex items-center gap-1 pt-1 font-semibold" onclick="event.stopPropagation(); openGuide('preferences')">
-          <i class="fa-solid fa-circle-info text-[9px]"></i> How it works
-        </span>
       </div>
     </div>
 
@@ -2693,7 +2710,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
   <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-1">
     <div class="relative flex-1 max-w-xl">
       <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-      <input type="text" id="searchInput" oninput="handleInventorySearch()" placeholder="Search partial VIN, stock #, year, make or model" class="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-9 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-sm">
+      <input type="text" id="searchInput" oninput="handleInventorySearch()" placeholder="Search partial VIN, stock #, year, make, model, trim or color" class="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-9 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 shadow-sm">
       <button type="button" id="clearSearchBtn" onclick="clearInventorySearch()" title="Clear search" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 text-xs cursor-pointer">
         <i class="fa-solid fa-xmark"></i>
       </button>
@@ -2821,6 +2838,9 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
     <button onclick="toggleNeedsAttentionOnly()" id="needsPriceChip" style="display:none" class="px-3.5 py-1 rounded-full bg-amber-500 hover:bg-amber-600 text-white font-bold shadow-sm cursor-pointer items-center gap-1.5 shrink-0 whitespace-nowrap">
       <i class="fa-solid fa-triangle-exclamation text-[10px]"></i> <span id="needsPriceCount">0</span> need attention
     </button>
+    <button onclick="setAutoPostBlockerFilter('ready')" id="readyPill" style="display:none" title="Show only cars that pass every posting check: price, colors and photos all present" class="px-3.5 py-1 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold shadow-sm cursor-pointer items-center gap-1.5 shrink-0 whitespace-nowrap">
+      <i class="fa-solid fa-circle-check text-[10px]"></i> <span id="readyPillCount">0</span> ready to post
+    </button>
   </div>
   <div id="autoPostHealthBar" style="display:none" class="flex flex-wrap items-center gap-1.5 pt-1.5 text-xs"></div>
 
@@ -2840,14 +2860,18 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           <span>Add Vehicle</span>
       </button>
       <button
+          id="bulkRemoveSelectedBtn"
           onclick="bulkRemoveSelectedFromFacebook()"
-          class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-2 shadow-sm cursor-pointer">
+          disabled
+          class="px-4 py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-700 border border-rose-300 font-bold text-xs flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
           <i class="fa-solid fa-trash-can text-[10px]"></i>
           <span>Remove Selected</span>
       </button>
       <button
+          id="bulkPostSelectedBtn"
           onclick="bulkQueueSelectedVehicles()"
-          class="px-4 py-2 rounded-xl btn-gradient text-white font-bold text-xs flex items-center gap-2 shadow-sm cursor-pointer">
+          disabled
+          class="px-4 py-2 rounded-xl btn-gradient text-white font-bold text-xs flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">
           <i class="fa-solid fa-play text-[10px]"></i>
           <span>Post Selected</span>
       </button>
@@ -2862,7 +2886,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           <tr>
             <th class="py-3.5 px-4 w-10"></th>
             <th class="py-3.5 px-4 select-none">CAR <button type="button" class="ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-current bg-white/10 text-[10px] font-black text-blue-600 align-middle hover:bg-white/20" onclick="toggleHeaderSort('make')" title="Sort cars A–Z / Z–A" aria-label="Sort cars"><span id="sortArrowMake">↕</span></button></th>
-            <th class="py-3.5 px-4 select-none">PRICE <button type="button" class="ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-current bg-white/10 text-[10px] font-black text-blue-600 align-middle hover:bg-white/20" onclick="toggleHeaderSort('price')" title="Sort by price" aria-label="Sort by price"><span id="sortArrowPrice">↕</span></button> <span class="mx-1">&</span> MILES <button type="button" class="ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-current bg-white/10 text-[10px] font-black text-blue-600 align-middle hover:bg-white/20" onclick="toggleHeaderSort('miles')" title="Sort by mileage" aria-label="Sort by mileage"><span id="sortArrowMiles">↕</span></button></th>
+            <th class="py-3.5 px-4 select-none whitespace-nowrap">PRICE <button type="button" class="ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-current bg-white/10 text-[10px] font-black text-blue-600 align-middle hover:bg-white/20" onclick="toggleHeaderSort('price')" title="Sort by price" aria-label="Sort by price"><span id="sortArrowPrice">↕</span></button> <span class="mx-1">&</span> MILES <button type="button" class="ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-current bg-white/10 text-[10px] font-black text-blue-600 align-middle hover:bg-white/20" onclick="toggleHeaderSort('miles')" title="Sort by mileage" aria-label="Sort by mileage"><span id="sortArrowMiles">↕</span></button></th>
             <th class="py-3.5 px-4 select-none">STATUS <button type="button" class="ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-current bg-white/10 text-[10px] font-black text-blue-600 align-middle hover:bg-white/20" onclick="toggleHeaderSort('status')" title="Sort by status" aria-label="Sort by status"><span id="sortArrowStatus">↕</span></button></th>
             <th class="py-3.5 px-4 text-right">LAUNCH IT</th>
           </tr>
@@ -2887,6 +2911,11 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
 <!-- ============================================================================== -->
 <!-- ======================= SECTION 4: MODALS & DROPDOWNS START ================== -->
 <!-- ============================================================================== -->
+
+<!-- Posted-row Manage menu (UI polish, 2026-12-31): one fixed-position
+     menu, populated per car by togglePostedManageMenu — the same
+     pattern as the vehicle action dropdown below. -->
+<div id="postedManageMenu" class="fixed hidden z-50 w-56 glass-card rounded-2xl border border-slate-200 p-1.5 shadow-xl text-xs space-y-0.5 bg-white backdrop-blur-xl"></div>
 
 <!-- 1. Floating Actions Dropdown Menu -->
 <div id="vehicleActionDropdown" class="fixed hidden z-50 w-64 glass-card rounded-2xl border border-slate-200 p-1.5 shadow-xl text-xs space-y-0.5 bg-white backdrop-blur-xl" style="max-height: calc(100vh - 12px); overflow-y: auto;">
@@ -3659,6 +3688,10 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             Owner
           </button>
 
+          <button onclick="closeModal('settingsModal'); showGetStartedPage();" class="w-full text-left px-4 py-3 rounded-xl bg-slate-100 text-slate-600 font-semibold cursor-pointer">
+            Get Started
+          </button>
+
         </div>
 
       </div>
@@ -4125,6 +4158,65 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
               <div class="w-11 h-6 bg-slate-200 rounded-full peer-checked:bg-blue-600 after:absolute after:top-[2px] after:left-[2px] after:bg-white after:h-5 after:w-5 after:rounded-full after:transition-all peer-checked:after:translate-x-5"></div>
 
             </label>
+
+          </div>
+
+        </div>
+        <!-- OPERATING HOURS (Matthew, 2026-12-31) -->
+
+        <div class="glass-card rounded-2xl p-6">
+
+          <div class="flex items-center justify-between">
+
+            <div>
+
+              <h3 class="font-bold text-lg">
+                Operating hours
+              </h3>
+
+              <p class="text-sm text-slate-500">
+                Posts, reposts, price edits, and removals only go out during the hours you pick. Work queued outside your hours waits and goes out when they open. Syncing is not affected.
+              </p>
+
+            </div>
+
+            <label class="relative inline-flex items-center cursor-pointer">
+
+              <input
+                type="checkbox"
+                id="chkOperatingHours"
+                onchange="toggleOperatingHoursSetting(this)"
+                class="sr-only peer">
+
+              <div class="w-11 h-6 bg-slate-200 rounded-full peer-checked:bg-blue-600 after:absolute after:top-[2px] after:left-[2px] after:bg-white after:h-5 after:w-5 after:rounded-full after:transition-all peer-checked:after:translate-x-5"></div>
+
+            </label>
+
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3 mt-4">
+
+            <label class="flex items-center gap-2 text-sm text-slate-600">
+              From
+              <input
+                type="time"
+                id="opHoursStart"
+                value="09:00"
+                onchange="changeOperatingHoursTimes()"
+                class="border border-slate-300 rounded-lg px-2 py-1 text-sm text-slate-900 bg-white">
+            </label>
+
+            <label class="flex items-center gap-2 text-sm text-slate-600">
+              To
+              <input
+                type="time"
+                id="opHoursEnd"
+                value="21:00"
+                onchange="changeOperatingHoursTimes()"
+                class="border border-slate-300 rounded-lg px-2 py-1 text-sm text-slate-900 bg-white">
+            </label>
+
+            <span id="opHoursStatus" class="text-xs font-semibold text-slate-500"></span>
 
           </div>
 
@@ -5624,6 +5716,12 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
 <!-- ============================================================================== -->
 <!-- ======================= SECTION 5: JAVASCRIPT LOGIC START ==================== -->
 <!-- ============================================================================== -->
+<!-- Supabase JS Client: moved here from <head> (2026-12-31 PageSpeed fix).
+     In <head> it blocked first paint; nothing above this point uses the
+     supabase global (the only earlier inline script is DOM-only, and the
+     first touch is supabase.createClient at the top of the script below).
+     It stays a plain synchronous script, so execution order is unchanged. -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 const SUPABASE_URL = "https://api.autolaunch.org";
 const SUPABASE_KEY = "sb_publishable_hkEU-TniEPk-ShSxBZQ-kQ_zGrDUC8w";
@@ -5707,6 +5805,12 @@ document.addEventListener("click", function (e) {
     postToInstagram(vin);
   } else if (action === "post-tiktok") {
     openTikTokPostDialog(vin);
+  } else if (action === "posted-manage") {
+    togglePostedManageMenu({
+      stopPropagation: () => e.stopPropagation(),
+      preventDefault: () => e.preventDefault(),
+      currentTarget: el
+    }, vin);
   } else if (action === "row-dropdown") {
     toggleRowDropdown({
       stopPropagation: () => e.stopPropagation(),
@@ -5801,6 +5905,7 @@ function syncSelectAllCheckbox() {
   const selectedCount = selectable.filter(car => selectedCarVins.has(car.vin)).length;
   master.checked = selectable.length > 0 && selectedCount === selectable.length;
   master.indeterminate = selectedCount > 0 && selectedCount < selectable.length;
+  syncBulkActionButtons();
 }
 
 function syncInventorySelectionUI() {
@@ -5809,6 +5914,17 @@ function syncInventorySelectionUI() {
     chk.checked = !!vin && selectedCarVins.has(vin);
   });
   syncSelectAllCheckbox();
+}
+
+// Bulk actions (UI polish, 2026-12-31): Post Selected / Remove
+// Selected sit in the Select All bar and dim out entirely while
+// nothing is checked, so an inactive bulk action never looks live.
+function syncBulkActionButtons() {
+  const none = selectedCarVins.size === 0;
+  ["bulkPostSelectedBtn", "bulkRemoveSelectedBtn"].forEach(id => {
+    const b = document.getElementById(id);
+    if (b) b.disabled = none;
+  });
 }
 
 document.addEventListener("change", function (e) {
@@ -5978,14 +6094,131 @@ let autoSyncEnabled = true;
 let keepPcAwakeEnabled = true;
 // Vacation mode (Matthew, 2026-11-30): user_settings
 // .vacation_mode_enabled. DEFAULT OFF — only an explicit saved
-// true turns it on. While it is on, this account is paused end
-// to end: the app queues no automatic work (the sold-exit
-// auto-removal checks it), the box anchor scheduler skips the
-// account, the Instagram finisher skips it, and the helper
-// (v2.1.174+) claims nothing at all — not even rows already
-// queued. Manual actions stay possible in the UI; turning it
+// true turns it on. While it is on, posting work pauses for
+// this account: no new posts, no reposts, no price edits go
+// out, and rows already queued for those actions wait. SOLD
+// CARS STILL COME DOWN (Matthew, 2026-12-31): the sold-exit
+// auto-removal queues its delete as usual, and the helper's
+// claim gate lets delete rows through during vacation, so a
+// sold listing never sits live just because the rep is away.
+// The box anchor scheduler keeps syncing the account (that is
+// how exits are noticed) and the Instagram finisher keeps
+// handling sold cars; both stand down for posting work only.
+// Manual actions stay possible in the UI; turning vacation
 // back off resumes everything, queued rows included.
 let vacationModeEnabled = false;
+// Operating hours (Matthew, 2026-12-31): user_settings
+// .operating_hours_enabled + .operating_hours_start /
+// .operating_hours_end (the user's local wall-clock times) +
+// .operating_hours_timezone (the IANA name captured from this
+// browser at save time, the preferred-sync pattern, so the
+// helper judges the window on the user's own clock at claim
+// time). DEFAULT OFF: only an explicit saved true turns the
+// gate on, and absent start/end values mean no window. While
+// the gate is on, outbound work (posts, reposts, price edits,
+// deletes) only goes out inside the window: queue rows still
+// queue outside the window and are held at claim until it
+// opens. Vacation mode decides WHAT may go out; operating
+// hours decide WHEN anything goes out, vacation-exempt
+// deletes included. Sync and scraping are inbound and are
+// never gated. Reel rendering is not gated either; a reel's
+// post job is an outbound post and is gated like any post.
+let operatingHoursEnabled = false;
+let operatingHoursStart = null;
+let operatingHoursEnd = null;
+let operatingHoursTimezone = null;
+
+// [PURE-OPHOURS-BEGIN] — extracted and unit-exercised by the
+// smoke harness; keep free of DOM/supabase references.
+function ophoursToMinutes(value) {
+  if (value === null || value === undefined) return null;
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(value).trim());
+  if (!m) return null;
+  const hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  if (isNaN(hh) || isNaN(mm) || hh > 23 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+function ophoursMinutesInTimezone(tzName, dateObj) {
+  const d = dateObj instanceof Date ? dateObj : new Date();
+  let parts = null;
+  try {
+    parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tzName || undefined,
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }).formatToParts(d);
+  } catch (e) {
+    try {
+      parts = new Intl.DateTimeFormat("en-US", {
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+      }).formatToParts(d);
+    } catch (e2) { parts = null; }
+  }
+  if (!parts) return d.getHours() * 60 + d.getMinutes();
+  let hh = 0;
+  let mm = 0;
+  for (const p of parts) {
+    if (p.type === "hour") hh = parseInt(p.value, 10) % 24;
+    if (p.type === "minute") mm = parseInt(p.value, 10);
+  }
+  return (isNaN(hh) ? 0 : hh) * 60 + (isNaN(mm) ? 0 : mm);
+}
+function ophoursWindowOpen(nowMin, startMin, endMin) {
+  if (startMin === null || endMin === null) return true;
+  if (startMin === endMin) return true;
+  if (startMin < endMin) return nowMin >= startMin && nowMin < endMin;
+  return nowMin >= startMin || nowMin < endMin;
+}
+function ophoursEvaluate(enabled, startValue, endValue, tzName, dateObj) {
+  const startMin = ophoursToMinutes(startValue);
+  const endMin = ophoursToMinutes(endValue);
+  const nowMin = ophoursMinutesInTimezone(tzName, dateObj);
+  if (!enabled || startMin === null || endMin === null) {
+    return { open: true, nowMin: nowMin, startMin: startMin, endMin: endMin };
+  }
+  return {
+    open: ophoursWindowOpen(nowMin, startMin, endMin),
+    nowMin: nowMin, startMin: startMin, endMin: endMin
+  };
+}
+// [PURE-OPHOURS-END]
+
+function ophoursFormatMinutes(totalMin) {
+  if (totalMin === null || totalMin === undefined) return "";
+  let hh = Math.floor(totalMin / 60) % 24;
+  const mm = totalMin % 60;
+  const suffix = hh >= 12 ? "PM" : "AM";
+  hh = hh % 12;
+  if (hh === 0) hh = 12;
+  return hh + ":" + String(mm).padStart(2, "0") + " " + suffix;
+}
+function operatingHoursGateOpen() {
+  return ophoursEvaluate(operatingHoursEnabled, operatingHoursStart,
+    operatingHoursEnd, operatingHoursTimezone, new Date()).open;
+}
+function operatingHoursWindowLabel() {
+  const s = ophoursToMinutes(operatingHoursStart);
+  const e = ophoursToMinutes(operatingHoursEnd);
+  if (s === null || e === null) return "";
+  return ophoursFormatMinutes(s) + " to " + ophoursFormatMinutes(e);
+}
+// Appended to manual post confirmations: empty while the
+// window is open (or the gate is off), otherwise one plain
+// sentence saying the job waits for the window.
+function operatingHoursHeldNote() {
+  if (!operatingHoursEnabled || operatingHoursGateOpen()) return "";
+  const label = operatingHoursWindowLabel();
+  if (!label) return "";
+  return "\n\nOperating hours: your window is " + label +
+    ", so this will go out when your hours open.";
+}
+// Shown where a direct post (no queue to hold it) is stopped
+// by the gate: the TikTok dialog's status line.
+function operatingHoursClosedMessage() {
+  const label = operatingHoursWindowLabel();
+  return "Operating hours: your window is " + label +
+    ". Posting is held until your hours open. To post right now, turn Operating hours off in Settings.";
+}
 // Dual monitors (Matthew, 2026-12-03): user_settings
 // .dual_monitor_enabled. DEFAULT OFF — only an explicit saved
 // true turns it on. While it is on, the helper (v2.1.187+) may
@@ -13108,6 +13341,16 @@ updateLastSyncDisplay();
         vacationModeEnabled = !!data.vacation_mode_enabled;
         renderVacationModeControl();
       }
+      // Operating hours: absent columns leave the default (OFF,
+      // no window). Start/end arrive as "HH:MM:SS" from the time
+      // columns; the pickers and the gate work in "HH:MM".
+      if (data.operating_hours_enabled !== undefined && data.operating_hours_enabled !== null) {
+        operatingHoursEnabled = !!data.operating_hours_enabled;
+      }
+      if (data.operating_hours_start) operatingHoursStart = String(data.operating_hours_start).slice(0, 5);
+      if (data.operating_hours_end) operatingHoursEnd = String(data.operating_hours_end).slice(0, 5);
+      if (data.operating_hours_timezone !== undefined) operatingHoursTimezone = data.operating_hours_timezone || null;
+      renderOperatingHoursControl();
       // Dual monitors: absent column leaves the default (OFF).
       if (data.dual_monitor_enabled !== undefined && data.dual_monitor_enabled !== null) {
         dualMonitorEnabled = !!data.dual_monitor_enabled;
@@ -13531,6 +13774,7 @@ async function refreshSyncSummary() {
         const cardText = document.getElementById("syncSummaryCardText");
         if (card && cardText) {
             cardText.textContent = text;
+            card.title = "Counts from the last sync run only. Post Queue (sidebar) counts everything still waiting; Safe posting limits counts today only.";
             card.classList.remove("hidden");
         }
 
@@ -13826,11 +14070,11 @@ function updateInventoryCounts() {
   const activeCount = rawInventory.filter(c => !isSold(c)).length;
   const unpostedCount = rawInventory.filter(c => !c.marketplace_posted_at && !isSold(c)).length;
 
-  document.getElementById("topCarsCountLabel").innerText = `${rawInventory.length} Vehicles`;
-  document.getElementById("showingCountBold").innerText = rawInventory.length;
-  document.getElementById("pillActiveCount").innerText = activeCount;
-  document.getElementById("pillUnpostedCount").innerText = unpostedCount;
-  document.getElementById("pillPostedCount").innerText = postedCount;
+  document.getElementById("topCarsCountLabel").innerText = `${rawInventory.length.toLocaleString("en-US")} Vehicles`;
+  document.getElementById("showingCountBold").innerText = rawInventory.length.toLocaleString("en-US");
+  document.getElementById("pillActiveCount").innerText = activeCount.toLocaleString("en-US");
+  document.getElementById("pillUnpostedCount").innerText = unpostedCount.toLocaleString("en-US");
+  document.getElementById("pillPostedCount").innerText = postedCount.toLocaleString("en-US");
 }
 
 // =====================================================================
@@ -14284,7 +14528,7 @@ function populateFilterDropdowns() {
 
     locationSelect.innerHTML =
         '<option value="">All Locations</option>' +
-        locations.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join("");
+        locations.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(formatLocationDisplay(v))}</option>`).join("");
 
     yearSelect.innerHTML =
         '<option value="">All Years</option>' +
@@ -14368,9 +14612,9 @@ function handleInventorySearch() {
   const clearBtn = document.getElementById("clearSearchBtn");
   if (clearBtn) clearBtn.classList.toggle("hidden", !(input && input.value));
   // Debounced: filtering re-renders the whole list, so don't pay it per
-  // keystroke — 150 ms after the last key is soon enough to feel instant.
+  // keystroke — 225 ms after the last key is soon enough to feel instant.
   if (inventorySearchTimer) clearTimeout(inventorySearchTimer);
-  inventorySearchTimer = setTimeout(applyFilters, 150);
+  inventorySearchTimer = setTimeout(applyFilters, 225);
 }
 function clearInventorySearch() {
   const input = document.getElementById("searchInput");
@@ -14534,6 +14778,20 @@ if (filterMileageRange) {
     if (md) return md;
     return (b.year || 0) - (a.year || 0);
   };
+  // "Newest first" (UI polish bug fix, 2026-12-31): newest ARRIVALS
+  // first — first_seen descending. The old default comparator sorted
+  // by model year alone, so a car that arrived this morning in a 2024
+  // model year sorted under a stale 2027 that has sat for months, and
+  // a fresh sync batch read as price order. Cars with no first_seen
+  // sink to the bottom; ties fall through byMake (make, model, year).
+  const byNewest = (a, b) => {
+    const fa = a.first_seen ? Date.parse(a.first_seen) : NaN;
+    const fb = b.first_seen ? Date.parse(b.first_seen) : NaN;
+    const ta = isNaN(fa) ? 0 : fa;
+    const tb = isNaN(fb) ? 0 : fb;
+    if (tb !== ta) return tb - ta;
+    return byMake(a, b);
+  };
   filtered.sort((a, b) => {
     if (sort === "make_asc") return byMake(a, b);
     if (sort === "make_desc") return byMake(b, a);
@@ -14550,14 +14808,14 @@ if (filterMileageRange) {
       const d = rank(a) - rank(b);
       return (sort === "status_asc" ? d : -d) || byMake(a, b);
     }
-    return (b.year || 0) - (a.year || 0);
+    return byNewest(a, b);
   });
   syncSortArrows(sort);
   window.currentFilteredInventory = filtered;
   pruneSelectedCarVins();
 
 // Pre-first-load renders must not state "Showing 0 cars" as fact.
-document.getElementById("showingCountBold").innerText = (!inventoryLoadedOnce && !inventoryLoadFailed) ? "\u2026" : filtered.length;
+document.getElementById("showingCountBold").innerText = (!inventoryLoadedOnce && !inventoryLoadFailed) ? "\u2026" : filtered.length.toLocaleString("en-US");
 renderTableRows(filtered);
 syncInventorySelectionUI();
 updateClearFiltersVisibility();
@@ -14567,12 +14825,39 @@ updateMobileFilterBadge();
 // a missing required color); clicking it filters to exactly those cars.
 const npChip = document.getElementById("needsPriceChip");
 if (npChip) {
-  const npCount = rawInventory.filter(c => !isSold(c) && carNeedsAttention(c)).length;
-  document.getElementById("needsPriceCount").innerText = npCount;
+  const npCars = rawInventory.filter(c => !isSold(c) && carNeedsAttention(c));
+  const npCount = npCars.length;
+  document.getElementById("needsPriceCount").innerText = npCount.toLocaleString("en-US");
+  // Tooltip (UI polish, 2026-12-31): the split by the app's own
+  // attention reasons — no price, missing exterior color, missing
+  // interior color — counted live from hasPrice/postingGaps, the same
+  // predicates that produce the headline count. A car can carry more
+  // than one reason, so the parts can add up past the headline.
+  const npNoPrice = npCars.filter(c => !hasPrice(c)).length;
+  const npExt = npCars.filter(c => postingGaps(c).some(g => g.key === "color")).length;
+  const npInt = npCars.filter(c => postingGaps(c).some(g => g.key === "interior_color")).length;
+  const npParts = [];
+  if (npNoPrice) npParts.push(npNoPrice.toLocaleString("en-US") + " need a price");
+  if (npExt) npParts.push(npExt.toLocaleString("en-US") + " missing exterior color");
+  if (npInt) npParts.push(npInt.toLocaleString("en-US") + " missing interior color");
+  npChip.title = npParts.length
+    ? "Why these cars can't post yet: " + npParts.join(" · ") + ". Click to show only these cars."
+    : "Click to show only these cars.";
   npChip.style.display = npCount > 0 ? "inline-flex" : "none";
   npChip.classList.toggle("ring-2", needsAttentionOnly);
   npChip.classList.toggle("ring-amber-800", needsAttentionOnly);
   npChip.classList.toggle("bg-amber-700", needsAttentionOnly);
+}
+const rdyPill = document.getElementById("readyPill");
+if (rdyPill) {
+  const rdyCount = rawInventory.filter(c => autoPostBlockerOf(c) === "ready").length;
+  const rdyCountEl = document.getElementById("readyPillCount");
+  if (rdyCountEl) rdyCountEl.innerText = rdyCount.toLocaleString("en-US");
+  rdyPill.style.display = rdyCount > 0 ? "inline-flex" : "none";
+  const rdyActive = autoPostBlockerFilter === "ready";
+  rdyPill.classList.toggle("ring-2", rdyActive);
+  rdyPill.classList.toggle("ring-emerald-800", rdyActive);
+  rdyPill.classList.toggle("bg-emerald-700", rdyActive);
 }
 renderAutoPostHealth();
 }
@@ -14643,7 +14928,7 @@ window.addEventListener("resize", function () {
 // chunks appended by showMoreGridCars() / showMoreTableRows().
 const GRID_CHUNK_SIZE = 60;
 let gridChunkState = { cars: [], shown: 0, key: "" };
-const TABLE_CHUNK_SIZE = 100;
+const TABLE_CHUNK_SIZE = 30;
 let tableChunkState = { cars: [], shown: 0, key: "" };
 
 // Identity of a filtered list = its length + ordered VINs. A background
@@ -14663,7 +14948,7 @@ function preservedShown(state, cars, size) {
 
 function gridShowMoreButtonHtml() {
   const remaining = gridChunkState.cars.length - gridChunkState.shown;
-  return `<button type="button" id="gridShowMoreBtn" onclick="showMoreGridCars()" class="col-span-full w-full py-3.5 rounded-2xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-sm shadow-sm cursor-pointer">Show more cars <span class="text-slate-400 font-semibold">(${remaining} more)</span></button>`;
+  return `<button type="button" id="gridShowMoreBtn" onclick="showMoreGridCars()" class="col-span-full w-full py-3.5 rounded-2xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-sm shadow-sm cursor-pointer">Show more cars <span class="text-slate-400 font-semibold">(${remaining.toLocaleString("en-US")} more)</span></button>`;
 }
 
 function showMoreGridCars() {
@@ -14687,7 +14972,7 @@ function showMoreGridCars() {
 
 function tableShowMoreRowHtml() {
   const remaining = tableChunkState.cars.length - tableChunkState.shown;
-  return `<tr id="tableShowMoreRow"><td colspan="5" class="py-4 px-4"><button type="button" id="tableShowMoreBtn" onclick="showMoreTableRows()" class="w-full py-3.5 rounded-2xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-sm shadow-sm cursor-pointer">Show more cars <span class="text-slate-400 font-semibold">(${remaining} more)</span></button></td></tr>`;
+  return `<tr id="tableShowMoreRow"><td colspan="5" class="py-4 px-4"><button type="button" id="tableShowMoreBtn" onclick="showMoreTableRows()" class="w-full py-3.5 rounded-2xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-sm shadow-sm cursor-pointer">Show more cars <span class="text-slate-400 font-semibold">(${remaining.toLocaleString("en-US")} more)</span></button></td></tr>`;
 }
 
 function showMoreTableRows() {
@@ -14884,6 +15169,70 @@ function carColorsHtml(car) {
     ? `<span class="text-amber-600 font-bold">${label}: missing</span>`
     : `<span>${label}: ${escapeHtml(val)}</span>`;
   return `<div class="text-[10px] text-slate-500 mt-1 flex items-center gap-1.5 flex-wrap">${part("Ext", car.color)}<span class="text-slate-300">•</span>${part("Int", car.interior_color)}</div>`;
+}
+
+// LOCATION DISPLAY FORMAT (UI polish, 2026-12-31): the dealer feed's
+// punctuation is inconsistent ("Moses Factory Outlet-Corridor G",
+// "Moses Mitsubishi / Toyota -- Morgantown"). Display sinks normalize
+// hyphen spacing to a single " - " through this one function. It is
+// applied ONLY where text is painted for a human — never to a value
+// that gets stored, compared, or sent anywhere: filter option values,
+// the auto-post location checkboxes' data attributes and the stored
+// filter itself all keep the displayLocation() output untouched.
+function formatLocationDisplay(name) {
+  if (!name) return name;
+  return String(name).replace(/\s*-+\s*/g, " - ").replace(/\s{2,}/g, " ").trim();
+}
+
+// ROW IDENTITY TAGS (UI polish, 2026-12-31): the condition tag says
+// what the car IS (the feed's condition field; Certified Pre-Owned
+// shortens to CPO), and "Just added" marks a genuine recent arrival
+// (first_seen inside the last 7 days). Together they replace the old
+// "New arrival" pill, which the row template printed UNCONDITIONALLY
+// on every car — there was no date check at all, so a car first seen
+// in October wore it in December and every rendered row carried it.
+function carConditionTagHtml(car) {
+  const c = String((car && car.condition) || "").trim();
+  if (!c) return "";
+  const label = c === "Certified Pre-Owned" ? "CPO" : c;
+  const cls = c === "New"
+    ? "text-sky-700 bg-sky-50 border-sky-200"
+    : c === "Certified Pre-Owned"
+      ? "text-indigo-700 bg-indigo-50 border-indigo-200"
+      : "text-slate-600 bg-slate-100 border-slate-200";
+  return `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full border inline-block mt-1 ${cls}">${escapeHtml(label)}</span>`;
+}
+function carJustAddedHtml(car) {
+  const fs = car && car.first_seen ? Date.parse(car.first_seen) : NaN;
+  if (isNaN(fs)) return "";
+  const age = Date.now() - fs;
+  if (age < 0 || age > 7 * 86400000) return "";
+  return `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 inline-block mt-1 ml-1"><span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1"></span>Just added</span>`;
+}
+
+// THUMBNAILS (UI polish, 2026-12-31): DealerOn image URLs carry a
+// width= parameter the CDN honors (verified against live inventory:
+// 2,396 of 2,411 active cover URLs carry one, at width=1600 or 500).
+// List thumbnails ask for a smaller rendition of the SAME image —
+// nothing is hosted or copied. URLs without the parameter pass
+// through unchanged.
+function thumbPhotoUrl(url, width) {
+  if (!url || typeof url !== "string") return url;
+  return url.replace(/width=\d+/, "width=" + width);
+}
+
+// "Updates needed" naming (UI polish, 2026-12-31): the row button
+// names the actual missing field(s) from postingGaps instead of the
+// generic label; the tooltip lists the full field names.
+function updatesNeededLabel(car) {
+  const gaps = postingGaps(car);
+  if (!gaps.length) return { label: "Updates needed", title: "" };
+  const short = { color: "Ext. Color", interior_color: "Int. Color" };
+  const names = gaps.map(g => short[g.key] || g.label);
+  return {
+    label: names.length === 1 ? "Add " + names[0] : "Add " + names.join(" + "),
+    title: "Missing: " + gaps.map(g => g.label).join(", ")
+  };
 }
 
 // MODEL/MAKE DISPLAY (2026-10-23): older scrapes stored some models
@@ -15200,15 +15549,15 @@ function renderAutoPostHealth() {
     return `<button type="button" onclick="setAutoPostBlockerFilter('${kind}')" title="${title}" class="px-2.5 py-0.5 rounded-full border font-semibold cursor-pointer ${cls}${active ? " ring-2 ring-slate-700" : ""}">${label}</button>`;
   };
   let html = `<span class="font-bold text-slate-500 uppercase tracking-wider text-[10px]">Auto-post</span>`;
-  html += chip("ready", `✓ ${counts.ready} ready to post`, "bg-emerald-50 text-emerald-700 border-emerald-300", "Pass every auto-post filter — these queue on the next sync");
+  html += chip("ready", `✓ ${counts.ready.toLocaleString("en-US")} ready to post`, "bg-emerald-50 text-emerald-700 border-emerald-300", "Pass every auto-post filter — these queue on the next sync");
   if (held) {
     html += `<span class="text-slate-400">held back:</span>`;
-    if (counts.price) html += chip("price", `${counts.price} need a price`, "bg-amber-50 text-amber-700 border-amber-300", "No usable price — the auto-poster skips cars without one");
-    if (counts.colors) html += chip("colors", `${counts.colors} missing colors`, "bg-amber-50 text-amber-700 border-amber-300", "Exterior or interior color missing (or still 'Standard') in the dealer feed");
-    if (counts.photos) html += chip("photos", `${counts.photos} need photos`, "bg-amber-50 text-amber-700 border-amber-300", `Fewer than your minimum of ${selectedMinPhotos} usable photos`);
+    if (counts.price) html += chip("price", `${counts.price.toLocaleString("en-US")} need a price`, "bg-amber-50 text-amber-700 border-amber-300", "No usable price — the auto-poster skips cars without one");
+    if (counts.colors) html += chip("colors", `${counts.colors.toLocaleString("en-US")} missing colors`, "bg-amber-50 text-amber-700 border-amber-300", "Exterior or interior color missing (or still 'Standard') in the dealer feed");
+    if (counts.photos) html += chip("photos", `${counts.photos.toLocaleString("en-US")} need photos`, "bg-amber-50 text-amber-700 border-amber-300", `Fewer than your minimum of ${selectedMinPhotos} usable photos`);
   }
-  if (counts.filter) html += chip("filter", `${counts.filter} outside your posting filter`, "bg-white text-slate-500 border-slate-300", "Outside the locations / conditions picked in Automation — widen the filter there to include them");
-  if (flaggedCount) html += chip("novideo", `${flaggedCount} posted without video`, "bg-sky-50 text-sky-700 border-sky-300", "Posted today without their VIN Reel video — the render failed or the wait timed out, so the post went up without it (it never holds a car back)");
+  if (counts.filter) html += chip("filter", `${counts.filter.toLocaleString("en-US")} outside your posting filter`, "bg-white text-slate-500 border-slate-300", "Outside the locations / conditions picked in Automation — widen the filter there to include them");
+  if (flaggedCount) html += chip("novideo", `${flaggedCount.toLocaleString("en-US")} posted without video`, "bg-sky-50 text-sky-700 border-sky-300", "Posted today without their VIN Reel video — the render failed or the wait timed out, so the post went up without it (it never holds a car back)");
   bar.innerHTML = html;
   bar.style.display = "flex";
 }
@@ -15234,7 +15583,7 @@ function toggleNeedsAttentionOnly() {
 function carfaxBtnHtml(car, vinAttr, extraCls) {
   const url = car && car.carfax_url != null ? String(car.carfax_url).trim() : "";
   if (!/^https?:\/\//i.test(url)) return "";
-  return `<button data-action="carfax-copy" data-vin="${vinAttr}" title="Open this car's CARFAX report in a new tab (also copies the link)" class="h-8${extraCls || ""} px-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center gap-1.5 cursor-pointer transition">
+  return `<button data-action="carfax-copy" data-vin="${vinAttr}" title="Open this car's CARFAX report in a new tab (also copies the link)" aria-label="CARFAX report" class="h-8${extraCls || ""} px-2.5 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center gap-1.5 cursor-pointer transition">
           <i class="fa-solid fa-file-lines text-xs"></i><span class="text-[11px] font-bold tracking-wide">CARFAX</span>
         </button>`;
 }
@@ -15273,6 +15622,7 @@ function gridCardHtml(car) {
     let photoUrl = car.image_url;
     if (photoUrl && photoUrl.startsWith('//')) photoUrl = 'https:' + photoUrl;
     if (!photoUrl || photoUrl.includes('/static/') || !/^https?:\/\//i.test(photoUrl)) photoUrl = FALLBACK_IMAGE;
+    photoUrl = thumbPhotoUrl(photoUrl, 800);
     photoUrl = escapeHtml(photoUrl);
     const vinAttr = escapeHtml(car.vin || '');
 
@@ -15282,6 +15632,7 @@ function gridCardHtml(car) {
     const isQueued = postingQueue.some(i => i.vin === car.vin && i.status === 'pending');
     const removalPending = postingQueue.some(i => i.vin === car.vin && i.action === 'delete' && (i.status === 'pending' || i.status === 'processing'));
     const sharePending = postingQueue.some(i => i.vin === car.vin && i.action === 'share' && (i.status === 'pending' || i.status === 'processing'));
+    const gapsInfo = updatesNeededLabel(car);
 
     const isSold = (car.status || "").toLowerCase() === "sold";
     const statusChip = isSold && removalPending
@@ -15332,9 +15683,9 @@ function gridCardHtml(car) {
            <span>Add price to post</span>
          </button>`
       : postingGaps(car).length
-      ? `<button data-action="complete-vehicle" data-vin="${vinAttr}" class="flex-1 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition cursor-pointer">
+      ? `<button data-action="complete-vehicle" data-vin="${vinAttr}" title="${escapeHtml(gapsInfo.title)}" class="flex-1 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition cursor-pointer">
            <i class="fa-solid fa-triangle-exclamation text-[10px]"></i>
-           <span>Updates needed</span>
+           <span>${escapeHtml(gapsInfo.label)}</span>
          </button>`
       : `<button data-action="enqueue" data-vin="${vinAttr}" class="flex-1 px-4 py-2 rounded-xl ${isQueued ? 'bg-indigo-600' : 'btn-gradient'} text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition cursor-pointer">
            <i class="fa-solid fa-paper-plane text-[10px]"></i>
@@ -15344,7 +15695,7 @@ function gridCardHtml(car) {
     return `<div class="glass-card rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden flex flex-col">
       <div class="relative">
         <div data-action="details" data-vin="${vinAttr}" class="cursor-pointer">
-          <img loading="lazy" src="${photoUrl}" onerror="this.src='${FALLBACK_IMAGE}'" class="w-full h-44 object-cover">
+          <img loading="lazy" decoding="async" src="${photoUrl}" onerror="this.src='${FALLBACK_IMAGE}'" class="w-full h-44 object-cover">
         </div>
         <label class="absolute top-2 left-2 bg-white/95 rounded-lg px-1.5 py-1 shadow-sm cursor-pointer flex items-center">
           <input type="checkbox" data-vin="${vinAttr}" ${selectedCarVins.has(car.vin) ? "checked" : ""} class="car-select-chk rounded text-blue-600 bg-white border-slate-300 w-4 h-4 cursor-pointer">
@@ -15353,11 +15704,12 @@ function gridCardHtml(car) {
       </div>
       <div class="p-4 pb-2 flex-1">
         <div data-action="details" data-vin="${vinAttr}" class="cursor-pointer">
-          <strong class="text-sm font-bold text-slate-950 block leading-tight">${escapeHtml(car.year || '')} ${escapeHtml(displayMakeText(car.make) || '')} ${escapeHtml(displayModelText(car.model) || '')}</strong>
+          <strong class="text-sm font-bold text-slate-950 block leading-tight">${escapeHtml(car.year || '')} ${escapeHtml(displayMakeText(car.make) || '')} ${escapeHtml(displayModelText(car.model) || '')}${car.trim ? ' ' + escapeHtml(String(car.trim)) : ''}</strong>
         </div>
         <div class="text-[11px] text-slate-500 mt-1">Stock: ${escapeHtml(car.stock_num || car.stock_number || 'N/A')} &bull; VIN: ${escapeHtml(car.vin || 'N/A')}</div>
         ${carColorsHtml(car)}
-        ${car.location_name ? `<div class="mt-1.5"><span class="text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">${escapeHtml(displayLocation(car.location_name))}</span></div>` : ''}
+        ${car.location_name ? `<div class="mt-1.5"><span class="text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">${escapeHtml(formatLocationDisplay(displayLocation(car.location_name)))}</span></div>` : ''}
+        ${carConditionTagHtml(car)}${carJustAddedHtml(car)}
         ${vinReelChipHtml(car)}
         ${userVideoChipHtml(car)}
         <div class="flex items-baseline gap-2.5 pt-2">
@@ -15369,16 +15721,16 @@ function gridCardHtml(car) {
       </div>
       <div class="px-4 pb-4 pt-1 flex items-center gap-2">
         ${actions}
-        <button data-action="listing-copy" data-vin="${vinAttr}" title="AI listing copy — Marketplace, TikTok & Page versions written from this car's real data" class="ai-gradient-btn w-8 h-8 shrink-0 rounded-xl flex items-center justify-center cursor-pointer">
+        <button data-action="listing-copy" data-vin="${vinAttr}" title="AI listing copy — Marketplace, TikTok & Page versions written from this car's real data" aria-label="AI listing copy" class="ai-gradient-btn w-8 h-8 shrink-0 rounded-xl flex items-center justify-center cursor-pointer">
           <i class="fa-solid fa-wand-magic-sparkles text-xs"></i>
         </button>
-        <button data-action="vin-reel" data-vin="${vinAttr}" title="VIN Reel — a narrated showcase video of this car" class="w-8 h-8 shrink-0 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
+        <button data-action="vin-reel" data-vin="${vinAttr}" title="VIN Reel — a narrated showcase video of this car" aria-label="VIN Reel" class="w-8 h-8 shrink-0 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
           <i class="fa-solid fa-clapperboard text-xs"></i>
         </button>
         ${carfaxBtnHtml(car, vinAttr, " shrink-0")}
         ${instagramPostBtnHtml(vinAttr, " shrink-0")}
         ${tiktokPostBtnHtml(vinAttr, " shrink-0")}
-        <button data-action="row-dropdown" data-vin="${vinAttr}" class="w-8 h-8 shrink-0 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
+        <button data-action="row-dropdown" data-vin="${vinAttr}" title="More actions" aria-label="More actions" class="w-8 h-8 shrink-0 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
           <i class="fa-solid fa-ellipsis text-xs"></i>
         </button>
       </div>
@@ -15419,9 +15771,10 @@ function inventoryEmptyStateHtml(kind) {
       ? '<tr><td colspan="5" class="py-16 text-center text-slate-400 text-xs">' + inner + '</td></tr>'
       : '<div class="col-span-full py-16 text-center text-slate-400 text-xs">' + inner + '</div>';
   }
+  const noMatchInner = 'No vehicles match these filters. <button type="button" onclick="clearFilters()" class="font-bold text-blue-600 underline cursor-pointer">Clear filters</button>';
   return kind === "table"
-    ? '<tr><td colspan="5" class="py-16 text-center text-slate-400 text-xs">No cars match those filters. Loosen one up and they\'ll roll right back in.</td></tr>'
-    : '<div class="col-span-full py-16 text-center text-slate-400 text-xs">No cars match those filters. Loosen one up and they\'ll roll right back in.</div>';
+    ? '<tr><td colspan="5" class="py-16 text-center text-slate-400 text-xs">' + noMatchInner + '</td></tr>'
+    : '<div class="col-span-full py-16 text-center text-slate-400 text-xs">' + noMatchInner + '</div>';
 }
 
 function renderGridRows(cars) {
@@ -15469,6 +15822,7 @@ function tableRowHtml(car) {
     let photoUrl = car.image_url;
     if (photoUrl && photoUrl.startsWith('//')) photoUrl = 'https:' + photoUrl;
     if (!photoUrl || photoUrl.includes('/static/') || !/^https?:\/\//i.test(photoUrl)) photoUrl = FALLBACK_IMAGE;
+    photoUrl = thumbPhotoUrl(photoUrl, 400);
     photoUrl = escapeHtml(photoUrl);
     const vinAttr = escapeHtml(car.vin || '');
 
@@ -15482,6 +15836,7 @@ function tableRowHtml(car) {
     // state is "Removal queued" — not Posted, not Not Posted.
     const removalPending = postingQueue.some(i => i.vin === car.vin && i.action === 'delete' && (i.status === 'pending' || i.status === 'processing'));
     const sharePending = postingQueue.some(i => i.vin === car.vin && i.action === 'share' && (i.status === 'pending' || i.status === 'processing'));
+    const gapsInfo = updatesNeededLabel(car);
 
     return `<tr class="table-row-vibrant transition border-b border-slate-100 group">
       <td class="py-4 px-4 text-center">
@@ -15493,11 +15848,11 @@ function tableRowHtml(car) {
     data-action="details" data-vin="${vinAttr}"
     class="flex items-center gap-3.5 cursor-pointer hover:bg-slate-50 rounded-xl p-2 transition"
   >
-    <img loading="lazy" src="${photoUrl}" onerror="this.src='${FALLBACK_IMAGE}'" class="w-16 h-12 rounded-xl object-cover border border-slate-200 shrink-0 shadow-sm">
+    <img loading="lazy" decoding="async" src="${photoUrl}" onerror="this.src='${FALLBACK_IMAGE}'" class="w-16 h-12 rounded-xl object-cover border border-slate-200 shrink-0 shadow-sm">
 
     <div>
   <strong class="text-xs font-bold text-slate-950 block leading-tight">
-    ${escapeHtml(car.year || '')} ${escapeHtml(displayMakeText(car.make) || '')} ${escapeHtml(displayModelText(car.model) || '')}
+    ${escapeHtml(car.year || '')} ${escapeHtml(displayMakeText(car.make) || '')} ${escapeHtml(displayModelText(car.model) || '')}${car.trim ? ' ' + escapeHtml(String(car.trim)) : ''}
   </strong>
 
   <div class="text-[10px] text-slate-500 mt-1">
@@ -15511,14 +15866,12 @@ function tableRowHtml(car) {
 ${car.location_name ? `
 <div class="mt-1">
     <span class="text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
-        ${escapeHtml(displayLocation(car.location_name))}
+        ${escapeHtml(formatLocationDisplay(displayLocation(car.location_name)))}
     </span>
 </div>
 ` : ''}
 
-  <span class="text-[10px] font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200 inline-block mt-1">
-    New arrival
-  </span>
+  ${carConditionTagHtml(car)}${carJustAddedHtml(car)}
 
   ${carColorsHtml(car)}
 </div>
@@ -15584,23 +15937,9 @@ ${car.location_name ? `
       <td class="py-4 px-4 text-right">
         <div class="flex items-center justify-end gap-2 relative">
           ${isPosted
-            ? `<button data-action="change-price" data-vin="${vinAttr}" class="px-3.5 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm">
-                 <i class="fa-solid fa-tag text-slate-400 text-xs"></i> Change price
-               </button>
-               ${removalPending
-                 ? `<button disabled class="px-3.5 py-1.5 rounded-xl bg-rose-50 text-rose-400 font-bold text-xs flex items-center gap-1.5 border border-rose-200 cursor-not-allowed">
-                      <i class="fa-solid fa-hourglass-half text-xs"></i> Removal queued
-                    </button>`
-                 : `<button data-action="remove-fb" data-vin="${vinAttr}" id="btnRemoveFb_${vinAttr}" class="px-3.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer border border-rose-200 shadow-sm transition">
-                      <i class="fa-solid fa-trash-can text-xs"></i> Remove from Facebook
-                    </button>`}
-               ${sharePending
-                 ? `<button disabled class="px-3.5 py-1.5 rounded-xl bg-sky-50 text-sky-400 font-bold text-xs flex items-center gap-1.5 border border-sky-200 cursor-not-allowed">
-                      <i class="fa-solid fa-hourglass-half text-xs"></i> Share queued
-                    </button>`
-                 : `<button data-action="share-feed" data-vin="${vinAttr}" class="px-3.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer border border-sky-200 shadow-sm transition">
-                      <i class="fa-solid fa-share-nodes text-xs"></i> Share to my feed
-                    </button>`}`
+            ? `<button data-action="posted-manage" data-vin="${vinAttr}" title="Manage this posted listing: change price, remove from Facebook, share to my feed, CARFAX" aria-label="Manage posted listing" class="px-3.5 py-1.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-sm">
+                 <i class="fa-solid fa-gear text-slate-400 text-xs"></i> Manage <i class="fa-solid fa-chevron-down text-[9px] text-slate-400"></i>
+               </button>`
             : isSold
             ? `<span class="px-4 py-2 rounded-xl bg-violet-50 text-violet-500 border border-violet-200 font-bold text-xs inline-flex items-center gap-2 cursor-not-allowed">
                  <i class="fa-solid fa-handshake text-[10px]"></i>
@@ -15617,25 +15956,25 @@ ${car.location_name ? `
                  <span>Add price to post</span>
                </button>`
             : postingGaps(car).length
-            ? `<button data-action="complete-vehicle" data-vin="${vinAttr}" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer shadow-sm transition">
+            ? `<button data-action="complete-vehicle" data-vin="${vinAttr}" title="${escapeHtml(gapsInfo.title)}" class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs inline-flex items-center gap-2 cursor-pointer shadow-sm transition">
                  <i class="fa-solid fa-triangle-exclamation text-[10px]"></i>
-                 <span>Updates needed</span>
+                 <span>${escapeHtml(gapsInfo.label)}</span>
                </button>`
             : `<button data-action="enqueue" data-vin="${vinAttr}" class="px-4 py-2 rounded-xl ${isQueued ? 'bg-indigo-600' : 'btn-gradient'} text-white font-bold text-xs flex items-center gap-2 shadow-sm transition cursor-pointer">
                  <i class="fa-solid fa-paper-plane text-[10px]"></i>
                  <span>${isQueued ? 'Queued For Posting' : 'Post To Facebook'}</span>
                </button>`
           }
-          <button data-action="listing-copy" data-vin="${vinAttr}" title="AI listing copy — Marketplace, TikTok & Page versions written from this car's real data" class="ai-gradient-btn w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer">
+          <button data-action="listing-copy" data-vin="${vinAttr}" title="AI listing copy — Marketplace, TikTok & Page versions written from this car's real data" aria-label="AI listing copy" class="ai-gradient-btn w-8 h-8 rounded-xl flex items-center justify-center cursor-pointer">
             <i class="fa-solid fa-wand-magic-sparkles text-xs"></i>
           </button>
-          <button data-action="vin-reel" data-vin="${vinAttr}" title="VIN Reel — a narrated showcase video of this car" class="w-8 h-8 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
+          <button data-action="vin-reel" data-vin="${vinAttr}" title="VIN Reel — a narrated showcase video of this car" aria-label="VIN Reel" class="w-8 h-8 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
             <i class="fa-solid fa-clapperboard text-xs"></i>
           </button>
-          ${carfaxBtnHtml(car, vinAttr, "")}
+          ${isPosted ? "" : carfaxBtnHtml(car, vinAttr, "")}
           ${instagramPostBtnHtml(vinAttr, "")}
           ${tiktokPostBtnHtml(vinAttr, "")}
-          <button data-action="row-dropdown" data-vin="${vinAttr}" class="w-8 h-8 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
+          <button data-action="row-dropdown" data-vin="${vinAttr}" title="More actions" aria-label="More actions" class="w-8 h-8 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
             <i class="fa-solid fa-ellipsis text-xs"></i>
           </button>
         </div>
@@ -15708,6 +16047,67 @@ function toggleRowDropdown(event, vin) {
   dropdown.style.left = `${left}px`;
   dropdown.style.visibility = "";
 }
+
+// POSTED-ROW MANAGE MENU (UI polish, 2026-12-31): a Posted row's
+// extra actions (Change price, Remove from Facebook, Share to my
+// feed, CARFAX) live in this one menu so Posted rows match Not
+// Posted row height. Items carry the same data-action attributes as
+// the buttons they replace, so the delegated handler above fires
+// them unchanged — including the btnRemoveFb_ id the removal flow
+// looks up while queueing.
+let activeManageVin = null;
+function closePostedManageMenu() {
+  const m = document.getElementById("postedManageMenu");
+  if (m) m.classList.add("hidden");
+  activeManageVin = null;
+}
+function togglePostedManageMenu(event, vin) {
+  event.stopPropagation();
+  const menu = document.getElementById("postedManageMenu");
+  if (!menu) return;
+  if (activeManageVin === vin && !menu.classList.contains("hidden")) { closePostedManageMenu(); return; }
+  const car = rawInventory.find(c => c.vin === vin);
+  if (!car) return;
+  activeManageVin = vin;
+  const vinAttr = escapeHtml(vin || "");
+  const removalPending = postingQueue.some(i => i.vin === vin && i.action === 'delete' && (i.status === 'pending' || i.status === 'processing'));
+  const sharePending = postingQueue.some(i => i.vin === vin && i.action === 'share' && (i.status === 'pending' || i.status === 'processing'));
+  const itemCls = "w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer text-left font-medium";
+  let html = `<button data-action="change-price" data-vin="${vinAttr}" class="${itemCls}"><i class="fa-solid fa-tag w-4 text-slate-400"></i><span>Change price</span></button>`;
+  html += removalPending
+    ? `<button disabled class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-rose-50 text-rose-400 font-bold cursor-not-allowed text-left"><i class="fa-solid fa-hourglass-half w-4"></i><span>Removal queued</span></button>`
+    : `<button data-action="remove-fb" data-vin="${vinAttr}" id="btnRemoveFb_${vinAttr}" class="${itemCls}"><i class="fa-solid fa-trash-can w-4 text-rose-500"></i><span>Remove from Facebook</span></button>`;
+  html += sharePending
+    ? `<button disabled class="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-sky-50 text-sky-400 font-bold cursor-not-allowed text-left"><i class="fa-solid fa-hourglass-half w-4"></i><span>Share queued</span></button>`
+    : `<button data-action="share-feed" data-vin="${vinAttr}" class="${itemCls}"><i class="fa-solid fa-share-nodes w-4 text-sky-500"></i><span>Share to my feed</span></button>`;
+  const cf = carfaxBtnHtml(car, vinAttr, " w-full");
+  if (cf) html += cf;
+  menu.innerHTML = html;
+  // Position like the row dropdown: fixed, opens upward when the
+  // trigger sits low, clamped inside the viewport either way.
+  const rect = event.currentTarget.getBoundingClientRect();
+  menu.classList.remove("hidden");
+  menu.style.visibility = "hidden";
+  const menuH = menu.offsetHeight;
+  const menuW = menu.offsetWidth;
+  let top = rect.bottom + 6;
+  if (top + menuH > window.innerHeight - 6 && rect.top - menuH - 6 >= 6) {
+    top = rect.top - menuH - 6;
+  }
+  top = Math.max(6, Math.min(top, Math.max(6, window.innerHeight - menuH - 6)));
+  const left = Math.max(6, Math.min(rect.right - menuW, window.innerWidth - menuW - 6));
+  menu.style.top = `${top}px`;
+  menu.style.left = `${left}px`;
+  menu.style.visibility = "";
+}
+document.addEventListener("click", function(e) {
+  const menu = document.getElementById("postedManageMenu");
+  if (!menu || menu.classList.contains("hidden")) return;
+  const onBtn = e.target && e.target.closest ? e.target.closest('[data-action="posted-manage"]') : null;
+  if (onBtn) return;
+  if (!menu.contains(e.target)) { closePostedManageMenu(); return; }
+  if (e.target.closest("[data-action]")) closePostedManageMenu();
+});
 
 document.addEventListener("click", function(e) {
   const dropdown = document.getElementById("vehicleActionDropdown");
@@ -16490,9 +16890,11 @@ async function markVehicleSold(vin) {
   // PLANS (Matthew, 2026-10-28): automatic removal on exit is the
   // Automate delete feature. On Self Post the setting alone no longer
   // queues anything — the car is marked sold and the listing stays.
-  // Vacation mode (2026-11-30): while it is on, sold-exit queues
-  // nothing either — the car still marks sold, the listing stays.
-  const autoRemoveActive = autoDeleteOnExitEnabled && tierAllows("auto_repost") && !vacationModeEnabled;
+  // Vacation mode (2026-11-30; deletes exempted 2026-12-31):
+  // vacation no longer holds this removal. A sold car's listing
+  // comes down even while the account is on vacation; only
+  // posts, reposts, and price edits pause.
+  const autoRemoveActive = autoDeleteOnExitEnabled && tierAllows("auto_repost");
 
   if ((car.status || "").toLowerCase() === "sold") {
     alert(`"${title}" is already marked sold.`);
@@ -17228,7 +17630,7 @@ async function postNowVehicle(vin) {
       await loadPostingQueue();
       applyFilters();
       refreshSafetyCounter();
-      alert("✓ Moved to the front — the helper will post this car next, ahead of the daily limit and the pacing gap.");
+      alert("✓ Moved to the front — the helper will post this car next, ahead of the daily limit and the pacing gap." + operatingHoursHeldNote());
       return;
     }
     if (!(await trialQueueGate(1))) return;
@@ -17262,7 +17664,7 @@ async function postNowVehicle(vin) {
     await loadPostingQueue();
     applyFilters();
     refreshSafetyCounter();
-    alert("✓ Queued to post now — the helper will take this car next, ahead of the daily limit and the pacing gap.");
+    alert("✓ Queued to post now — the helper will take this car next, ahead of the daily limit and the pacing gap." + operatingHoursHeldNote());
   } catch (err) {
     alert("Could not queue Post Now: " + (err.message || err));
   }
@@ -18371,9 +18773,11 @@ async function removeVehicleFromInventory(vin) {
   const wasPosted = !!(car && car.marketplace_posted_at);
   // PLANS (Matthew, 2026-10-28): auto-removal on exit is the Automate
   // delete feature — the setting alone does not queue a removal on
-  // Self Post. Vacation mode (2026-11-30): while it is on, the
-  // exit queues no removal — the car still leaves inventory.
-  const autoRemoveActive = autoDeleteOnExitEnabled && tierAllows("auto_repost") && !vacationModeEnabled;
+  // Self Post. Vacation mode (2026-11-30; deletes exempted
+  // 2026-12-31): vacation no longer holds this removal. A posted
+  // car leaving inventory takes its listing down even while the
+  // account is on vacation.
+  const autoRemoveActive = autoDeleteOnExitEnabled && tierAllows("auto_repost");
   const removalNote = wasPosted && autoRemoveActive
     ? "\n\nIts Facebook listing will also be queued for removal — the helper will take it down."
     : "";
@@ -19168,7 +19572,7 @@ function renderQueueFilterBar(displayRows) {
     bar.innerHTML = chips.map(c => {
         const n = queueFilterCountFor(displayRows, c.key);
         const active = queueFilterKey === c.key;
-        return `<button type="button" data-action="queue-filter" data-filter="${c.key}" class="px-3 py-1.5 rounded-full border text-[11px] font-bold cursor-pointer ${active ? "bg-blue-600 text-white border-blue-600" : "bg-slate-50 text-slate-600 border-slate-200 hover:text-slate-900"}">${c.label} (${n})</button>`;
+        return `<button type="button" data-action="queue-filter" data-filter="${c.key}" class="px-3 py-1.5 rounded-full border text-[11px] font-bold cursor-pointer ${active ? "bg-blue-600 text-white border-blue-600" : "bg-slate-50 text-slate-600 border-slate-200 hover:text-slate-900"}">${c.label} (${n.toLocaleString("en-US")})</button>`;
     }).join("");
 }
 function setQueueFilter(key) {
@@ -19348,7 +19752,8 @@ async function loadPostingQueue() {
 
         if (badge) {
 
-            badge.innerText = pendingCount;
+            badge.innerText = pendingCount.toLocaleString("en-US");
+            badge.title = "Jobs waiting right now, all types — open Post Queue for the breakdown";
 
             badge.classList.toggle(
                 "hidden",
@@ -19362,7 +19767,18 @@ async function loadPostingQueue() {
 
         if (queueModalCount) {
 
-            queueModalCount.innerText = "(" + displayRows.length + ")";
+            queueModalCount.innerText = "(" + displayRows.length.toLocaleString("en-US") + ")";
+            // Breakdown tooltip (UI polish, 2026-12-31): counted with
+            // the same category definitions as the filter chips under
+            // it, so the headline number explains itself. "Failed"
+            // overlaps the action categories — a failed post counts
+            // in both — exactly as the chips present it.
+            const bdLabels = { post: "posts (new + reposts)", delete: "removals", update_price: "price edits", share: "shares", instagram: "Instagram", tiktok: "TikTok", failed: "failed" };
+            const bdParts = Object.keys(bdLabels)
+                .map(k => [bdLabels[k], queueFilterCountFor(displayRows, k)])
+                .filter(x => x[1] > 0)
+                .map(x => x[1].toLocaleString("en-US") + " " + x[0]);
+            queueModalCount.title = bdParts.length ? "In this queue: " + bdParts.join(" · ") : "";
 
         }
 
@@ -19762,8 +20178,8 @@ async function enqueueMarketplaceCarRun(vin) {
     applyFilters();
     refreshSafetyCounter();
     alert(channelsToInsert.length > 1
-      ? `✓ Vehicle scheduled in Post Queue for ${channelsToInsert.length} channels: ${channelsToInsert.join(", ")}!`
-      : "✓ Vehicle scheduled in Post Queue!");
+      ? `✓ Vehicle scheduled in Post Queue for ${channelsToInsert.length} channels: ${channelsToInsert.join(", ")}!` + operatingHoursHeldNote()
+      : "✓ Vehicle scheduled in Post Queue!" + operatingHoursHeldNote());
   } catch (err) {
     alert("Could not queue vehicle: " + err.message);
   }
@@ -20226,6 +20642,12 @@ function gsApplyNavGate() {
   if (syncItem) syncItem.classList.toggle("opacity-50", locked);
   const syncCaret = document.getElementById("navSyncCaret");
   if (syncCaret) syncCaret.classList.toggle("opacity-50", locked);
+  // UI polish (2026-12-31): once setup is complete the Get Started
+  // sidebar item retires — it stays reachable from Settings. Gated on
+  // the same derived state (gsState.complete) that lights the
+  // "Setup complete" card, recomputed on every settings load.
+  const gsNavItem = document.querySelector('aside a[data-nav="getstarted"]');
+  if (gsNavItem) gsNavItem.style.display = (gsState && gsState.complete) ? "none" : "";
 }
 
 function gsBounceToSetup() {
@@ -20783,7 +21205,7 @@ let extPongListener = null;
 // self-reported version against it and calls out an out-of-date helper
 // instead of a bare "ready" (Matthew, 2026-10-25 — a v2.1.11 install
 // happily reported "ready" before the helper could report a version).
-const EXPECTED_EXT_VERSION = "2.1.208";
+const EXPECTED_EXT_VERSION = "2.1.209";
 // Stored helper version (2026-10-28): the PONG in checkExtensionStatus
 // and the sign-in probe below carry the helper's self-reported version.
 // Persist it on user_settings (helper_version / helper_seen_at) so Ask
@@ -23495,7 +23917,7 @@ function renderProspects() {
     list.innerHTML = `<div class="glass-card rounded-2xl border border-slate-200 bg-white shadow-sm p-10 text-center space-y-3">
       <i class="fa-solid fa-user-plus text-3xl text-emerald-300"></i>
       <p class="text-sm font-bold text-slate-900">No prospects yet</p>
-      <p class="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">When someone reaches out about a car, put them here — name, where they're from, and where they are in the buying process. Luca, your AI Assistant, adds Marketplace buyers here for you automatically.</p>
+      <p class="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">When someone reaches out about a car, put them here — name, where they're from, and where they are in the buying process. Buyers land here only when you add them: paste a message to draft a reply with Luca, then save the ones who matter.</p>
       <button onclick="openProspectForm()" class="px-4 py-2.5 rounded-xl btn-gradient text-white font-bold text-xs shadow-sm cursor-pointer">Add your first Prospect</button>
     </div>`;
     return;
@@ -25856,11 +26278,11 @@ let tiktokPostContext = null;
 // the reason in the title; otherwise it is a live action button.
 function tiktokPostBtnHtml(vinAttr, shrinkCls) {
   if (tiktokConnState && tiktokConnState.connected === false) {
-    return `<button disabled title="Post to TikTok — connect TikTok in Settings → TikTok first" class="w-8 h-8${shrinkCls} rounded-xl border border-slate-200 text-slate-300 flex items-center justify-center cursor-not-allowed opacity-40">
+    return `<button disabled title="Post to TikTok — connect TikTok in Settings → TikTok first" aria-label="Post to TikTok" class="w-8 h-8${shrinkCls} rounded-xl border border-slate-200 text-slate-300 flex items-center justify-center cursor-not-allowed opacity-40">
           <i class="fa-brands fa-tiktok text-xs"></i>
         </button>`;
   }
-  return `<button data-action="post-tiktok" data-vin="${vinAttr}" title="Post to TikTok — posts this car's VIN Reel to your TikTok" class="w-8 h-8${shrinkCls} rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
+  return `<button data-action="post-tiktok" data-vin="${vinAttr}" title="Post to TikTok — posts this car's VIN Reel to your TikTok" aria-label="Post to TikTok" class="w-8 h-8${shrinkCls} rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
           <i class="fa-brands fa-tiktok text-xs"></i>
         </button>`;
 }
@@ -26038,6 +26460,16 @@ function tiktokPrivacyChanged() {
 
 async function submitTikTokPost() {
   if (!tiktokPostContext) return;
+  // Operating hours (2026-12-31): this dialog posts immediately
+  // through the edge function; there is no queue to hold the
+  // job, so outside the window the post stops here with the
+  // reason on screen. The queue paths (the Post buttons) still
+  // queue outside the window and release when it opens.
+  if (!operatingHoursGateOpen()) {
+    const statusEl = document.getElementById("tiktokPostStatus");
+    if (statusEl) statusEl.textContent = operatingHoursClosedMessage();
+    return;
+  }
   const caption = document.getElementById("tiktokPostCaption");
   const privacy = document.getElementById("tiktokPostPrivacy");
   const status = document.getElementById("tiktokPostStatus");
@@ -26223,7 +26655,7 @@ function instagramCaptionFor(car) {
 // the reason in the title; otherwise it is a live action button.
 function instagramPostBtnHtml(vinAttr, shrinkCls) {
   if (instagramConnState && instagramConnState.connected === false) {
-    return `<button disabled title="Post to Instagram — connect Instagram in Settings → Instagram first" class="w-8 h-8${shrinkCls} rounded-xl border border-slate-200 text-slate-300 flex items-center justify-center cursor-not-allowed opacity-40">
+    return `<button disabled title="Post to Instagram — connect Instagram in Settings → Instagram first" aria-label="Post to Instagram" class="w-8 h-8${shrinkCls} rounded-xl border border-slate-200 text-slate-300 flex items-center justify-center cursor-not-allowed opacity-40">
           <i class="fa-brands fa-instagram text-xs"></i>
         </button>`;
   }
@@ -26240,11 +26672,11 @@ function instagramPostBtnHtml(vinAttr, shrinkCls) {
     );
   }
   if (instagramPendingByVin[vinAttr]) {
-    return `<button data-action="post-instagram" data-vin="${vinAttr}" title="Reel rendering — this car will post to Instagram automatically when its VIN Reel is ready" class="w-8 h-8${shrinkCls} rounded-xl border border-amber-200 bg-amber-50 text-amber-600 flex items-center justify-center cursor-pointer transition">
+    return `<button data-action="post-instagram" data-vin="${vinAttr}" title="Reel rendering — this car will post to Instagram automatically when its VIN Reel is ready" aria-label="Post to Instagram" class="w-8 h-8${shrinkCls} rounded-xl border border-amber-200 bg-amber-50 text-amber-600 flex items-center justify-center cursor-pointer transition">
           <i class="fa-solid fa-spinner fa-spin text-xs"></i>
         </button>`;
   }
-  return `<button data-action="post-instagram" data-vin="${vinAttr}" title="Post to Instagram — posts this car's VIN Reel (renders it first if needed)" class="w-8 h-8${shrinkCls} rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
+  return `<button data-action="post-instagram" data-vin="${vinAttr}" title="Post to Instagram — posts this car's VIN Reel (renders it first if needed)" aria-label="Post to Instagram" class="w-8 h-8${shrinkCls} rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-500 hover:text-slate-900 flex items-center justify-center cursor-pointer transition">
           <i class="fa-brands fa-instagram text-xs"></i>
         </button>`;
 }
@@ -27640,7 +28072,7 @@ function renderAutoPostFilterControls() {
       const on = autoPostFilter.locations.includes(n);
       return `<label class="flex items-center gap-2.5 px-3 py-2 rounded-xl border ${on ? "border-blue-500 bg-blue-50" : "border-slate-200 bg-slate-50"} cursor-pointer">
         <input type="checkbox" data-ap-location="${escAttrText(n)}" ${on ? "checked" : ""} onchange="toggleAutoPostLocation(this)" class="w-4 h-4 accent-blue-600">
-        <span class="font-semibold text-slate-700">${escAttrText(n)}</span></label>`;
+        <span class="font-semibold text-slate-700">${escAttrText(formatLocationDisplay(n))}</span></label>`;
     }).join("") : `<p class="text-[11px] text-slate-500">Your locations appear here after your first inventory sync.</p>`;
   }
   const condWrap = document.getElementById("autoPostConditions");
@@ -28075,17 +28507,20 @@ function renderVacationModeControl() {
       : "text-slate-500 font-medium";
   }
   const vacationState = document.getElementById("vacationModeState");
-  if (vacationState) vacationState.textContent = vacationModeEnabled ? "Paused" : "";
+  if (vacationState) vacationState.textContent = vacationModeEnabled ? "Paused · sold cars still come down" : "";
 }
 
 // Vacation mode: the switch writes
 // user_settings.vacation_mode_enabled immediately, like
-// Keep my PC awake. Every worker that reads the column
-// stands down for this account while it is on — the box
-// anchor scheduler, the Instagram finisher, and the
-// helper's claim gate (v2.1.174+). vacationModeEnabled,
-// which only an explicit saved true turns on, is what the
-// switch state reflects.
+// Keep my PC awake. Workers that read the column stand down
+// for POSTING work while it is on: the helper's claim gate
+// holds posts, reposts, price edits, and shares, and the
+// Instagram finisher holds new posts. Delete jobs are the
+// exception (2026-12-31): the claim gate lets action
+// "delete" rows through during vacation, and sold handling
+// keeps running, so sold cars still come down.
+// vacationModeEnabled, which only an explicit saved true
+// turns on, is what the switch state reflects.
 async function toggleVacationModeSetting(el) {
   if (!currentUser) { if (el) el.checked = !el.checked; return; }
   const value = el.checked;
@@ -28104,6 +28539,96 @@ async function toggleVacationModeSetting(el) {
     el.checked = !value;
     renderVacationModeControl();
     alert("Could not save the vacation mode setting: " + (err.message || "Unknown error"));
+  }
+}
+
+// Operating hours: render the Settings card from the loaded
+// globals: the toggle, the two time pickers, and a status line
+// that says whether outbound work is flowing right now.
+function renderOperatingHoursControl() {
+  const chk = document.getElementById("chkOperatingHours");
+  if (chk) chk.checked = operatingHoursEnabled;
+  const startEl = document.getElementById("opHoursStart");
+  if (startEl && operatingHoursStart) startEl.value = operatingHoursStart;
+  const endEl = document.getElementById("opHoursEnd");
+  if (endEl && operatingHoursEnd) endEl.value = operatingHoursEnd;
+  const status = document.getElementById("opHoursStatus");
+  if (status) {
+    if (!operatingHoursEnabled) {
+      status.textContent = "Off: work goes out at any hour.";
+    } else if (!operatingHoursWindowLabel()) {
+      status.textContent = "On: pick a start and end time.";
+    } else if (operatingHoursGateOpen()) {
+      status.textContent = "Open now: work goes out until " + ophoursFormatMinutes(ophoursToMinutes(operatingHoursEnd)) + ".";
+    } else {
+      status.textContent = "Closed now: queued work goes out at " + ophoursFormatMinutes(ophoursToMinutes(operatingHoursStart)) + ".";
+    }
+  }
+}
+
+// Operating hours: one write path for the toggle and the time
+// pickers. The whole setting upserts together, with this
+// browser's IANA timezone stamped alongside (the preferred
+// sync time pattern), because the helper reads these columns
+// at claim time and judges the window on the user's own wall
+// clock.
+async function saveOperatingHoursSetting() {
+  if (!currentUser) return;
+  let tz = null;
+  try {
+    tz = (window.Intl && Intl.DateTimeFormat)
+      ? (Intl.DateTimeFormat().resolvedOptions().timeZone || null)
+      : null;
+  } catch (e) { tz = null; }
+  const { error } = await supabaseClient
+    .from("user_settings")
+    .upsert({
+      user_id: currentUser.id,
+      operating_hours_enabled: operatingHoursEnabled,
+      operating_hours_start: operatingHoursStart,
+      operating_hours_end: operatingHoursEnd,
+      operating_hours_timezone: tz,
+      updated_at: new Date().toISOString()
+    }, { onConflict: "user_id" });
+  if (error) throw error;
+  operatingHoursTimezone = tz;
+}
+
+async function toggleOperatingHoursSetting(el) {
+  if (!currentUser) { if (el) el.checked = !el.checked; return; }
+  const value = el.checked;
+  const startEl = document.getElementById("opHoursStart");
+  const endEl = document.getElementById("opHoursEnd");
+  if (startEl && startEl.value) operatingHoursStart = startEl.value;
+  if (endEl && endEl.value) operatingHoursEnd = endEl.value;
+  if (value && (!operatingHoursStart || !operatingHoursEnd)) {
+    operatingHoursStart = operatingHoursStart || "09:00";
+    operatingHoursEnd = operatingHoursEnd || "21:00";
+  }
+  const previous = operatingHoursEnabled;
+  operatingHoursEnabled = value;
+  try {
+    await saveOperatingHoursSetting();
+    renderOperatingHoursControl();
+  } catch (err) {
+    operatingHoursEnabled = previous;
+    renderOperatingHoursControl();
+    alert("Could not save the operating hours setting: " + (err.message || "Unknown error"));
+  }
+}
+
+async function changeOperatingHoursTimes() {
+  if (!currentUser) return;
+  const startEl = document.getElementById("opHoursStart");
+  const endEl = document.getElementById("opHoursEnd");
+  if (startEl && startEl.value) operatingHoursStart = startEl.value;
+  if (endEl && endEl.value) operatingHoursEnd = endEl.value;
+  try {
+    await saveOperatingHoursSetting();
+    renderOperatingHoursControl();
+  } catch (err) {
+    renderOperatingHoursControl();
+    alert("Could not save the operating hours: " + (err.message || "Unknown error"));
   }
 }
 
@@ -28436,11 +28961,11 @@ const GUIDES = {
     icon: "fa-brands fa-chrome",
     iconClasses: "bg-blue-50 text-blue-600 border-blue-200",
     modal: null,
-    what: "AutoLaunch posts through a small Chrome extension — the helper — because Facebook Marketplace posting happens in YOUR signed-in Facebook session. The helper also powers Luca: it captures Marketplace chats into Prospects and delivers the replies you send from AutoLaunch. No helper, no posting and no chat sync — but your inventory, wishlist and settings live in AutoLaunch itself and work without it.",
+    what: "AutoLaunch posts through a small Chrome extension — the helper — because Facebook Marketplace posting happens in YOUR signed-in Facebook session. The helper also powers Luca's optional extras: his fixed auto-replies are delivered by the helper, and chat capture runs through it too, but both stay off unless you switch them on. Drafting needs no helper at all: Luca works from the messages you paste in, and you send every reply yourself from Messenger. No helper, no posting, but your inventory, wishlist and settings live in AutoLaunch itself and work without it.",
     steps: [
       "Open the Chrome Extension page in AutoLaunch and click the Chrome Web Store install button there — one click, and Chrome keeps the helper up to date on its own. (A manual install is on the same page as a fallback: download, unzip, load it in chrome://extensions with Developer mode on.)",
       "Sign in to the helper with the same AutoLaunch account, and keep Chrome signed in to your Facebook account.",
-      "Leave one computer as your hub: it must be AWAKE (locked is fine), with Chrome open and a Facebook or Messenger tab open. Posting, reposts, chat capture and reply delivery all run from that machine.",
+      "Leave one computer as your hub: it must be AWAKE (locked is fine), with Chrome open and a Facebook or Messenger tab open. Posting and reposts run from that machine, and so do Luca's auto-replies if you switch them on.",
       "In Chrome settings, exempt facebook.com from Memory Saver / tab sleeping — a slept Facebook tab can't post or sync.",
       "Confirm vs Full Auto: Confirm mode fills each listing in and waits for your click on Publish. Full Auto posts on its own. Start in Confirm until you trust the flow."
     ],
@@ -28467,7 +28992,7 @@ const GUIDES = {
     notes: [
       "Prices post at the advertised final price from your website. A car whose price can't be determined is never guessed — it's flagged instead, so a wrong price never reaches Marketplace.",
       "A vehicle with no photos on your website is never posted. No exceptions.",
-      "Luca answers buyers ONLY from this inventory. If a car is missing or wrong here, fix it here — his answers follow within the next draft.",
+      "Luca drafts replies ONLY from this inventory. If a car is missing or wrong here, fix it here: his drafts follow within the next draft.",
       "Cars that sell or leave your website drop off automatically on the next sync and are never reposted.",
       "When your website changes a car's price, the Marketplace listing follows only once the difference from the posted price reaches $500 — smaller wiggles are ignored so listings don't churn, and qualifying updates queue themselves from the sync."
     ]
@@ -28482,7 +29007,7 @@ const GUIDES = {
       "Open Settings and find Location Groups.",
       "Name the group the way you think of it (for example, two stores that share a lot).",
       "Tick every rooftop that belongs in it and save. Ungrouped rooftops keep their own names.",
-      "On the Luca · AI Assistant page, pick that group as 'Your lot' so Luca's answers match how you actually sell."
+      "On the Luca · AI Assistant page, pick that group as 'Your lot' so Luca's drafts match how you actually sell."
     ],
     notes: [
       "A vehicle at a rooftop outside your home group is a 'sister lot' car for Luca: he'll present it, say it can be brought to your lot, and confirm the buyer is good with the price before anyone commits to moving it.",
@@ -28539,12 +29064,12 @@ const GUIDES = {
     steps: [
       "A buyer messages you on Marketplace as usual — the conversation stays in Messenger. When you want Luca's help with it, copy the buyer's message and tap \"Paste or type a message\": Luca drafts your reply, grounded in that car's real listing.",
       "Nothing is pulled in automatically — no chat is read or saved by itself. If a buyer matters beyond one reply, tap \"Save as prospect\" in the paste window and jot your notes about them, or add them by hand with Add Prospect.",
-      "Open a card's conversation to read the whole thread, draft with Luca, or reply right from the card — the helper delivers your reply into Messenger for you.",
+      "Open a card to see your notes and the messages you pasted, then tap Draft reply with Luca for help with the next reply. Copy the finished draft back into Messenger and send it yourself.",
       "Move the stage as things progress. The ✕ Close chat buttons collapse an open conversation and take you back to the list."
     ],
     notes: [
-      "The sidebar number is an attention light, not a headcount: it only shows for updates you haven't seen — a new buyer message or a brand-new captured prospect — and clears when you open Prospects.",
-      "Replying from a card needs the helper hub running (PC awake, Chrome open, Messenger tab open) — same rule as posting.",
+      "The sidebar number is an attention light, not a headcount: it only shows for updates you haven't seen (with chat capture switched on, that includes newly captured buyer messages) and clears when you open Prospects.",
+      "Drafting from a card needs no hub at all: Luca works from your pastes while the hub sleeps. You copy the finished draft into Messenger and send it yourself.",
       "Prospects are yours alone: chats are never shared between accounts."
     ]
   },
@@ -28580,8 +29105,8 @@ const GUIDES = {
       "On any Prospects card, tap 'Draft reply with Luca'. Edit freely — when you copy an edited version, he keeps both and learns how you phrase things."
     ],
     notes: [
-      "Luca learns your voice from the replies you actually send in chats — the more real conversations get captured, the more he sounds like you. Your voice is never shared with other accounts.",
-      "He answers about vehicles ONLY from your live inventory — misspellings and run-together words included — and when he says 'we don't have one', that's a search he just ran and verified, not a guess. Cars at sister lots come with the transfer talk: he'll confirm the buyer's good with the price before anyone moves a car.",
+      "Luca learns your voice from the drafts you edit: when you copy an edited draft, he keeps both versions and learns how you phrase things. The more you work with him, the more he sounds like you. Your voice is never shared with other accounts.",
+      "He drafts replies about vehicles ONLY from your live inventory — misspellings and run-together words included — and when he says 'we don't have one', that's a search he just ran and verified, not a guess. Cars at sister lots come with the transfer talk: he'll confirm the buyer's good with the price before anyone moves a car.",
       "Luca drafts from the messages you paste in, so he works even when the helper hub is asleep. The hub is for posting your cars — it does not read your inbox.",
       "Auto-send is off, completely: Luca never sends a message himself. Every reply is a draft you read first — you edit if you like, and you send it, from Messenger, yourself."
     ]
@@ -28905,10 +29430,10 @@ function renderRibbonStatuses() {
     if (!arrivalsOn) {
       apLbl.innerText = "Off";
     } else {
-      const conds = (autoPostFilter.conditions || []).join(" + ");
+      const conds = (autoPostFilter.conditions || []).join(" + ").replace(/Certified Pre-Owned/g, "CPO");
       const locs = autoPostFilter.locations || [];
-      const locTxt = !locs.length ? "every location" : locs.length === 1 ? locs[0] : locs.length + " locations";
-      apLbl.innerText = "On — " + (conds ? conds + " · " : "All conditions · ") + locTxt;
+      const locTxt = !locs.length ? "every location" : locs.length === 1 ? formatLocationDisplay(locs[0]) : locs.length + " locations";
+      apLbl.innerText = (conds ? conds : "All conditions") + " · " + locTxt;
     }
   }
   const apSum = document.getElementById("settingsAutoPostFilterSummary");
@@ -28948,6 +29473,46 @@ function renderRibbonStatuses() {
     parts.push(aiOn ? "AI text · " + selectedPrefLength : "Fixed description");
     prefLbl.innerText = parts.join(" · ");
   }
+  syncRibbonSlimBar();
+  initRibbonCollapsed();
+}
+
+// ---- Collapsible automation ribbon (UI polish, 2026-12-31) ----
+// The five cards collapse to the one-line #ribbonSlimBar; Expand
+// restores them. The choice is remembered per account on this device
+// (localStorage keyed by user id — the same pattern as the inventory
+// view preference). New accounts start expanded.
+let ribbonCollapsed = false;
+let ribbonCollapseInitDone = false;
+function ribbonCollapsedKey() { return "al_ribbon_collapsed_" + (currentUser ? currentUser.id : "anon"); }
+function syncRibbonSlimBar() {
+  const el = document.getElementById("ribbonSlimText");
+  if (!el) return;
+  const txt = (id) => { const n = document.getElementById(id); return n ? (n.innerText || "").trim() : ""; };
+  const parts = [];
+  const master = txt("ribbonMasterStatusLabel"); if (master) parts.push(master);
+  const ap = txt("ribbonAutoPostStatusLabel"); if (ap) parts.push(ap === "Off" ? "Auto-post off" : "Auto-post: " + ap);
+  const rp = txt("repostFrequencyLabel"); if (rp && rp !== "Off") parts.push("Repost: " + rp);
+  const safety = txt("ribbonSafetyLimitLabel"); if (safety) parts.push(safety);
+  const sync = txt("lastSyncTimeLabel"); if (sync) parts.push(sync);
+  el.innerText = parts.join(" · ");
+  el.title = parts.join(" · ");
+}
+function setRibbonCollapsed(collapsed, save) {
+  ribbonCollapsed = !!collapsed;
+  if (save !== false) { try { localStorage.setItem(ribbonCollapsedKey(), ribbonCollapsed ? "1" : "0"); } catch (e) {} }
+  const wrap = document.getElementById("ribbonCardsWrap");
+  const bar = document.getElementById("ribbonSlimBar");
+  if (wrap) wrap.classList.toggle("hidden", ribbonCollapsed);
+  if (bar) bar.style.display = ribbonCollapsed ? "flex" : "none";
+  if (ribbonCollapsed) syncRibbonSlimBar();
+}
+function initRibbonCollapsed() {
+  if (ribbonCollapseInitDone) return;
+  ribbonCollapseInitDone = true;
+  let saved = null;
+  try { saved = localStorage.getItem(ribbonCollapsedKey()); } catch (e) {}
+  if (saved === "1") setRibbonCollapsed(true, false);
 }
 
 // ---- Daily posting limit (Safe posting limits) -----------------------------
