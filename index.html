@@ -4951,6 +4951,9 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           <p class="text-sm text-slate-500 mb-4">
             Reps earn 25% of the net revenue from the accounts credited to them. An account is credited only by a contract record in the system, dated the day the dealership registered or the day before. Applications land as pending; approving one creates the rep and their personal signup link. Records in this section cannot be deleted. Only test records can be removed.
           </p>
+          <p class="text-sm text-slate-500 mb-4">
+            New contracts start as <span class="font-bold text-slate-700">pending confirmation</span>: a rep is credited only when the dealership itself confirms the rep, either during registration or from the confirmation link on the contract below. A contract nobody confirms within 7 days expires and gives no credit. If a second rep tries to contract a store that already has a live contract, the first contract holds and the second rep is told only that one is already pending and when it expires. You can override a pending contract with the buttons on it, but an override always needs a note, and the note is kept on the record. Payout statements count confirmed contracts only.
+          </p>
           <p id="repProgMsg" class="text-xs font-medium mb-3 hidden"></p>
 
           <h4 class="font-bold text-sm text-slate-800 mb-2">Applications</h4>
@@ -9828,6 +9831,54 @@ async function consumePendingDealershipRegistration() {
   }
 }
 
+// ===== SALES REP PROGRAM: registration wiring =====
+// A rep signup link lands on the app as ?rep=<token> (with &repok=1
+// when the dealer confirmed the rep on the join page). The token is
+// stashed before signUp, the same way the dealership name is, so it
+// survives the email-confirmation round trip, and consumed on the
+// first signed-in load by calling the rep-register function. That
+// function derives the registration time from the account itself;
+// the client never names a time or another account. Fail-soft
+// throughout: a rep problem never blocks registration, and a
+// transient failure keeps the stash so the next load retries.
+function stashPendingRepToken() {
+  try {
+    const q = new URLSearchParams(location.search);
+    const rep = q.get("rep");
+    if (rep) {
+      localStorage.setItem("autolaunch_pending_rep", JSON.stringify({
+        token: rep, confirmed: q.get("repok") === "1"
+      }));
+    }
+  } catch (e) { /* stash is best-effort; registration itself proceeds */ }
+}
+
+async function consumePendingRepRegistration() {
+  if (!currentUser) return;
+  stashPendingRepToken();
+  let pending = null;
+  try {
+    pending = JSON.parse(localStorage.getItem("autolaunch_pending_rep") || "null");
+  } catch (e) { pending = null; }
+  if (!pending || typeof pending.token !== "string" || !pending.token) return;
+  let dealerName = "";
+  try {
+    const d = JSON.parse(localStorage.getItem("autolaunch_pending_dealership") || "null");
+    if (d && typeof d.name === "string") dealerName = d.name;
+  } catch (e) { /* the function falls back to the dealership record */ }
+  try {
+    const { data, error } = await supabaseClient.functions.invoke("rep-register", {
+      body: {
+        signup_token: pending.token,
+        dealer_confirmed: pending.confirmed === true,
+        dealer_name: dealerName
+      }
+    });
+    if (error || !data || data.ok !== true) return; // keep the stash; retry next load
+    try { localStorage.removeItem("autolaunch_pending_rep"); } catch (e) {}
+  } catch (e) { /* fail-soft: never block the app on a rep contract */ }
+}
+
 // One invoke wrapper for the dealership-admin function: returns
 // { data, code } where code is the function's own error string
 // (seat_limit_reached, forbidden, ...) when it sent one.
@@ -10534,6 +10585,7 @@ async function handleAuthSubmit(e) {
         submitBtn.innerText = "Register";
         return;
       }
+      stashPendingRepToken();
       try {
         if (wantsDealership) {
           localStorage.setItem("autolaunch_pending_dealership", JSON.stringify({ name: dealershipName }));
@@ -13253,6 +13305,7 @@ async function loadUserStoreSettings() {
   // as it is for any covered member, via the dealershipCovered()
   // guards downstream.
   await consumePendingDealershipRegistration();
+  await consumePendingRepRegistration();
   let loadedSettingsRow = null;
   try {
     const { data, error } = await supabaseClient
@@ -31321,6 +31374,170 @@ function repRunPayout() {
   out.innerHTML = html;
 }
 
+
+// ===== SALES REP PROGRAM: dealer confirmation (Owner tab) =====
+// Contracts now carry a confirmation status beside their lifecycle
+// status. These declarations come after the originals above and
+// replace them (a later function declaration wins): the badge gains
+// the confirmation states, the contract list shows the confirmation
+// state with the confirm-link and override actions, and the payout
+// views count confirmed contracts only.
+
+function repProgStatusBadge(status) {
+  const colors = {
+    pending: "text-amber-600", approved: "text-emerald-600", declined: "text-red-600",
+    active: "text-emerald-600", ended: "text-slate-500",
+    pending_confirmation: "text-amber-600", confirmed: "text-emerald-600",
+    expired: "text-slate-500"
+  };
+  const labels = {
+    pending_confirmation: "Pending confirmation", confirmed: "Confirmed",
+    expired: "Expired", declined: "Declined",
+    active: "Active", ended: "Ended", pending: "Pending", approved: "Approved"
+  };
+  return '<span class="text-[10px] font-bold uppercase tracking-wider ' +
+    (colors[status] || "text-slate-500") + '">' +
+    escapeHtml(labels[status] || status) + "</span>";
+}
+
+function repConfirmChannelLabel(channel) {
+  if (channel === "link") return "by the dealer from the confirmation link";
+  if (channel === "registration") return "by the dealer during registration";
+  if (channel === "owner") return "by owner override";
+  return "";
+}
+
+function renderRepContracts() {
+  const el = document.getElementById("repProgContracts");
+  if (!el) return;
+  if (!repProgState.contracts.length) {
+    el.innerHTML = '<p class="text-xs text-slate-400">No contracts yet.</p>';
+    return;
+  }
+  el.innerHTML = repProgState.contracts.map(function (c) {
+    const cs = c.confirmation_status || "confirmed";
+    const awaiting = cs === "pending_confirmation" || cs === "expired";
+    let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
+    html += '<div class="flex items-center justify-between gap-3">';
+    html += '<p class="text-sm font-bold text-slate-800">' + escapeHtml(c.dealer_name) + repProgTestBadge(c.is_test) + "</p>";
+    html += repProgStatusBadge(cs);
+    html += "</div>";
+    html += '<p class="text-xs text-slate-500 mt-1">Rep: ' + escapeHtml(c.rep_name) + " · Code: " + escapeHtml(c.verification_code) + "</p>";
+    html += '<p class="text-xs text-slate-500">Contract dated ' + repProgDate(c.created_at) + " · dealership registered " + repProgDate(c.dealer_registered_at) + "</p>";
+    if (cs === "pending_confirmation" && c.confirm_expires_at) {
+      html += '<p class="text-xs text-amber-600">Awaiting the dealership. This request expires ' + repProgDate(c.confirm_expires_at) + ".</p>";
+    }
+    if (cs === "expired") {
+      html += '<p class="text-xs text-slate-500">The dealership never answered, so this contract gives no credit. An override below can still settle it, with a note.</p>';
+    }
+    if ((cs === "confirmed" || cs === "declined") && c.confirmation_decided_at) {
+      html += '<p class="text-xs text-slate-500">' +
+        (cs === "confirmed" ? "Confirmed " : "Declined ") +
+        repProgDate(c.confirmation_decided_at) + " " +
+        escapeHtml(repConfirmChannelLabel(c.confirmation_channel)) + ".</p>";
+    }
+    if (c.override_note) {
+      html += '<p class="text-xs text-slate-500">Override note: ' + escapeHtml(c.override_note) + "</p>";
+    }
+    html += '<div class="flex flex-wrap gap-2 mt-2">';
+    if (cs === "pending_confirmation") {
+      html += '<button type="button" onclick="repCopyConfirmLink(\'' + c.id + '\')" class="px-3 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-800 text-xs font-bold cursor-pointer">Copy confirmation link</button>';
+    }
+    if (awaiting) {
+      html += '<button type="button" onclick="repOwnerSetConfirmation(\'' + c.id + '\', \'confirmed\')" class="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs font-bold cursor-pointer">Confirm (override)</button>';
+      html += '<button type="button" onclick="repOwnerSetConfirmation(\'' + c.id + '\', \'declined\')" class="px-3 py-1.5 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-xs font-bold cursor-pointer">Decline (override)</button>';
+    }
+    if (c.is_test) {
+      html += '<button type="button" onclick="repDeleteTestRecord(\'contract\', \'' + c.id + '\')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold cursor-pointer">Delete test record</button>';
+    }
+    html += "</div></div>";
+    return html;
+  }).join("");
+}
+
+async function repCopyConfirmLink(id) {
+  const res = await repAdminInvoke({ action: "contract_confirm_link", id: id });
+  const row = res && res.ok && res.data && res.data[0] ? res.data[0] : null;
+  if (!row || !row.confirm_token) {
+    repProgMsg("Could not get that confirmation link. Try Refresh.", true);
+    return;
+  }
+  if (row.confirmation_status !== "pending_confirmation") {
+    repProgMsg("That contract is no longer awaiting confirmation.", true);
+    loadRepProgram();
+    return;
+  }
+  const link = "https://autolaunch.org/rep-confirm.html?t=" + row.confirm_token;
+  try {
+    await navigator.clipboard.writeText(link);
+    repProgMsg("Confirmation link copied. Send it to the dealership; it expires " + repProgDate(row.confirm_expires_at) + ".", false);
+  } catch (e) {
+    window.prompt("Copy the confirmation link:", link);
+  }
+}
+
+async function repOwnerSetConfirmation(id, decision) {
+  const note = window.prompt(
+    (decision === "confirmed" ? "Confirm" : "Decline") +
+    " this contract as an owner override. A note is required and stays on the record. What did the dealership say, and how?");
+  if (note === null) return;
+  if (!note.trim()) {
+    repProgMsg("An override needs a note. Nothing was changed.", true);
+    return;
+  }
+  const res = await repAdminInvoke({
+    action: "set_contract_confirmation", id: id, decision: decision, note: note.trim()
+  });
+  if (!res.ok) {
+    repProgMsg(res.message || "That override did not go through.", true);
+    return;
+  }
+  repProgMsg(decision === "confirmed"
+    ? "Contract confirmed by override, with your note on the record."
+    : "Contract declined by override, with your note on the record.", false);
+  loadRepProgram();
+}
+
+// Payout views: identical to the originals above except the
+// credited filter, which now counts confirmed contracts only.
+
+function repRenderPayoutAccounts() {
+  const el = document.getElementById("repPayoutAccountsList");
+  const sel = document.getElementById("repPayoutRep");
+  if (!el || !sel) return;
+  const mine = repProgState.contracts.filter(function (c) { return c.rep_id === sel.value && c.status === "active" && c.confirmation_status === "confirmed"; });
+  if (!sel.value) { el.innerHTML = ""; return; }
+  el.innerHTML = mine.length
+    ? '<p class="text-xs text-slate-500">Credited accounts: ' + mine.map(function (c) { return escapeHtml(c.dealer_name); }).join(", ") + "</p>"
+    : '<p class="text-xs text-slate-400">This rep has no credited accounts yet.</p>';
+}
+
+function repRunPayout() {
+  const sel = document.getElementById("repPayoutRep");
+  const out = document.getElementById("repPayoutOut");
+  if (!sel || !out) return;
+  const rep = repProgState.reps.find(function (r) { return r.id === sel.value; });
+  if (!rep) { repProgMsg("Pick a rep for the statement.", true); return; }
+  const num = function (id) { return Number((document.getElementById(id) || {}).value) || 0; };
+  const repGross = num("repPayoutRepGross");
+  const totalGross = num("repPayoutTotalGross");
+  const totalCosts = num("repPayoutTotalCosts");
+  const accounts = num("repPayoutAccounts");
+  const rate = Number(rep.commission_rate) || 0.25;
+  const c = repPayoutCalcMirror(repGross, totalGross, totalCosts, accounts, rate);
+  const mine = repProgState.contracts.filter(function (x) { return x.rep_id === rep.id && x.status === "active" && x.confirmation_status === "confirmed"; });
+  let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
+  html += '<p class="text-sm font-bold text-slate-800">Statement for ' + escapeHtml(rep.full_name) + "</p>";
+  html += '<p class="text-xs text-slate-500 mt-1">Credited accounts: ' + (mine.length ? mine.map(function (x) { return escapeHtml(x.dealer_name); }).join(", ") : "none") + "</p>";
+  html += '<div class="mt-2 space-y-1 text-sm text-slate-600">';
+  html += "<p>Account revenue: " + repProgMoney(repGross) + "</p>";
+  html += "<p>Cost share (" + Math.round(c.share * 1000) / 10 + "% of " + repProgMoney(totalCosts) + "): minus " + repProgMoney(c.costShare) + "</p>";
+  html += "<p>Owner operator fee: " + repProgMoney(c.fee) + " total, this rep's share minus " + repProgMoney(c.feeShare) + "</p>";
+  html += "<p>Net revenue: " + repProgMoney(c.net) + "</p>";
+  html += '<p class="font-bold text-slate-800">Pay at ' + Math.round(rate * 100) + "%: " + repProgMoney(c.pay) + "</p>";
+  html += "</div></div>";
+  out.innerHTML = html;
+}
 
 let ownerUnlocked = false;
 
