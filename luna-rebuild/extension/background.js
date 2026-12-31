@@ -4193,9 +4193,13 @@ async function todaysPostCount(userId) {
 // the one-machine rule's active install (header
 // note 102). The claim cycle's gate reads it from
 // THIS fetch; no extra round trip.
+// v2.1.209: it also carries the operating-hours set
+// (operating_hours_enabled / _start / _end /
+// _timezone) — header note 114. The claim cycle's
+// hours gate reads them from THIS fetch too.
 async function userSettings(userId) {
   const rows = await sbGet(
-    `user_settings?user_id=eq.${userId}&select=daily_post_limit,full_auto_enabled,post_delay_minutes,dealership_name,dealership_address,rep_display_name,rep_phone,include_stock,rich_descriptions,intro_video_enabled,intro_video_mode,intro_selected_video_id,share_to_feed,vin_reel_before_post,vacation_mode_enabled,dual_monitor_enabled,helper_lease_id,helper_lease_expires_at,marketplace_sweep_enabled,marketplace_sweep_last_at,why_buy_bullets,helper_active_instance`);
+    `user_settings?user_id=eq.${userId}&select=daily_post_limit,full_auto_enabled,post_delay_minutes,dealership_name,dealership_address,rep_display_name,rep_phone,include_stock,rich_descriptions,intro_video_enabled,intro_video_mode,intro_selected_video_id,share_to_feed,vin_reel_before_post,vacation_mode_enabled,dual_monitor_enabled,helper_lease_id,helper_lease_expires_at,marketplace_sweep_enabled,marketplace_sweep_last_at,why_buy_bullets,helper_active_instance,operating_hours_enabled,operating_hours_start,operating_hours_end,operating_hours_timezone`);
   const row = (rows && rows.length) ? rows[0] : {};
   return {
     limit: typeof row.daily_post_limit === "number" ? row.daily_post_limit : 10,
@@ -4217,6 +4221,15 @@ async function userSettings(userId) {
     introSelectedId: typeof row.intro_selected_video_id === "string" ? row.intro_selected_video_id : null,
     shareToFeed: row.share_to_feed === true,
     vacationMode: row.vacation_mode_enabled === true,
+    // Operating hours (v2.1.209, header note 114): the
+    // claim cycle's hours gate judges the window from
+    // these, in the account's stored timezone. Times
+    // ride as the DB's "HH:MM:SS" strings; the pure
+    // 408 block parses them.
+    opHoursEnabled: row.operating_hours_enabled === true,
+    opHoursStart: typeof row.operating_hours_start === "string" ? row.operating_hours_start : null,
+    opHoursEnd: typeof row.operating_hours_end === "string" ? row.operating_hours_end : null,
+    opHoursTimezone: typeof row.operating_hours_timezone === "string" ? row.operating_hours_timezone : null,
     dualMonitor: row.dual_monitor_enabled === true,
     // Marketplace check (v2.1.190, header note 99): the
     // sweep's per-user gate + last-completed stamp. The
@@ -6653,6 +6666,103 @@ function testLanePick394(pendingRows, processingMarkedCount) {
 }
 // [PURE-TEST-LANE-394-END]
 
+// 114. POSTING CONTROLS CLAIM WINDOW (v2.1.209 — Matthew,
+//     2026-12-31): the claim side of the app's posting
+//     controls, the other half of the feature the app
+//     shipped as a Settings card plus queue-side copy.
+//     Two rules, judged on THIS cycle's settings fetch:
+//     (a) OPERATING HOURS applies first, to every claim:
+//     while the account's operating hours are enabled and
+//     now — in the account's stored IANA timezone, never
+//     the PC's clock when the two differ — is outside the
+//     window, the cycle claims NOTHING, the vacation test
+//     lane included; a held row simply stays pending for
+//     the first cycle inside the window. (b) VACATION no
+//     longer stands the cycle down: the test lane keeps
+//     its first, singular claim exactly as .195 built it,
+//     and with an empty lane the claim window narrows to
+//     delete rows only — a car that sells while its rep
+//     is on vacation still comes down, while posts, price
+//     edits and shares wait for the switch to turn off.
+//     Composition is the whole design: vacation decides
+//     WHAT may move, hours decide WHEN anything may.
+// [PURE-OPHOURS-408-BEGIN] — extracted and unit-exercised by
+// the test harness; keep free of DOM/chrome references.
+// Operating hours: the mirror of the app's [PURE-OPHOURS]
+// block, same semantics exactly — window start inclusive,
+// end exclusive; start > end wraps midnight; start = end
+// reads as all day; disabled or unparseable times = open.
+function opHoursToMinutes408(value) {
+  if (value === null || value === undefined) return null;
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(value).trim());
+  if (!m) return null;
+  const hh = parseInt(m[1], 10);
+  const mm = parseInt(m[2], 10);
+  if (isNaN(hh) || isNaN(mm) || hh > 23 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+function opHoursMinutesInTimezone408(tzName, dateObj) {
+  const d = dateObj instanceof Date ? dateObj : new Date();
+  let parts = null;
+  try {
+    parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: tzName || undefined,
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }).formatToParts(d);
+  } catch (e) {
+    try {
+      parts = new Intl.DateTimeFormat("en-US", {
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+      }).formatToParts(d);
+    } catch (e2) { parts = null; }
+  }
+  if (!parts) return d.getHours() * 60 + d.getMinutes();
+  let hh = 0;
+  let mm = 0;
+  for (const p of parts) {
+    if (p.type === "hour") hh = parseInt(p.value, 10) % 24;
+    if (p.type === "minute") mm = parseInt(p.value, 10);
+  }
+  return (isNaN(hh) ? 0 : hh) * 60 + (isNaN(mm) ? 0 : mm);
+}
+function opHoursWindowOpen408(nowMin, startMin, endMin) {
+  if (startMin === null || endMin === null) return true;
+  if (startMin === endMin) return true;
+  if (startMin < endMin) return nowMin >= startMin && nowMin < endMin;
+  return nowMin >= startMin || nowMin < endMin;
+}
+function opHoursEvaluate408(enabled, startValue, endValue, tzName, dateObj) {
+  const startMin = opHoursToMinutes408(startValue);
+  const endMin = opHoursToMinutes408(endValue);
+  const nowMin = opHoursMinutesInTimezone408(tzName, dateObj);
+  if (!enabled || startMin === null || endMin === null) {
+    return { open: true, nowMin: nowMin, startMin: startMin, endMin: endMin };
+  }
+  return {
+    open: opHoursWindowOpen408(nowMin, startMin, endMin),
+    nowMin: nowMin, startMin: startMin, endMin: endMin
+  };
+}
+// The hours gate's predicate: true means this cycle
+// claims NOTHING. Reads the settings object
+// userSettings() already fetched — no extra round trip.
+function alOpHoursGateBlocks408(settings, dateObj) {
+  if (!settings || settings.opHoursEnabled !== true) return false;
+  return !opHoursEvaluate408(true, settings.opHoursStart,
+    settings.opHoursEnd, settings.opHoursTimezone, dateObj).open;
+}
+// [PURE-OPHOURS-408-END]
+// [PURE-CLAIM-WINDOW-408-BEGIN] — extracted and
+// unit-exercised by the test harness; keep free of
+// DOM/chrome references.
+// The claim window's priority-fetch actions: on
+// vacation only deletes are fetched (the window is
+// deletes + the test lane, which is fetched apart);
+// off vacation the window is the .172 pair exactly.
+function claimWindowActions408(vacationWindow) {
+  return vacationWindow ? ["delete"] : ["delete", "update_price"];
+}
+// [PURE-CLAIM-WINDOW-408-END]
 
 // [VACATION-GATE-374-BEGIN] — vacation mode (v2.1.174): when
 // the account's vacation switch is on, the helper claims
@@ -6670,6 +6780,12 @@ async function alVacationGate374(settings, userId) {
   await alKeepAwakeIdle(userId);
   return true;
 }
+// (v2.1.209, header note 114): checkQueue no longer calls
+// this stand-down — a vacation cycle now falls through to
+// the deletes + test-lane claim window (see
+// [CLAIM-WINDOW-408-GATE] in checkQueue). The wrapper is
+// kept for its log + idle shape; the pure predicate
+// above still decides vacation for the branch.
 // [TEST-LANE-394-BEGIN] — the vacation test lane's
 // read (v2.1.195): the marked rows for this account,
 // fetched with the same claim-set filters the
@@ -7330,30 +7446,70 @@ async function checkQueue() {
       return;
     }
 
+    // [OPHOURS-408-GATE] operating hours (v2.1.209,
+    // header note 114): when the account's operating
+    // hours are enabled and now — judged in the
+    // account's stored timezone — is outside the
+    // window, this cycle claims NOTHING: posts,
+    // deletes, price edits, shares and the vacation
+    // test lane alike. The gate sits ahead of the
+    // vacation branch on purpose (the posting
+    // controls' rule is "hours applies first, to
+    // every claim"), behind job-slot reconciliation
+    // and the one-machine gate exactly like the
+    // vacation branch it precedes: a job already in
+    // flight settles its bookkeeping untouched, and
+    // a held row simply stays pending for the first
+    // cycle inside the window.
+    if (alOpHoursGateBlocks408(settings)) {
+      console.log("[AutoLaunch] Operating hours: outside this account's posting window — claiming nothing this cycle.");
+      await alKeepAwakeIdle(userId);
+      return;
+    }
+
     // [TEST-LANE-394-GATE] vacation test lane
     // (v2.1.195; Matthew, 2026-12-06): while vacation
-    // mode is on, the helper claims NOTHING except a
-    // single manually-queued test job — a pending row
+    // mode is on, the helper's first claim is a single
+    // manually-queued test job — a pending row
     // stamped manual_test=true (the app's Retry path
     // stamps it while vacation is on; Luna can stamp
     // it server-side). Auto-created rows never carry
-    // the stamp, so sync posts, drift price edits,
-    // finisher intents and exit deletes all keep
-    // waiting. An empty lane (nothing marked, a marked
-    // job already processing, or any read failure)
-    // falls into the plain .174 gate below: log,
-    // keep-awake idle, claim nothing. A job already in
-    // flight is never touched — the slot bookkeeping
-    // above ran first, exactly as the .174 gate
-    // always sat behind it.
+    // the stamp, so sync posts, drift price edits and
+    // finisher intents keep waiting. An empty lane
+    // (nothing marked, a marked job already
+    // processing, or any read failure) no longer
+    // stands the cycle down: since v2.1.209 (header
+    // note 114) it falls into the deletes-only claim
+    // window below, so exit deletes still run on
+    // vacation. A job already in flight is never
+    // touched — the slot bookkeeping above ran first,
+    // exactly as the .174 gate always sat behind it.
     let testLaneItems394 = null;
+    // [CLAIM-WINDOW-408-GATE] vacation claim window
+    // (v2.1.209, header note 114) — replaces the .174
+    // whole-cycle stand-down in this branch: while
+    // vacation is on, the cycle no longer returns
+    // empty-handed. The test lane keeps first claim
+    // (a marked row, singular, exactly as .195 built
+    // it); with an empty lane the cycle falls through
+    // and the claim-set assembly below restricts the
+    // window to delete rows only — sold cars still
+    // come down on vacation, while posts, price edits
+    // and shares keep waiting for the switch to turn
+    // off. Operating hours, when enabled, already
+    // stood this cycle down above if the window is
+    // closed, so a window assembled here is always
+    // inside the account's hours.
+    let vacationWindow408 = false;
     if (alVacationGateBlocks374(settings)) {
       testLaneItems394 = await alVacationTestFetch394(userId);
       if (!testLaneItems394 || !testLaneItems394.length) {
-        await alVacationGate374(settings, userId);  // [VACATION-GATE-374] vacation mode: claim nothing
-        return;
+        testLaneItems394 = null;
+        vacationWindow408 = true;
+        console.log("[AutoLaunch] Vacation mode is ON — claim window: deletes only this cycle (posts, price edits and shares wait).");
+      } else {
+        console.log(`[AutoLaunch] Vacation mode is ON — test lane: claiming the one marked test job ${testLaneItems394[0].id} (${testLaneItems394[0].action || "post"} ${testLaneItems394[0].stock_num || ""}).`);
       }
-      console.log(`[AutoLaunch] Vacation mode is ON — test lane: claiming the one marked test job ${testLaneItems394[0].id} (${testLaneItems394[0].action || "post"} ${testLaneItems394[0].stock_num || ""}).`);
     }
 
     // One-active-helper lease (v2.1.60, header note 32): only
@@ -7432,7 +7588,12 @@ async function checkQueue() {
       queueItems = testLaneItems394;
     } else {
     const priorityItems372 = [];
-    for (const priorityAction372 of ["delete", "update_price"]) {
+    // [CLAIM-WINDOW-408-FETCH] in the vacation window
+    // the priority loop fetches deletes only, and the
+    // Post Now / limit-override / general fetches
+    // below are skipped entirely — nothing but
+    // deletes can enter the window.
+    for (const priorityAction372 of claimWindowActions408(vacationWindow408)) {
       const priorityRows372 = await sbGet(
         `auto_posting_queue?user_id=eq.${userId}&status=eq.pending` +
         `&awaiting_reel=eq.false` +
@@ -7440,6 +7601,7 @@ async function checkQueue() {
       );
       priorityItems372.push(...(priorityRows372 || []));
     }
+    if (!vacationWindow408) {
     // [POSTNOW-383-FETCH-BEGIN] — Post Now rows are
     // fetched on their own query too (v2.1.183), so a
     // Post Now post is claimable even behind any
@@ -7481,9 +7643,23 @@ async function checkQueue() {
       `&target_channel=in.(marketplace,facebook)&order=created_at.asc&limit=5`
     );
     queueItems = mergeClaimQueue372(priorityItems372, restItems372);
+    } else {
+      // [CLAIM-WINDOW-408-FETCH] vacation window: the
+      // assembled window is the delete fetch alone.
+      queueItems = mergeClaimQueue372(priorityItems372, []);
+    }
     }
     // [CLAIM-PRIORITY-372-FETCH-END]
     if (!queueItems.length) {
+      // [CLAIM-WINDOW-408-IDLE] a vacation cycle with
+      // no deletes waiting stays fully idle: the sweep
+      // hook below is a publishing-side surface and
+      // vacation keeps it parked, exactly as the .174
+      // stand-down did when it returned ahead of it.
+      if (vacationWindow408) {
+        await alKeepAwakeIdle(userId);
+        return;
+      }
       // [SWEEP-390-HOOK] a fully idle cycle may start (or
       // resume) the Marketplace reconciliation sweep — it
       // runs in its own tab, off the job slot, and yields

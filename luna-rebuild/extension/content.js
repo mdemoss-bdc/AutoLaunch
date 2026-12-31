@@ -9927,6 +9927,90 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
     return { verdict: "unreadable", via: null };
   }
   // [PURE-IDENTITY-330-END]
+  // [PURE-PRICE-IDENTITY-403-BEGIN] — extracted and
+  // unit-exercised by the test harness; keep free of
+  // DOM/chrome references (plain values in, plain values
+  // out).
+  // Price-update identity (v2.1.208; Matthew, 2026-12-28):
+  // a price change is aimed the way §4E aims everything
+  // else — by the car's identity (vehicle name, VIN, stock
+  // number, or the VIN's stored listing ID), NEVER by the
+  // price the listing happens to show. A candidate card's
+  // price rides these descriptors as evidence only and is
+  // never consulted: a listing whose displayed price has
+  // drifted from the job's update_from_price is still this
+  // car when its identity checks out, and the editor then
+  // sets the TO price whatever the field reads (the editor
+  // phase's §4E gate has ruled that way since v2.1.130;
+  // this block extends the same discipline to the
+  // Selling-page scan that finds the card, the way
+  // [DELETE-PRICE-FREE-389] did for deletes in v2.1.189).
+  // Cards arrive as plain descriptors:
+  //   { titleOk, identity, listingId, price }
+  // identity is listingIdentityInText's verdict on the
+  // card's own text ("vin" | "stock" | "wrong" |
+  // "unreadable"). On the Selling page a card's text
+  // normally carries neither anchor (cards print no VIN
+  // or stock line), so the live narrowing usually rests
+  // on the memory ID and the stock-filtered render — this
+  // decider rules the cases the text CAN settle and
+  // answers "none" for the rest.
+  // Rulings:
+  //   adopt     — exactly one title card is identity-proven
+  //               (the memory ID names it, or exactly one
+  //               carries this car's VIN/stock anchor);
+  //   ambiguous — two or more title cards carry this car's
+  //               own anchor (duplicate posts of one car):
+  //               refuse rather than guess, as rung 2's
+  //               multiple-VIN-match ruling does;
+  //   none      — identity settles nothing here; the caller
+  //               tries its next rung (stock render,
+  //               locator) or keeps today's outcome.
+  function priceIdentityNarrow403(cards, memoryId) {
+    const list = Array.isArray(cards) ? cards : [];
+    const pool = [];
+    list.forEach((c, i) => { if (c && c.titleOk === true) pool.push(i); });
+    if (!pool.length) return { kind: "none" };
+    const mem = memoryId != null ? String(memoryId) : "";
+    if (mem) {
+      const byId = pool.filter(i =>
+        String(list[i].listingId || "") === mem);
+      if (byId.length === 1) {
+        return { kind: "adopt", index: byId[0], via: "memory" };
+      }
+      if (byId.length > 1) return { kind: "ambiguous", via: "memory" };
+    }
+    const proven = pool.filter(i =>
+      list[i].identity === "vin" || list[i].identity === "stock");
+    if (proven.length === 1) {
+      return { kind: "adopt", index: proven[0], via: list[proven[0]].identity };
+    }
+    if (proven.length > 1) return { kind: "ambiguous", via: "identity" };
+    return { kind: "none" };
+  }
+  // Rung 2 nomination for the price flow when no FROM
+  // price may key it (v2.1.208): title-proven cards with a
+  // listing ID, deduped by ID, capped — the
+  // locatorCandidates354 shape WITHOUT its price equality,
+  // because under Matthew's rule the displayed price is
+  // not evidence of identity in either direction. The VIN
+  // read (decideLocator354, unchanged) remains the only
+  // conviction: nomination never adopts, it only queues a
+  // card for its description to be read.
+  function locatorCandidatesByTitle403(cards) {
+    const seen = new Set();
+    const out = [];
+    for (const c of Array.isArray(cards) ? cards : []) {
+      if (!c || c.titleOk !== true) continue;
+      if (typeof c.listingId !== "string" || !c.listingId) continue;
+      if (seen.has(c.listingId)) continue;
+      seen.add(c.listingId);
+      out.push({ listingId: c.listingId, price: null });
+      if (out.length >= LOCATOR354_MAX_CANDIDATES) break;
+    }
+    return out;
+  }
+  // [PURE-PRICE-IDENTITY-403-END]
   // [PURE-LOCATOR-354-BEGIN] — extracted and unit-exercised
   // by the test harness; keep free of DOM/chrome references
   // (values in, values out).
@@ -10601,16 +10685,20 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
     // price (the OW26668 failure: title found it, strict
     // refused it). Run the assist once more probing on
     // title alone; a UNIQUE title hit is enough to open
-    // that card — the editor phase's identity gate (the
-    // field must read back exactly the FROM price) remains
-    // the authority on whether it is really this listing.
-    // 0 or 2+ title hits keep today's settle+fail outcome.
+    // that card — the editor phase's §4E identity gate
+    // (the VIN/stock in the listing's own description)
+    // remains the authority on whether it is really this
+    // listing. 0 title hits keep today's settle+fail
+    // outcome; 2+ title hits go to the identity narrowing
+    // below ([PRICE-IDENTITY-403], v2.1.208).
     let cardMatcher = fromMatcher;
+    let titleHitCount403 = titleProbe.length;
     if (!matches.length) {
       const titleMatcher = t => listingTitleMatches(t, plan.fromCar);
       await searchAssistRender(
         () => listingCardsIn(null, titleMatcher).length > 0);
       const titleHits = listingCardsIn(null, titleMatcher);
+      titleHitCount403 = titleHits.length;
       recordStepNote("price_match_title_fallback",
         "title:" + titleHits.length +
         " rendered:" + sellingRenderedFromSignals(sellingChromeSignals()) +
@@ -10622,6 +10710,58 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
         matches = titleHits;
         titleProbe = titleHits;
         cardMatcher = titleMatcher;
+      } else if (titleHits.length > 1) {
+        // [PRICE-IDENTITY-403] (v2.1.208; Matthew,
+        // 2026-12-28): title twins the strict probe
+        // refused — separate them by IDENTITY, never by
+        // price: the stored listing ID, a VIN/stock
+        // anchor in a card's own text, or the
+        // stock-filtered render (the delete flow's §4E
+        // resolve, [DELETE-PRICE-FREE-389], aimed at
+        // price updates). The pure decider rules the
+        // text-grade evidence; the render is tried when
+        // it cannot. A card adopted here is adopted
+        // under the title matcher, Design B's own
+        // discipline — the editor phase's identity gate
+        // still has the final word before anything is
+        // set. Two cards carrying this car's own anchor
+        // fail ambiguous, exactly as rung 2 refuses
+        // multiple VIN matches; identity that settles
+        // nothing leaves the locator and the not-found
+        // outcome below untouched.
+        const descriptors403 = titleHits.map(el => {
+          const txt403 = (el && el.textContent) || "";
+          const amounts403 = priceAmountsIn(txt403);
+          return {
+            titleOk: true,
+            identity: listingIdentityInText(txt403, car, false).verdict,
+            listingId: noteListingIdFromCard(el),
+            price: amounts403.length ? amounts403[0] : null
+          };
+        });
+        const narrow403 = priceIdentityNarrow403(descriptors403,
+          listingMemory && listingMemory.listingId);
+        if (narrow403.kind === "adopt") {
+          matches = [titleHits[narrow403.index]];
+          cardMatcher = titleMatcher;
+          recordStepNote("price_match_identity_narrow",
+            narrow403.via + " -> 1 (price not compared)");
+        } else if (narrow403.kind === "ambiguous") {
+          await fail("listing_ambiguous", "price_update_probe",
+            JSON.stringify({ title: titleHits.length,
+              via: narrow403.via }));
+          return;
+        } else {
+          await searchAssistRender(
+            () => listingCardsIn(null, titleMatcher).length === 1);
+          const rendered403 = listingCardsIn(null, titleMatcher);
+          if (rendered403.length === 1 && scanSearchPath === "stock") {
+            matches = rendered403;
+            cardMatcher = titleMatcher;
+            recordStepNote("price_match_identity_narrow",
+              "stock render -> 1 (price not compared)");
+          }
+        }
       }
     }
     recordStepNote("price_match_scan",
@@ -10636,6 +10776,11 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
     // FROM-price match empty, the fallback locator
     // nominates title+FROM-price candidates and
     // VIN-confirms one before any not-found conclusion.
+    // ([PRICE-IDENTITY-403], v2.1.208: when title twins
+    // survived the identity narrowing above, the hook is
+    // forced title-nominated instead — the price key
+    // would nominate nobody when the displayed price has
+    // drifted, which is the failure this build removes.)
     // A confirmed card is adopted under the title
     // matcher (Design B's own discipline — the editor
     // phase's identity gate still has the final word);
@@ -10646,7 +10791,8 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
     // 2 also has nothing does the original zero-match
     // outcome below run, byte for byte.
     if (!matches.length) {
-      const loc354 = await priceLocatorHook354(plan);
+      const loc354 = await priceLocatorHook354(plan,
+        titleHitCount403 > 1 ? { titleOnly403: true } : undefined);
       if (loc354.kind === "navigating") return;
       if (loc354.kind === "fail") {
         await fail(loc354.text, loc354.condition);
@@ -10690,13 +10836,29 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
         matches = byId;
         recordStepNote("price_match_identity_narrow", "memory id -> 1");
       } else {
+        // [PRICE-IDENTITY-403] (v2.1.208): the
+        // stock-filtered render is the identity evidence,
+        // so the card it isolates is read by TITLE — a
+        // twin whose price drifted off the FROM price
+        // must still narrow. Adoption requires the
+        // winning attempt to be the stock query itself
+        // (scanSearchPath === "stock"), the delete
+        // resolve's own discipline; the adopted card is
+        // re-resolved under the title matcher from here,
+        // like every identity adoption in this phase. A
+        // render that isolates nothing leaves the strict
+        // set standing, and the ambiguous fail below runs
+        // exactly as before.
+        const titleMatcher403 = t => listingTitleMatches(t, plan.fromCar);
         await searchAssistRender(
-          () => listingCardsIn(null, fromMatcher).length === 1);
-        const again = listingCardsIn(null, fromMatcher);
-        if (again.length === 1) {
+          () => listingCardsIn(null, titleMatcher403).length === 1);
+        const again = listingCardsIn(null, titleMatcher403);
+        if (again.length === 1 && scanSearchPath === "stock") {
           matches = again;
+          cardMatcher = titleMatcher403;
           recordStepNote("price_match_identity_narrow",
-            "stock render -> 1 (search:" + scanSearchPath + ")");
+            "stock render -> 1 (search:" + scanSearchPath +
+            ", price not compared)");
         }
       }
     }
@@ -14319,14 +14481,22 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
   // traversal nominated nobody), or "incomplete" (the
   // collection never settled — nothing may be
   // concluded from it).
-  async function locator354Start(action, knownPrice) {
+  async function locator354Start(action, knownPrice, opts) {
     const scan = await verifyCollectCards343();
     if (!scan.settled) return "incomplete";
-    const candidates = locatorCandidates354(
-      (scan.cards || []).map(c => ({
-        listingId: c.listingId, price: c.price,
-        titleOk: listingTitleMatches(c.title, car)
-      })), knownPrice);
+    const mapped354 = (scan.cards || []).map(c => ({
+      listingId: c.listingId, price: c.price,
+      titleOk: listingTitleMatches(c.title, car)
+    }));
+    // [PRICE-IDENTITY-403] (v2.1.208): the price flow may
+    // start rung 2 title-nominated (opts.titleOnly403) —
+    // nomination then carries no price key at all. Every
+    // other caller (the delete hook, and the price hook's
+    // own priced path) runs the priced nomination exactly
+    // as before.
+    const candidates = (opts && opts.titleOnly403)
+      ? locatorCandidatesByTitle403(mapped354)
+      : locatorCandidates354(mapped354, knownPrice);
     if (!candidates.length) return "absent";
     const st = {
       v: 354, queueId, action, phase: "read", idx: 0,
@@ -14489,14 +14659,17 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
   }
   // The price flow's rung-2 hook: the same contract,
   // aimed by the plan's FROM price (the listing's
-  // current known price), with the stage marker armed
+  // current known price) — or, since v2.1.208
+  // ([PRICE-IDENTITY-403]), title-nominated with no
+  // price key when the caller forces it or no FROM
+  // price exists — with the stage marker armed
   // before the tab ever leaves — the price dispatcher
   // hands the job back to the listing phase when the
   // locator files its outcome, and this hook consumes
   // it. An adopted card still faces the editor phase's
   // identity gate, exactly like a Design B title
   // adoption.
-  async function priceLocatorHook354(plan) {
+  async function priceLocatorHook354(plan, opts) {
     const st = await locator354StateFor(job);
     if (st && st.phase === "done") {
       const out = await locator354Consume(st);
@@ -14520,12 +14693,25 @@ function pwv353SetFailureCondition(lastError, anySetOk) {
     if (st) return { kind: "none" }; // mid-flight; the read hook owns it
     const knownPrice = plan && plan.fromPrice != null
       ? Number(plan.fromPrice) : null;
-    if (knownPrice == null || !isFinite(knownPrice) || knownPrice <= 0 ||
-        !car.vin) {
+    const priced403 = knownPrice != null && isFinite(knownPrice) &&
+      knownPrice > 0;
+    // [PRICE-IDENTITY-403] (v2.1.208; Matthew, 2026-12-28):
+    // rung 2 may also form WITHOUT a price key — when the
+    // caller passes opts.titleOnly403 (the scan left two
+    // or more title cards identity could not separate),
+    // or when the job carries no usable FROM price at all
+    // (always legal since §4E made FROM evidence, not
+    // payload). Nomination is then by title alone and the
+    // VIN read convicts, exactly as it always has; the
+    // displayed price is not consulted in either path.
+    const titleOnly403 = !!(opts && opts.titleOnly403) || !priced403;
+    if (!car.vin) {
       return { kind: "none" }; // rung 2 cannot form; today's flow stands
     }
     await setPriceUpdateStage("locator");
-    const started = await locator354Start("update_price", knownPrice);
+    const started = await locator354Start("update_price",
+      titleOnly403 ? null : knownPrice,
+      titleOnly403 ? { titleOnly403: true } : undefined);
     if (started === "navigating") return { kind: "navigating" };
     // The locator never left (absent / incomplete): the
     // stage marker returns to the phase-less state and
