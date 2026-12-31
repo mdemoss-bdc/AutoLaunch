@@ -103,6 +103,11 @@ Deno.serve(async (req) => {
   }
   if (!dealerName) dealerName = user.email || "Dealership";
 
+  // The signed-in dealer's own verified email goes to the
+  // database wrapper for its self-dealing check: a rep who
+  // registers an account he controls and contracts it to himself
+  // gets the outcome "self_dealing_blocked", no contract, and no
+  // confirmation link, and the attempt is logged for the owner.
   const { data, error } = await sb.rpc("rep_register_contract", {
     p_dealer_user_id: user.id,
     p_signup_token: signupToken,
@@ -110,6 +115,7 @@ Deno.serve(async (req) => {
     p_dealer_registered_at: registeredAt,
     p_dealer_confirmed: b["dealer_confirmed"] === true,
     p_is_test: false,
+    p_dealer_email: user.email || null,
   });
   if (error) return json({ ok: false, outcome: "error", error: error.message }, 200);
 

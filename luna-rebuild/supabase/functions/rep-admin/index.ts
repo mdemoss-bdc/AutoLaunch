@@ -14,7 +14,9 @@
 // Actions: list_applications, list_reps, list_contracts,
 // set_application_status, create_contract, delete_test_record,
 // payout_calc, reveal, contract_confirm_link,
-// set_contract_confirmation.
+// set_contract_confirmation, list_blocked_attempts,
+// list_affiliation_approvals, create_affiliation_approval,
+// revoke_affiliation_approval, void_contract.
 //
 // CANDIDATE (wave-books-build): adds the bookkeeping actions
 // (books_*), all backed by the rep_books_* database functions in
@@ -36,6 +38,14 @@
 // for the section 5 ended stamp. The database function takes only a
 // confirmed contract, validates the reason vocabulary, and records
 // the server time, the reason, and the owner on the contract row.
+//
+// CANDIDATE (rep-selfdeal-build): adds the self-dealing guard
+// actions. create_contract first reads the dealer account's
+// verified email from the account record and passes it to the
+// database check; when the database refuses a creation or an
+// override as self-dealing, this function writes the blocked-
+// attempt log row in a follow-up call (the refusal aborts its own
+// statement, so a log written inside it would roll back).
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -97,23 +107,89 @@ Deno.serve(async (req) => {
       return call("rep_owner_set_application_status", {
         p_id: b["id"], p_status: b["status"],
       });
-    case "create_contract":
-      return call("rep_create_contract", {
+    case "create_contract": {
+      // The dealer account's verified email, from the account
+      // record itself, so the database self-dealing check holds
+      // the strongest signal even if its own account read is
+      // unavailable. A failed lookup just omits the hint.
+      let dealerEmail: string | null = null;
+      try {
+        const { data: du } = await sb.auth.admin.getUserById(String(b["dealer_user_id"] || ""));
+        if (du?.user?.email) dealerEmail = du.user.email;
+      } catch { /* hint omitted */ }
+      const { data, error } = await sb.rpc("rep_create_contract", {
         p_rep_id: b["rep_id"],
         p_dealer_user_id: b["dealer_user_id"],
         p_dealer_name: b["dealer_name"],
         p_dealer_registered_at: b["dealer_registered_at"],
         p_is_test: b["is_test"] === true,
         p_contract_ts: null,
+        p_dealer_email: dealerEmail,
       });
+      if (error) {
+        if (String(error.message || "").includes("cannot be credited on their own account")) {
+          try {
+            await sb.rpc("rep_log_blocked_attempt", {
+              p_rep_id: b["rep_id"],
+              p_dealer_user_id: b["dealer_user_id"],
+              p_dealer_email: dealerEmail,
+              p_dealer_name: b["dealer_name"],
+              p_match_reason: "dealer_email_matches_rep",
+              p_path: "owner_form",
+              p_contract_id: null,
+              p_is_test: b["is_test"] === true,
+            });
+          } catch { /* the refusal itself already stands */ }
+        }
+        return json({ ok: false, error: error.message }, 400);
+      }
+      return json({ ok: true, data });
+    }
     case "contract_confirm_link":
       return call("rep_owner_contract_confirm_token", {
         p_contract_id: b["id"],
       });
-    case "set_contract_confirmation":
-      return call("rep_owner_set_confirmation", {
+    case "set_contract_confirmation": {
+      const { data, error } = await sb.rpc("rep_owner_set_confirmation", {
         p_contract_id: b["id"],
         p_decision: b["decision"],
+        p_note: b["note"],
+        p_owner_id: userData.user.id,
+      });
+      if (error) {
+        if (String(error.message || "").includes("cannot be confirmed: the dealership account belongs")) {
+          try {
+            await sb.rpc("rep_log_blocked_attempt_for_contract", {
+              p_contract_id: b["id"],
+              p_path: "owner_override",
+            });
+          } catch { /* the refusal itself already stands */ }
+        }
+        return json({ ok: false, error: error.message }, 400);
+      }
+      return json({ ok: true, data });
+    }
+    case "list_blocked_attempts":
+      return call("rep_owner_list_blocked_attempts", {});
+    case "list_affiliation_approvals":
+      return call("rep_owner_list_affiliation_approvals", {});
+    case "create_affiliation_approval":
+      return call("rep_owner_create_affiliation_approval", {
+        p_rep_id: b["rep_id"],
+        p_dealer_user_id: b["dealer_user_id"] || null,
+        p_dealer_email: b["dealer_email"] || null,
+        p_note: b["note"],
+        p_owner_id: userData.user.id,
+        p_is_test: b["is_test"] === true,
+      });
+    case "revoke_affiliation_approval":
+      return call("rep_owner_revoke_affiliation_approval", {
+        p_id: b["id"],
+        p_owner_id: userData.user.id,
+      });
+    case "void_contract":
+      return call("rep_owner_void_contract", {
+        p_contract_id: b["id"],
         p_note: b["note"],
         p_owner_id: userData.user.id,
       });

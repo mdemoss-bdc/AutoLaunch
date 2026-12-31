@@ -4976,7 +4976,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             Reps earn 25% of the net revenue from the accounts credited to them. An account is credited only by a contract record in the system, dated the day the dealership registered or the day before. Applications land as pending; approving one creates the rep and their personal signup link. Records in this section cannot be deleted. Only test records can be removed.
           </p>
           <p class="text-sm text-slate-500 mb-4">
-            New contracts start as <span class="font-bold text-slate-700">pending confirmation</span>: a rep is credited only when the dealership itself confirms the rep, either during registration or from the confirmation link on the contract below. A contract nobody confirms within 7 days expires and gives no credit. If a second rep tries to contract a store that already has a live contract, the first contract holds and the second rep is told only that one is already pending and when it expires. You can override a pending contract with the buttons on it, but an override always needs a note, and the note is kept on the record. Payout statements count confirmed contracts only.
+            New contracts start as <span class="font-bold text-slate-700">pending confirmation</span>: a rep is credited only when the dealership itself confirms the rep, either during registration or from the confirmation link on the contract below. A contract nobody confirms within 7 days expires and gives no credit. If a second rep tries to contract a store that already has a live contract, the first contract holds and the second rep is told only that one is already pending and when it expires. You can override a pending contract with the buttons on it, but an override always needs a note, and the note is kept on the record. Payout statements count confirmed contracts only. A rep also cannot be credited on their own account: a contract that matches the rep themselves is blocked, and the attempts are listed under Self-dealing guard below.
           </p>
           <p id="repProgMsg" class="text-xs font-medium mb-3 hidden"></p>
 
@@ -4994,6 +4994,36 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           <div id="repProgContracts" class="space-y-2 mb-6">
             <p class="text-xs text-slate-400">Loading…</p>
           </div>
+
+          <h4 class="font-bold text-sm text-slate-800 mb-2">Self-dealing guard</h4>
+          <p class="text-xs text-slate-500 mb-3">A rep cannot be credited on an account that is their own. The system blocks a contract when the dealership account's email matches the rep's, on the contract form and on signup links alike, and every blocked attempt is listed here. Contracts the system flags for a closer look carry a note on the contract itself and a Void button: a voided contract credits nobody and pays nothing. If a rep is genuinely affiliated with a store, record the disclosure and your approval in the next section BEFORE any contract is made for that store. Without a prior approval, an affiliated contract is void under the program agreement.</p>
+          <div id="repProgBlockedAttempts" class="space-y-2 mb-6">
+            <p class="text-xs text-slate-400">Loading…</p>
+          </div>
+
+          <h4 class="font-bold text-sm text-slate-800 mb-2">Affiliation approvals</h4>
+          <p class="text-xs text-slate-500 mb-3">For a rep who is openly affiliated with a store (they work there, or own a part of it). Record what the affiliation is. The approval only covers contracts made after it is recorded; it cannot rescue a contract that already exists.</p>
+          <div id="repProgAffiliationApprovals" class="space-y-2 mb-4">
+            <p class="text-xs text-slate-400">Loading…</p>
+          </div>
+          <div class="grid sm:grid-cols-2 gap-3">
+            <select id="repApprovalRep" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white cursor-pointer">
+              <option value="">Pick a rep…</option>
+            </select>
+            <input type="text" id="repApprovalDealerId" placeholder="Dealership account user ID" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+            <input type="text" id="repApprovalDealerEmail" placeholder="Dealership account email" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+            <input type="text" id="repApprovalNote" placeholder="Disclosure: what is the affiliation?" class="border border-slate-300 rounded-xl px-3 py-2.5 text-sm bg-white">
+          </div>
+          <label class="flex items-center gap-2 mt-3 text-xs font-semibold text-slate-600 cursor-pointer">
+            <input type="checkbox" id="repApprovalIsTest">
+            Test approval (a test record is the only kind that can be deleted later)
+          </label>
+          <button
+            type="button"
+            onclick="repCreateAffiliationApproval(this)"
+            class="mt-3 px-5 py-2.5 rounded-xl btn-gradient text-white font-bold text-sm cursor-pointer">
+            Record approval
+          </button>
 
           <div class="mt-6 pt-5 border-t border-slate-200">
             <h4 class="font-bold text-sm text-slate-800 mb-3">Create a contract</h4>
@@ -31754,6 +31784,12 @@ async function loadRepProgram() {
   renderRepApplications();
   renderRepReps();
   renderRepContracts();
+  const attempts = await repAdminInvoke({ action: "list_blocked_attempts" });
+  if (attempts.ok) repProgState.attempts = attempts.data || [];
+  const approvals = await repAdminInvoke({ action: "list_affiliation_approvals" });
+  if (approvals.ok) repProgState.approvals = approvals.data || [];
+  renderRepBlockedAttempts();
+  renderRepAffiliationApprovals();
   repFillRepSelects();
 }
 
@@ -31849,6 +31885,8 @@ function repFillRepSelects() {
     pSel.innerHTML = '<option value="">Pick a rep…</option>' + opts;
     if (prev) pSel.value = prev;
   }
+  const aSel = document.getElementById("repApprovalRep");
+  if (aSel) aSel.innerHTML = '<option value="">Pick a rep…</option>' + opts;
 }
 
 async function repSetApplicationStatus(id, status) {
@@ -31991,7 +32029,7 @@ function renderRepContracts() {
     const cs = c.confirmation_status || "confirmed";
     const discarded = !!c.discarded_at;
     const ended = !!c.ended_at;
-    const awaiting = !discarded && (cs === "pending_confirmation" || cs === "expired");
+    const awaiting = !discarded && !c.voided_at && (cs === "pending_confirmation" || cs === "expired");
     let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
     html += '<div class="flex items-center justify-between gap-3">';
     html += '<p class="text-sm font-bold text-slate-800">' + escapeHtml(c.dealer_name) + repProgTestBadge(c.is_test) + "</p>";
@@ -31999,6 +32037,14 @@ function renderRepContracts() {
     html += "</div>";
     html += '<p class="text-xs text-slate-500 mt-1">Rep: ' + escapeHtml(c.rep_name) + " · Code: " + escapeHtml(c.verification_code) + "</p>";
     html += '<p class="text-xs text-slate-500">Contract dated ' + repProgDate(c.created_at) + " · dealership registered " + repProgDate(c.dealer_registered_at) + "</p>";
+    if (c.voided_at) {
+      html += '<p class="text-xs font-bold text-red-600">Voided ' + repProgDate(c.voided_at) + ". This contract credits nobody and pays nothing.</p>";
+      if (c.void_note) html += '<p class="text-xs text-slate-500">Void note: ' + escapeHtml(c.void_note) + "</p>";
+    }
+    if (c.affiliation_flag) {
+      const reasons = (c.affiliation_reasons || []).map(repGuardReasonLabel).join("; ");
+      html += '<p class="text-xs font-bold text-red-600">Possible self-dealing: ' + escapeHtml(reasons) + ". Review this contract before it pays out.</p>";
+    }
     if (!discarded && cs === "pending_confirmation" && c.confirm_expires_at) {
       html += '<p class="text-xs text-amber-600">Awaiting the dealership. This request expires ' + repProgDate(c.confirm_expires_at) + ".</p>";
     }
@@ -32021,10 +32067,13 @@ function renderRepContracts() {
       html += '<p class="text-xs text-slate-500">Override note: ' + escapeHtml(c.override_note) + "</p>";
     }
     html += '<div class="flex flex-wrap gap-2 mt-2">';
-    if (!discarded && cs === "pending_confirmation") {
+    if (!c.voided_at) {
+      html += '<button type="button" onclick="repVoidContract(\'' + c.id + '\')" class="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer">Void contract</button>';
+    }
+    if (!discarded && !c.voided_at && cs === "pending_confirmation") {
       html += '<button type="button" onclick="repCopyConfirmLink(\'' + c.id + '\')" class="px-3 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-800 text-xs font-bold cursor-pointer">Copy confirmation link</button>';
     }
-    if (cs === "confirmed" && !ended && !discarded) {
+    if (cs === "confirmed" && !ended && !discarded && !c.voided_at) {
       html += '<button type="button" onclick="repOwnerEndContract(\'' + c.id + '\')" class="px-3 py-1.5 rounded-lg bg-red-100 hover:bg-red-200 text-red-800 text-xs font-bold cursor-pointer">End contract (payment lapse)</button>';
     }
     if (awaiting) {
@@ -32103,7 +32152,7 @@ function repRenderPayoutAccounts() {
   const el = document.getElementById("repPayoutAccountsList");
   const sel = document.getElementById("repPayoutRep");
   if (!el || !sel) return;
-  const mine = repProgState.contracts.filter(function (c) { return c.rep_id === sel.value && c.status === "active" && c.confirmation_status === "confirmed" && !c.discarded_at && !c.ended_at; });
+  const mine = repProgState.contracts.filter(function (c) { return c.rep_id === sel.value && c.status === "active" && c.confirmation_status === "confirmed" && !c.discarded_at && !c.ended_at && !c.voided_at; });
   if (!sel.value) { el.innerHTML = ""; return; }
   el.innerHTML = mine.length
     ? '<p class="text-xs text-slate-500">Credited accounts: ' + mine.map(function (c) { return escapeHtml(c.dealer_name); }).join(", ") + "</p>"
@@ -32123,7 +32172,7 @@ function repRunPayout() {
   const accounts = num("repPayoutAccounts");
   const rate = Number(rep.commission_rate) || 0.25;
   const c = repPayoutCalcMirror(repGross, totalGross, totalCosts, accounts, rate);
-  const mine = repProgState.contracts.filter(function (x) { return x.rep_id === rep.id && x.status === "active" && x.confirmation_status === "confirmed" && !x.discarded_at && !x.ended_at; });
+  const mine = repProgState.contracts.filter(function (x) { return x.rep_id === rep.id && x.status === "active" && x.confirmation_status === "confirmed" && !x.discarded_at && !x.ended_at && !x.voided_at; });
   let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
   html += '<p class="text-sm font-bold text-slate-800">Statement for ' + escapeHtml(rep.full_name) + "</p>";
   html += '<p class="text-xs text-slate-500 mt-1">Credited accounts: ' + (mine.length ? mine.map(function (x) { return escapeHtml(x.dealer_name); }).join(", ") : "none") + "</p>";
@@ -32137,7 +32186,128 @@ function repRunPayout() {
   out.innerHTML = html;
 }
 
+// ===== SALES REP PROGRAM: self-dealing guard (Owner tab) =====
+// Blocked attempts, affiliation approvals, the contract flag, and
+// voiding. The database does the blocking and the credit exclusion
+// (a voided contract never reaches the credited list the statements
+// are built from, and the payout views above now exclude voided
+// contracts too); this section is the owner's window onto it.
 
+repProgState.attempts = [];
+repProgState.approvals = [];
+
+function repGuardReasonLabel(reason) {
+  const labels = {
+    dealer_email_matches_rep: "the dealership account's email matches the rep's own email",
+    dealer_name_matches_rep: "the dealership name on the contract is the rep's own name",
+    dealer_email_matches_rep_payout: "the dealership account's email matches the rep's payout email"
+  };
+  return labels[reason] || reason || "";
+}
+
+function repGuardPathLabel(path) {
+  const labels = {
+    owner_form: "the owner contract form",
+    registration: "a signup link registration",
+    confirm_link: "the dealer confirmation page",
+    owner_override: "an owner override",
+    create_core: "a contract creation"
+  };
+  return labels[path] || path || "";
+}
+
+function renderRepBlockedAttempts() {
+  const el = document.getElementById("repProgBlockedAttempts");
+  if (!el) return;
+  if (!repProgState.attempts.length) {
+    el.innerHTML = '<p class="text-xs text-slate-400">No blocked attempts. Nothing has crossed this line yet.</p>';
+    return;
+  }
+  el.innerHTML = repProgState.attempts.map(function (t) {
+    let html = '<div class="border border-red-200 bg-red-50 rounded-xl px-4 py-3">';
+    html += '<div class="flex items-center justify-between gap-3">';
+    html += '<p class="text-sm font-bold text-slate-800">' + escapeHtml(t.dealer_name || t.dealer_email || "Unknown dealership") + repProgTestBadge(t.is_test) + "</p>";
+    html += '<span class="text-[10px] font-bold uppercase tracking-wider text-red-600">Blocked</span>';
+    html += "</div>";
+    html += '<p class="text-xs text-slate-500 mt-1">Rep: ' + escapeHtml(t.rep_name || "") + " · " + repProgDate(t.created_at) + " · via " + escapeHtml(repGuardPathLabel(t.path)) + "</p>";
+    html += '<p class="text-xs text-slate-500">' + escapeHtml(repGuardReasonLabel(t.match_reason)) + (t.dealer_email ? " · account email " + escapeHtml(t.dealer_email) : "") + "</p>";
+    html += "</div>";
+    return html;
+  }).join("");
+}
+
+function renderRepAffiliationApprovals() {
+  const el = document.getElementById("repProgAffiliationApprovals");
+  if (!el) return;
+  if (!repProgState.approvals.length) {
+    el.innerHTML = '<p class="text-xs text-slate-400">No affiliation approvals recorded.</p>';
+    return;
+  }
+  el.innerHTML = repProgState.approvals.map(function (a) {
+    let html = '<div class="border border-slate-200 rounded-xl px-4 py-3">';
+    html += '<div class="flex items-center justify-between gap-3">';
+    html += '<p class="text-sm font-bold text-slate-800">' + escapeHtml(a.rep_name) + repProgTestBadge(a.is_test) + "</p>";
+    html += a.revoked_at
+      ? '<span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Revoked</span>'
+      : '<span class="text-[10px] font-bold uppercase tracking-wider text-emerald-600">Approved</span>';
+    html += "</div>";
+    html += '<p class="text-xs text-slate-500 mt-1">' + escapeHtml(a.disclosure_note) + "</p>";
+    html += '<p class="text-xs text-slate-500">Dealership: ' + escapeHtml(a.dealer_email || a.dealer_user_id || "") + " · approved " + repProgDate(a.created_at) + (a.revoked_at ? " · revoked " + repProgDate(a.revoked_at) : "") + "</p>";
+    if (!a.revoked_at) {
+      html += '<div class="flex flex-wrap gap-2 mt-2"><button type="button" onclick="repRevokeAffiliationApproval(\'' + a.id + '\')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold cursor-pointer">Revoke approval</button></div>';
+    }
+    html += "</div>";
+    return html;
+  }).join("");
+}
+
+async function repVoidContract(id) {
+  const note = window.prompt("Void this contract. A voided contract credits nobody and pays nothing, and the stamp cannot be undone. A note is required and stays on the record. Why is this contract void?");
+  if (note === null) return;
+  if (!note.trim()) {
+    repProgMsg("Voiding needs a note. Nothing was changed.", true);
+    return;
+  }
+  const res = await repAdminInvoke({ action: "void_contract", id: id, note: note.trim() });
+  if (!res.ok) {
+    repProgMsg(res.message || "That void did not go through.", true);
+    return;
+  }
+  repProgMsg("Contract voided, with your note on the record.", false);
+  loadRepProgram();
+}
+
+async function repCreateAffiliationApproval(btn) {
+  const repId = (document.getElementById("repApprovalRep") || {}).value || "";
+  const dealerId = ((document.getElementById("repApprovalDealerId") || {}).value || "").trim();
+  const dealerEmail = ((document.getElementById("repApprovalDealerEmail") || {}).value || "").trim();
+  const note = ((document.getElementById("repApprovalNote") || {}).value || "").trim();
+  const isTest = !!((document.getElementById("repApprovalIsTest") || {}).checked);
+  if (!repId) { repProgMsg("Pick a rep first.", true); return; }
+  if (!dealerId && !dealerEmail) { repProgMsg("Name the dealership, by its account user ID or its account email.", true); return; }
+  if (!note) { repProgMsg("Describe the affiliation. The approval is the disclosure, so the note is required.", true); return; }
+  if (btn) btn.disabled = true;
+  const res = await repAdminInvoke({
+    action: "create_affiliation_approval",
+    rep_id: repId,
+    dealer_user_id: dealerId || null,
+    dealer_email: dealerEmail || null,
+    note: note,
+    is_test: isTest
+  });
+  if (btn) btn.disabled = false;
+  if (!res.ok) { repProgMsg(res.message || "That approval was refused.", true); return; }
+  repProgMsg("Affiliation approval recorded. Contracts for this store can now be made for this rep.", false);
+  loadRepProgram();
+}
+
+async function repRevokeAffiliationApproval(id) {
+  if (!window.confirm("Revoke this affiliation approval? Contracts already made under it keep the approval on their record, but no new contract for this pair will pass the self-dealing check.")) return;
+  const res = await repAdminInvoke({ action: "revoke_affiliation_approval", id: id });
+  if (!res.ok) { repProgMsg(res.message || "That revoke did not go through.", true); return; }
+  repProgMsg("Approval revoked.", false);
+  loadRepProgram();
+}
 
 // ===== SALES REP PROGRAM: BOOKS (Owner tab) =====
 // The monthly bookkeeping record for Wave: month figures, operating
