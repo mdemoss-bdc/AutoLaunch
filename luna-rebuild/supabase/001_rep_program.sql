@@ -569,3 +569,27 @@ revoke execute on function public.rep_create_contract(uuid, uuid, text, timestam
 revoke execute on function public.rep_delete_test_record(text, uuid) from anon, authenticated;
 revoke execute on function public.rep_payout_calc(numeric, numeric, numeric, integer, numeric) from anon, authenticated;
 revoke execute on function public.rep_owner_fee(integer) from anon, authenticated;
+
+-- SHIP-TIME ADDITION 2 (2026-12-31): on the production instance
+-- pgcrypto lives in the extensions schema, and the database default
+-- search_path already includes it. Nine rep functions pin
+-- "set search_path = public" in their definitions; as written they
+-- could not resolve pgcrypto functions (pgp_sym_encrypt in
+-- rep_submit_application, gen_random_bytes in
+-- rep_owner_set_application_status and rep_create_contract). Every
+-- pinned rep function has its search_path widened to include
+-- extensions. Proven live during the ship smoke test.
+alter function public.rep_submit_application(text,text,text,text,text,text,text,text,text,boolean,text)
+  set search_path = public, extensions;
+alter function public.rep_owner_reveal_application(uuid, text)
+  set search_path = public, extensions;
+alter function public.rep_owner_list_applications() set search_path = public, extensions;
+alter function public.rep_owner_list_contracts()    set search_path = public, extensions;
+alter function public.rep_owner_list_reps()         set search_path = public, extensions;
+alter function public.rep_owner_set_application_status(uuid, text)
+  set search_path = public, extensions;
+alter function public.rep_create_contract(uuid, uuid, text, timestamptz, boolean, timestamptz)
+  set search_path = public, extensions;
+alter function public.rep_verify_contract(text)      set search_path = public, extensions;
+alter function public.rep_delete_test_record(text, uuid)
+  set search_path = public, extensions;
