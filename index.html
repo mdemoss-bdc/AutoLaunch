@@ -21612,7 +21612,7 @@ function requestLocalInstanceId(timeoutMs) {
     });
 }
 
-function renderHelperLease(state, localInstanceId) {
+function renderHelperLease(state, localInstanceId, settingsRow) {
     const row = document.getElementById("helperLeaseRow");
     const text = document.getElementById("helperLeaseText");
     const btn = document.getElementById("btnTakeOverHelper");
@@ -21627,7 +21627,21 @@ function renderHelperLease(state, localInstanceId) {
         btn.disabled = !localInstanceId;
         btn.title = localInstanceId ? "" : "The helper in this tab didn't answer \u2014 install it, or hard-refresh this tab (Ctrl+Shift+R), first.";
     } else {
-        text.innerText = "No helper is active right now \u2014 the next helper to check in claims your queue.";
+        // One story (check pass, 2026-12-31): this branch used to
+        // announce "No helper is active right now" whenever the
+        // 10-minute queue lease was unheld or expired \u2014 while
+        // renderHelperActive396 directly below names the account's
+        // active computer from helper_active_instance, a record
+        // with no expiry. With an active computer on record the
+        // two lines contradicted each other on the same screen
+        // (no helper active, above "Active computer: instance
+        // ..., helper 2.1.209, active since ..."). When an
+        // active computer IS recorded, the active-computer line
+        // below is the state of record and this line stays blank;
+        // the "No helper" sentence is reserved for an account
+        // with no active computer at all.
+        const activeId = settingsRow && typeof settingsRow.helper_active_instance === "string" ? settingsRow.helper_active_instance : "";
+        text.innerText = activeId ? "" : "No helper is active right now \u2014 the next helper to check in claims your queue.";
         btn.classList.add("hidden");
     }
 }
@@ -21642,7 +21656,7 @@ async function refreshHelperLease() {
             .eq("user_id", currentUser.id)
             .maybeSingle();
         if (error || !data) return; // lease unreadable: the lease line stays hidden
-        renderHelperLease(helperLeaseState(data, localId, Date.now()), localId);
+        renderHelperLease(helperLeaseState(data, localId, Date.now()), localId, data);
         renderHelperActive396(data, localId);
     } catch (e) { /* best-effort — the lease line must never break the page */ }
 }
