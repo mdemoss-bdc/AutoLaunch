@@ -1594,6 +1594,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
           <span class="text-[10px] font-medium text-slate-400 leading-tight">Repairs, fixes and help</span>
         </span>
         <span id="lunaReminderNavBadge" class="ml-auto rounded-full bg-rose-500 text-white text-[10px] font-bold" style="display:none; min-width:18px; height:18px; line-height:18px; padding:0 5px; text-align:center;">0</span>
+        <span id="lunaRepairsNavBadge" class="rounded-full bg-amber-500 text-white text-[10px] font-bold" style="display:none; min-width:18px; height:18px; line-height:18px; padding:0 5px; text-align:center;" title="Repairs waiting for your decision">0</span>
       </a>
       <a href="#" onclick="openSuggestionModal(); return false;" class="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition cursor-pointer">
         <i class="fa-solid fa-lightbulb w-4 text-amber-500 text-xs"></i>
@@ -11749,6 +11750,7 @@ async function lunaRepairsLoad() {
     ? data.screenshot_cases
     : (data.proposals || []).filter((p) => lunaRepairsIsShotCase(p));
   lunaRepairsRender();
+  lunaRepairsBadgeRefresh();
 }
 
 async function lunaRepairsAct(action, id, btn) {
@@ -11815,6 +11817,51 @@ async function lunaRepairsClearAll(btn) {
   });
 })();
 // [LUNA-REPAIRS-342-JS-END]
+
+// ---- Luna Repairs nav badge (2026-12-31) ------------------------------
+// [LUNA-REPAIRS-BADGE-402-JS-BEGIN]
+// A count pill beside the Ask Luna sidebar item whenever repair
+// proposals are waiting for the user's decision (Matt: "she needs
+// to put something beside her tab when i have something she needs
+// me to look at"). The count comes from the luna-repairs function's
+// count action: the same open-proposals set the panel renders
+// (statuses proposed / needs_verify / ready, screenshot cases
+// excluded), counted server-side for the caller only. Refresh
+// rides hooks that already exist — the reminder watcher's tick
+// (fires once shortly after load, then every 45 seconds) and
+// every lunaRepairsLoad (modal open, and after each Fix it /
+// Not now / Undo / Clear all, which all reload through it). No
+// new timers and no polling of its own. Fail-silent throughout:
+// a failed count leaves the pill as it was and the next tick
+// retries; signed out, the pill hides.
+function lunaRepairsBadgeRender(count) {
+  const b = document.getElementById("lunaRepairsNavBadge");
+  if (!b) return;
+  if (count > 0) {
+    b.textContent = count > 9 ? "9+" : String(count);
+    b.style.display = "inline-block";
+  } else {
+    b.style.display = "none";
+  }
+}
+
+let lunaRepairsBadgeBusy = false;
+async function lunaRepairsBadgeRefresh() {
+  if (lunaRepairsBadgeBusy) return;
+  if (!currentUser || typeof supabaseClient === "undefined" || !supabaseClient) {
+    lunaRepairsBadgeRender(0);
+    return;
+  }
+  lunaRepairsBadgeBusy = true;
+  try {
+    const data = await lunaRepairsInvoke({ action: "count" });
+    if (data && data.ok && typeof data.count === "number") {
+      lunaRepairsBadgeRender(data.count);
+    }
+  } catch (e) { /* fail-silent: next tick retries */ }
+  finally { lunaRepairsBadgeBusy = false; }
+}
+// [LUNA-REPAIRS-BADGE-402-JS-END]
 
 // ---- Luna Assistant (Phase 3, 2026-11-17) ----------------------------
 // [LUNA-ASSISTANT-343-JS-BEGIN]
@@ -13597,6 +13644,7 @@ async function lunaReminderWatchTick() {
     await lunaRemindersLoad();
     const due = lunaReminderDueList(lunaRemindersOpen, new Date());
     lunaReminderBadgeRender(due.length);
+    lunaRepairsBadgeRefresh();
     if (!lunaReminderPopCurrentId) {
       const next = due.find(function (r) { return !lunaReminderPopped[r.id]; });
       if (next) lunaReminderPopShow(next);

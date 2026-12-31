@@ -14,6 +14,9 @@
 //                                       detection for the caller, and
 //                                       return open proposals + the
 //                                       recent activity log.
+//   { action: "count" }               → the caller's open-proposal
+//                                       count (sidebar badge); the
+//                                       same set evaluate returns.
 //   { action: "execute", repair_id }  → re-check preconditions against
 //                                       live rows, then apply the fix.
 //   { action: "dismiss", repair_id }  → user said "not now".
@@ -3250,6 +3253,21 @@ async function countClearableProposals(svc: any, userId: string): Promise<number
 // Main handler
 // ---------------------------------------------------------------------
 
+// [LUNA-BADGE-402] Open-proposal count for the Ask Luna sidebar
+// badge: the caller's own rows in the exact set evaluate/list
+// returns as proposals — same statuses, same screenshot-case
+// exclusion the app applies when it renders the panel — counted
+// head-only. Read-only; safe to call on the app's existing
+// 45-second watcher tick.
+async function countOpenProposals(svc: any, userId: string): Promise<number> {
+  const { count } = await svc.from("luna_repairs")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .in("status", ["proposed", "needs_verify", "ready"])
+    .neq("action", SCREENSHOT_ESCALATION_ACTION);
+  return count ?? 0;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
@@ -3313,6 +3331,13 @@ Deno.serve(async (req: Request) => {
   // request body.
   if (action === "file_escalation") {
     return fileEscalation(svc, user, body);
+  }
+
+  // Attention count for the Ask Luna sidebar badge (2026-12-31):
+  // the caller's open-proposal count, via countOpenProposals.
+  // Read-only — no verdict consumption, no detection, no writes.
+  if (action === "count") {
+    return json({ ok: true, count: await countOpenProposals(svc, userId) });
   }
 
   if (action === "evaluate" || action === "list") {
