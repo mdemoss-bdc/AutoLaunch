@@ -6424,25 +6424,45 @@ function claimPriorityRank372(item) {
   return 2;
 }
 function mergeClaimQueue372(priorityRows, restRows) {
+  // [CLAIM-PRIORITY-411-MERGE] — since v2.1.211
+  // (header note 116) the assembled window is
+  // ordered as ONE list by (411 rank, fetch batch,
+  // created_at). The .172 two-batch concatenation
+  // put every priority-lane row ahead of every
+  // general-window row, which was safe while the
+  // lanes held only the top ranks; under the 411
+  // order a price edit rides its lane at rank 4
+  // and would land ahead of rank-3 posts that
+  // entered through the general window. The batch
+  // tiebreak keeps the one cross-batch same-rank
+  // decision the old shape made (a limit-override
+  // post from its own lane ahead of a same-rank
+  // general-window post) exactly as it was, and
+  // under the pre-411 ranks this ordering is
+  // row-for-row the old concatenation on every
+  // window the claim fetches can build. Dedupe is
+  // unchanged: each row once, its first (priority)
+  // batch winning.
   const seen = new Set();
-  const out = [];
-  for (const rows of [priorityRows, restRows]) {
-    const sorted = (rows || []).slice().sort((x, y) => {
-      const r = claimPriorityRank383(x) - claimPriorityRank383(y);
-      if (r !== 0) return r;
-      const cx = String(x && x.created_at || ""), cy = String(y && y.created_at || "");
-      return cx < cy ? -1 : cx > cy ? 1 : 0;
-    });
-    for (const q of sorted) {
+  const entries = [];
+  [priorityRows, restRows].forEach((rows, batch) => {
+    for (const q of rows || []) {
       const id = q && q.id;
       if (id != null) {
         if (seen.has(id)) continue;
         seen.add(id);
       }
-      out.push(q);
+      entries.push({ q: q, batch: batch });
     }
-  }
-  return out;
+  });
+  entries.sort((e1, e2) => {
+    const r = claimPriorityRank411(e1.q) - claimPriorityRank411(e2.q);
+    if (r !== 0) return r;
+    if (e1.batch !== e2.batch) return e1.batch - e2.batch;
+    const cx = String(e1.q && e1.q.created_at || ""), cy = String(e2.q && e2.q.created_at || "");
+    return cx < cy ? -1 : cx > cy ? 1 : 0;
+  });
+  return entries.map(e => e.q);
 }
 // [CLAIM-PRIORITY-372-END]
 // [POSTNOW-383-BEGIN] — Post Now lane (v2.1.183):
@@ -6471,6 +6491,69 @@ function claimPriorityRank383(item) {
   return 3;
 }
 // [POSTNOW-383-END]
+// [CLAIM-PRIORITY-411-BEGIN] — strict class claim
+// priority (v2.1.211, header note 116).
+//
+// 116. STRICT CLAIM PRIORITY (v2.1.211 — Matthew,
+//     2026-12-31): the claim order is a standing
+//     rule, re-evaluated from the whole pending pool
+//     on every claim cycle, never a one-time sort:
+//     deletes first, then verify_listing reads, then
+//     Marketplace posts, then price edits, then
+//     social (Instagram/TikTok) posts. A delete
+//     queued seconds ago outranks a price edit
+//     queued days ago, indefinitely — there is no
+//     aging, round-robin or starvation relief: while
+//     deletes and posts keep arriving, price edits
+//     and social posts wait, and when the inflow
+//     stops the backlog drains in this same class
+//     order, FIFO by created_at inside each class.
+//     The change is ORDER ONLY — every claim filter
+//     (operating hours, the vacation deletes-only
+//     window, the manual_test lane, awaiting_reel
+//     holds, per-user scoping, and the daily cap and
+//     pacing that gate posts alone) is exactly as it
+//     was; the selection loop still skips a held or
+//     ineligible row in place, so such a row never
+//     jumps the queue and never blocks it. Two
+//     placements to know: update_price moves from
+//     ahead of posts (its 372/383 rank) to behind
+//     them, per Matthew's order; verify_listing
+//     takes the slot behind deletes on Luna's call —
+//     it is a seconds-long read-only read, and its
+//     verdict now gates the 410 ghost stamp clear,
+//     so it must not wait behind publishing work.
+//     Post Now keeps the head of the post lane (the
+//     383 sub-rank, unchanged). Share, attach_video
+//     and reconcile rows keep the post lane they
+//     have always shared with ordinary posts, FIFO
+//     among themselves. Social posts rank last as a
+//     statement of the total order: Instagram and
+//     TikTok rows never enter this claim window at
+//     all (every claim fetch filters to the
+//     marketplace/facebook channels; other workers
+//     own those rows) — the rank only bites if such
+//     a row ever reaches the window some other way.
+//     The 372 and 383 ranks stay in the file as
+//     history; mergeClaimQueue372 orders the
+//     assembled window by this rank (see
+//     [CLAIM-PRIORITY-411-MERGE] on the merge for
+//     why the window is now sorted as one list).
+function isClaimSurfacePost411(item) {
+  const ch = item && typeof item.target_channel === "string"
+    ? item.target_channel : "";
+  return ch === "" || ch === "marketplace" || ch === "facebook";
+}
+function claimPriorityRank411(item) {
+  const a = claimActionOf(item);
+  if (a === "delete") return 0;
+  if (a === "verify_listing") return 1;
+  if (a === "post" && !isClaimSurfacePost411(item)) return 5;
+  if (isPostNow383(item)) return 2;
+  if (a === "update_price") return 4;
+  return 3;
+}
+// [CLAIM-PRIORITY-411-END]
 // [LIMITOVERRIDE-385-BEGIN] — limit-override rows
 // (v2.1.185): a queue row the app stamped
 // limit_override=true (the rep hit their own daily
@@ -6763,6 +6846,27 @@ function claimWindowActions408(vacationWindow) {
   return vacationWindow ? ["delete"] : ["delete", "update_price"];
 }
 // [PURE-CLAIM-WINDOW-408-END]
+// [PURE-CLAIM-WINDOW-411-BEGIN] — extracted and
+// unit-exercised by the test harness; keep free of
+// DOM/chrome references.
+// The claim window's priority-fetch actions under
+// the 411 order (header note 116): verify_listing
+// gains its own fetch lane beside deletes and
+// price edits, so the second-ranked class is
+// claimable even behind any number of older posts —
+// without a lane of its own it could enter only
+// through the general window's five oldest rows,
+// and a post would claim ahead of it. The price
+// edit keeps its lane for the mirror reason: when
+// every row ahead of it is held or ineligible, the
+// edit is still in the window for the selection
+// loop to reach. The vacation branch is the 408
+// branch unchanged — deletes only; priority
+// changes order, never eligibility.
+function claimWindowActions411(vacationWindow) {
+  return vacationWindow ? ["delete"] : ["delete", "verify_listing", "update_price"];
+}
+// [PURE-CLAIM-WINDOW-411-END]
 
 // [VACATION-GATE-374-BEGIN] — vacation mode (v2.1.174): when
 // the account's vacation switch is on, the helper claims
@@ -7593,7 +7697,17 @@ async function checkQueue() {
     // Post Now / limit-override / general fetches
     // below are skipped entirely — nothing but
     // deletes can enter the window.
-    for (const priorityAction372 of claimWindowActions408(vacationWindow408)) {
+    // [CLAIM-PRIORITY-411-FETCH] — under the 411
+    // order (v2.1.211, header note 116) the priority
+    // loop fetches deletes, verify_listing rows and
+    // price edits, each on its own query, and
+    // mergeClaimQueue372 orders the assembled window
+    // delete -> verify_listing -> posts -> price
+    // edits -> social, FIFO inside each class,
+    // re-evaluated from the whole pending pool on
+    // every cycle.
+    // [CLAIM-PRIORITY-411-FETCH-END]
+    for (const priorityAction372 of claimWindowActions411(vacationWindow408)) {
       const priorityRows372 = await sbGet(
         `auto_posting_queue?user_id=eq.${userId}&status=eq.pending` +
         `&awaiting_reel=eq.false` +
