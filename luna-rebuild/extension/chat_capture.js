@@ -1707,14 +1707,16 @@
     var cands = [];
     for (var i = 0; i < nodes.length; i++) {
       var t = textOf(nodes[i]);
-      if (!t || t.length < 1 || t.length > 1000) continue;
+      if (!t || t.length < 1 || t.length > 2000) continue; // [CAPTURE-REVIVE-213 / S4] cap raised to the 2,000-char storage limit (was 1,000: long buyer messages silently vanished)
       // Skip UI chrome that also uses dir="auto". The second pattern
       // set is Matthew's live thread (2026-10-25): header card labels,
       // group-system lines, and pane furniture that are NOT messages.
       if (/^(Seen|Delivered|Sent|Type a message|Aa|Search|Active now|You're friends on Facebook|You're both on Facebook)/.test(t)) continue;
       if (/^\d{1,2}:\d{2}\s?(AM|PM)$/i.test(t)) continue; // timestamp dividers ("1:57 PM") are not messages
       if (/^[.·]?\s*\d{1,3}\s*[mhdw]$/i.test(t)) continue; // v2.1.133 (note 83): relative time labels (".15m", "2h") are thread furniture, not messages
-      if (t === "Message sent" || t === "Message delivered") continue; // status furniture, not a message
+      if (t === "Message sent" || t === "Message delivered") continue;
+      if (/^Send a quick response\b/.test(t) && /Tap a response to send it/.test(t)) continue; // [CAPTURE-REVIVE-213 / S4] the FUSED quick-response card (header + instruction in one node) — the whole-text rule below cannot see it; Facebook furniture, never a buyer message
+      if (/Messages and calls are secured with end-to-end encryption/.test(t)) continue; // [CAPTURE-REVIVE-213 / S4] the E2EE furniture sentence, never a buyer message // status furniture, not a message
       if (/^(View buyer|More options|Privacy & support|Messages|Send a quick response|Marketplace)$/.test(t)) continue;
       if (/^Conversation titled /.test(t)) continue;
       if (/^Conversation with /.test(t)) continue; // v2.50: half-rendered thread header
@@ -2215,6 +2217,7 @@
         snippet = snippet.replace(/^You[:\s]+/i, "").trim();
       }
       if (snippet.length < 2) continue;
+      if (/Messages and calls are secured with end-to-end encryption/.test(snippet)) continue; // [CAPTURE-REVIVE-213 / S4] the E2EE furniture sentence is not a buyer message (longest-segment rule used to store it as one); the worker-side guard in handleChatSnippets backs this up
       if (isChromeText(snippet, null)) continue; // v2.1.48: a chrome label is not a snippet
       out.push({
         threadRef: "https://www.facebook.com/messages/t/" + key,
@@ -2282,53 +2285,17 @@
   // a /messages/t/<id> string in any prop value, or a
   // thread-named key carrying a numeric id. Bounded walk;
   // yields "" when the props hold nothing thread-shaped.
-  function inboxPropsThreadId(val, depth, budget) {
-    if (val == null || depth > 4 || !budget || budget.n <= 0) return "";
-    budget.n--;
-    if (typeof val === "string") {
-      var m = val.match(/\/messages\/t\/(\d{6,})/);
-      return m ? m[1] : "";
-    }
-    if (typeof val !== "object") return "";
-    var keys;
-    try { keys = Object.keys(val); } catch (e) { return ""; }
-    for (var i = 0; i < keys.length && i < 48; i++) {
-      var k = keys[i], v = val[k];
-      if (/thread/i.test(k) && (typeof v === "string" || typeof v === "number")) {
-        var s = String(v);
-        if (/^\d{10,19}$/.test(s)) return s;
-        var m2 = s.match(/\/messages\/t\/(\d{6,})/);
-        if (m2) return m2[1];
-      }
-      var r = inboxPropsThreadId(v, depth + 1, budget);
-      if (r) return r;
-    }
-    return "";
-  }
-  function inboxRowThreadRef(rowEl) {
-    try {
-      var budget = { n: 800 };
-      var stack = [{ node: rowEl, depth: 0 }];
-      var guard = 0;
-      while (stack.length && guard < 300) {
-        guard++;
-        var cur = stack.pop();
-        var node = cur.node;
-        if (!node || typeof node !== "object") continue;
-        var keys = Object.keys(node);
-        for (var i = 0; i < keys.length; i++) {
-          if (keys[i].indexOf("__reactProps$") === 0 || keys[i].indexOf("__reactFiber$") === 0) {
-            var hit = inboxPropsThreadId(node[keys[i]], 0, budget);
-            if (hit) return "https://www.facebook.com/messages/t/" + hit;
-          }
-        }
-        if (cur.depth < 3 && node.children) {
-          for (var j = 0; j < node.children.length; j++) stack.push({ node: node.children[j], depth: cur.depth + 1 });
-        }
-      }
-    } catch (e) { /* best-effort only */ }
-    return "";
-  }
+  // [CAPTURE-REVIVE-213 / P1] inboxRowThreadRef and its
+  // helper inboxPropsThreadId() are REMOVED. The miner scanned
+  // DOM nodes for __reactProps$/__reactFiber$ keys, which a
+  // content script in Chrome's isolated world can never see —
+  // it returned "" on every call of its production life, and
+  // the Dec 21 live check found no __react keys on the current
+  // inbox rows in any world. Inbox button rows therefore carry
+  // threadRef: "" and key by buyer+listing ("bl:") until a real
+  // ref is minted by an actual thread open — which is what the
+  // code effectively did all along, now without the dead scan.
+
   function collectInboxButtonRows() {
     var out = [];
     if ((window.location.pathname || "").indexOf("/marketplace/inbox") !== 0) return out;
@@ -2352,7 +2319,7 @@
       if (!hasImg && !parsed.vehicleLabel) continue;
       out.push({
         rowKind: "inbox_button",
-        threadRef: inboxRowThreadRef(el),
+        threadRef: "", // [CAPTURE-REVIVE-213 / P1] inboxRowThreadRef removed: the React-props miner could never see page expandos from the isolated world and always returned "" — rows carry no ref, honestly
         snippet: parsed.preview,
         direction: "in",
         buyerName: parsed.buyerName,
@@ -2647,7 +2614,7 @@
         var parsed = parseInboxButtonRow(String(raw).split(/\n+/));
         if (!parsed) continue;
         var key = walk357Identity({
-          threadRef: inboxRowThreadRef(rows[j]),
+          threadRef: "", // [CAPTURE-REVIVE-213 / P1] miner removed (see collectInboxButtonRows)
           buyerName: parsed.buyerName,
           vehicleLabel: parsed.vehicleLabel
         });
@@ -2763,11 +2730,13 @@
     var cands = [];
     for (var i = 0; i < nodes.length; i++) {
       var t = textOf(nodes[i]);
-      if (!t || t.length < 1 || t.length > 1000) continue;
+      if (!t || t.length < 1 || t.length > 2000) continue; // [CAPTURE-REVIVE-213 / S4] cap raised to the 2,000-char storage limit (was 1,000: long buyer messages silently vanished)
       if (/^(Seen|Delivered|Sent|Type a message|Aa|Search|Active now|You're friends on Facebook|You're both on Facebook)/.test(t)) continue;
       if (/^\d{1,2}:\d{2}\s?(AM|PM)$/i.test(t)) continue;
       if (/^[.·]?\s*\d{1,3}\s*[mhdw]$/i.test(t)) continue;
       if (t === "Message sent" || t === "Message delivered") continue;
+      if (/^Send a quick response\b/.test(t) && /Tap a response to send it/.test(t)) continue; // [CAPTURE-REVIVE-213 / S4] the FUSED quick-response card (header + instruction in one node) — the whole-text rule below cannot see it; Facebook furniture, never a buyer message
+      if (/Messages and calls are secured with end-to-end encryption/.test(t)) continue; // [CAPTURE-REVIVE-213 / S4] the E2EE furniture sentence, never a buyer message
       if (/^(View buyer|More options|Privacy & support|Messages|Send a quick response|Marketplace)$/.test(t)) continue;
       if (/^Conversation titled /.test(t)) continue;
       if (/^Conversation with /.test(t)) continue;
@@ -3039,16 +3008,11 @@
       row360.reason = "row_not_found";
       return { capture: null, anchorCard: null, closeCards: [], header: null };
     }
-    // v2.1.161: collection-time ref mining
-    // raced the list's render — re-mine the
-    // LIVE row element (its React props carry
-    // the thread id) before the click.
-    if (!threadKeyOf(cand.threadRef || "")) {
-      try {
-        var ref361 = inboxRowThreadRef(el);
-        if (ref361) cand.threadRef = ref361;
-      } catch (e) { /* identity stays unresolved — the run's gate decides */ }
-    }
+    // [CAPTURE-REVIVE-213 / P1] The v2.1.161 live-row re-mine
+    // (inboxRowThreadRef) is removed: it read React props the
+    // isolated world cannot see and always returned "".
+    // Identity stays exactly as collected; the run's gate
+    // decides unresolved candidates, as it did in practice.
     var before = findDockCards360();
     row360.diag.polls.push(before.length);
     // v2.1.163: the enumeration funnel rides
@@ -3991,18 +3955,12 @@
     var steps = [];
     var result = null;
     try {
-      // Re-mine the live row's ref first
-      // (the .161 mining, hoisted): a
-      // candidate whose row yields a real
-      // /t/<id> takes the direct path and
-      // never needs the Messages list.
-      try {
-        var rowEl365 = alWalk357FindRowEl(cand);
-        if (rowEl365 && !threadKeyOf(cand.threadRef || "")) {
-          var mined365 = inboxRowThreadRef(rowEl365);
-          if (mined365) cand.threadRef = mined365;
-        }
-      } catch (e) { /* mining is best-effort — the list path needs no row */ }
+      // [CAPTURE-REVIVE-213 / P1] The hoisted .161 re-mine is
+      // removed with the miner itself (it always returned ""
+      // from the isolated world). A candidate whose collected
+      // ref carries a real /t/<id> takes the direct path; the
+      // rest take the Messages list path, exactly as they did
+      // in practice while the miner was dead.
       var directKey = threadKeyOf(cand.threadRef || "");
       if (directKey) result = await alWalk365Direct(cand, row360, steps, directKey);
       else result = await alWalk365ViaList(cand, row360, steps);
@@ -4013,6 +3971,88 @@
     return result;
   }
   // [GLUE365-END]
+  // [CAPTURE-REVIVE-213 / S2] Mark-as-unread restore.
+  // The Dec 21 spike (SPIKE-UNREAD-RESULT.md) proved the
+  // sequence on facebook.com/messages ONLY: capture, then
+  // close the thread so no chat is open in the main pane,
+  // then the list row's "More options" menu -> "Mark as
+  // unread", then VERIFY the marker is back (the click does
+  // not stick while the thread is still open). On every
+  // other surface there is no restore, so the walk opens
+  // already-read threads only (branch B, in alWalk357Run).
+  function alWalkRowUnread213(el) {
+    try {
+      var scope = el && el.closest ? (el.closest('[role="row"]') || el.closest("li") || el.parentElement) : null;
+      if (!scope) return false;
+      if (/unread/i.test((scope.getAttribute && scope.getAttribute("aria-label")) || "")) return true;
+      var nodes = scope.querySelectorAll("[aria-label], span, div");
+      for (var i = 0; i < nodes.length; i++) {
+        var al = nodes[i].getAttribute && nodes[i].getAttribute("aria-label");
+        if (al && /unread/i.test(al)) return true;
+        if (nodes[i].children.length === 0 && /^Unread message/i.test((nodes[i].textContent || "").trim())) return true;
+      }
+      return false;
+    } catch (e) { return false; }
+  }
+  async function alWalkRestoreUnread213(cand) {
+    try {
+      // Step 1: no chat open in the main pane — go to the
+      // plain list first (the persistence constraint).
+      if (!alWalk365OnMsgList()) {
+        if (!alWalk365Navigate("https://www.facebook.com/messages")) return false;
+        var onList = await alWalk365WaitUrl(function () { return alWalk365OnMsgList(); }, 6000);
+        if (!onList) return false;
+      }
+      // Step 2: find the candidate's list row.
+      var key = threadKeyOf(cand.threadRef || "") || cand.key || "";
+      var target = null;
+      var deadline = Date.now() + 6000;
+      while (Date.now() < deadline) {
+        var rows = alWalk365ListRows();
+        target = null;
+        for (var i = 0; i < rows.length; i++) { if (rows[i].key === key) { target = rows[i]; break; } }
+        if (!target) {
+          var m = walk365Match(cand, rows);
+          if (m && m.action === "open") target = rows[m.index];
+        }
+        if (target) break;
+        await walk357WaitMs(400);
+      }
+      if (!target || !target.el) return false;
+      if (alWalkRowUnread213(target.el)) return true; // already unread again (a newer message may have landed)
+      // Step 3: hover to reveal the row's "More options"
+      // button, open the menu, click "Mark as unread".
+      var scope = target.el.closest ? (target.el.closest('[role="row"]') || target.el.closest("li") || target.el.parentElement) : null;
+      if (!scope) return false;
+      try {
+        ["mouseover", "mouseenter", "mousemove"].forEach(function (type) {
+          scope.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+        });
+      } catch (e) { /* the button may already be rendered */ }
+      await walk357WaitMs(400);
+      var btn = null;
+      var btns = scope.querySelectorAll('button, [role="button"]');
+      for (var b = 0; b < btns.length; b++) {
+        var bl = (btns[b].getAttribute && btns[b].getAttribute("aria-label")) || "";
+        if (/more options/i.test(bl)) { btn = btns[b]; break; }
+      }
+      if (!btn) return false;
+      btn.click();
+      await walk357WaitMs(700);
+      var item = null;
+      var items = document.querySelectorAll('[role="menuitem"]');
+      for (var k = 0; k < items.length; k++) {
+        if (((items[k].textContent || "").trim()) === "Mark as unread") { item = items[k]; break; }
+      }
+      if (!item) return false;
+      item.click();
+      await walk357WaitMs(900);
+      // Step 4: verify the marker is actually back.
+      var rows2 = alWalk365ListRows();
+      for (var j = 0; j < rows2.length; j++) { if (rows2[j].key === key) return alWalkRowUnread213(rows2[j].el); }
+      return false;
+    } catch (e) { return false; }
+  }
   async function alWalk357Run(btn) {
     if (walk357Running) return;
     walk357Running = true;
@@ -4032,6 +4072,20 @@
                        anchor: false, claimed: false, name: "", msgs: 0, cards: 0, verdict: "",
                        outcome: "failed", reason: "", close: "", labelBanner: 0, idn: "", mv: "" };
         rows360.push(row360);
+        // [CAPTURE-REVIVE-213 / S2] Branch B: on a surface
+        // with no mark-as-unread restore (anything that is
+        // not facebook.com/messages), the walk never opens a
+        // thread it knows is UNREAD — opening it would clear
+        // the rep's attention marker with no way back. The
+        // candidate is not recorded in the registry either:
+        // a later /messages walk can still take it.
+        var wasUnread213 = cand.unread === true;
+        if (wasUnread213 && !/^\/messages(\/|$)/.test(window.location.pathname || "")) {
+          row360.outcome = "failed";
+          row360.reason = "unread_restore_unavailable";
+          counts.failed++;
+          continue;
+        }
         var fb364 = null; // [WALK364] this candidate's fallback result
         // [WALK365] the Messages route runs FIRST (see [GLUE365]):
         // on the real surface its result is the candidate's
@@ -4053,7 +4107,17 @@
           counts.skippedOld++;
           var seenKey365 = threadKeyOf(mv365.mintedRef || "") || cand.key;
           var seenState365 = mv365.seenOutcome;
-          await alWalk357UpdateRegistry(function (r) { r[seenKey365] = { at: Date.now(), state: seenState365 }; });
+          // [CAPTURE-REVIVE-213 / S7] Record the outcome under
+          // the candidate's OWN key first — that is the key the
+          // planner looks up. The old write recorded ONLY the
+          // minted numeric key, so an inbox-row candidate (whose
+          // cand.key is the "bl:" form) was re-walked on every
+          // run. The numeric key is still recorded alongside,
+          // for ref-carrying lookups.
+          await alWalk357UpdateRegistry(function (r) {
+            r[cand.key] = { at: Date.now(), state: seenState365 };
+            if (seenKey365 && seenKey365 !== cand.key) r[seenKey365] = { at: Date.now(), state: seenState365 };
+          });
           routeSeen365 = true;
         } else if (mv365 && mv365.ref) {
           cap = mv365.capture;
@@ -4148,6 +4212,28 @@
           row360.close = "FAILED";
           if (!row360.reason) row360.reason = "close_failed";
           stopped360 = true;
+        }
+        // [CAPTURE-REVIVE-213 / S2] A thread this run opened
+        // that was UNREAD when collected gets its marker
+        // restored and the restore VERIFIED. A restore that
+        // does not verify counts the candidate as failed and
+        // stops the walk — it never walks on leaving markers
+        // cleared behind it. (The route-seen path opened
+        // nothing, so it owes no restore.)
+        if (wasUnread213 && !routeSeen365) {
+          var restored213 = await alWalkRestoreUnread213(cand);
+          if (restored213) {
+            row360.unread = "restored";
+          } else {
+            row360.unread = "restore_failed";
+            if (row360.outcome === "captured") counts.captured--;
+            else if (row360.outcome === "deleted" || row360.outcome === "skip") counts.skippedOld--;
+            if (row360.outcome !== "failed") counts.failed++;
+            row360.outcome = "failed";
+            row360.reason = "unread_restore_failed";
+            stopped360 = true;
+            stopText364 = "Walk stopped — an opened chat could not be marked unread again";
+          }
         }
         if (fb364 && fb364.stopWalk) {
           stopped360 = true;
@@ -4347,7 +4433,7 @@
       var boxes = scopes[i].querySelectorAll('[role="textbox"]');
       for (var j = 0; j < boxes.length; j++) {
         var lab = (boxes[j].getAttribute("aria-label") || "").toLowerCase();
-        if (lab.indexOf("message") !== -1 || lab === "aa") return boxes[j];
+        if (lab.indexOf("message") !== -1 || lab === "aa" || lab.indexOf("write to ") === 0) return boxes[j]; // [CAPTURE-REVIVE-213 / S9] "Write to <name>" composers count too
       }
       // Fallback (v2.1.36): label wording varies by surface — the
       // thread composer is the LAST visible contenteditable textbox
@@ -4375,7 +4461,12 @@
       var cands = node.querySelectorAll('[role="button"], button');
       for (var i = 0; i < cands.length; i++) {
         var lab = (cands[i].getAttribute("aria-label") || "").trim().toLowerCase();
-        if (lab.indexOf("send") === 0 && lab.indexOf("like") === -1) {
+        // [CAPTURE-REVIVE-213 / S9] The exclusion list is
+        // explicit: the old rule matched "Send a voice clip"
+        // (starts with "send", no "like"), so the fallback
+        // could start a voice recording instead of sending.
+        if (lab.indexOf("send") === 0 && lab.indexOf("like") === -1 &&
+            !/voice|clip|audio|photo|file|gif|sticker|emoji/.test(lab)) {
           var r = cands[i].getBoundingClientRect();
           if (r.width > 0 && r.height > 0) return cands[i];
         }
@@ -4694,6 +4785,24 @@
       }
       ccDlv("dlv_type", { attempts: attempts, committed: committed, committedBy: committedBy }, p.threadRef);
       if (!committed) { result.error = "text_not_committed"; return result; }
+      // [CAPTURE-REVIVE-213 / S3] Count-based verify
+      // baseline: how many OUT bubbles already match the
+      // body BEFORE anything is submitted. Existence-only
+      // verify (the shipped rule) can prove a send with an
+      // OLD identical bubble — a repeated template text
+      // verifies against the previous send and the new one
+      // may never have landed. The verify below requires
+      // the count to INCREASE.
+      var countOut213 = function () {
+        var n = 0;
+        var msgs = findMessages();
+        for (var ci = 0; ci < msgs.length; ci++) {
+          var mm = msgs[ci];
+          if (mm.direction === "out" && (normMsg(mm.body) === want || normMsg(mm.body).indexOf(want.slice(0, 60)) === 0)) n++;
+        }
+        return n;
+      };
+      var baseCount213 = countOut213();
       // ---- SUBMIT: only ever reached with the body
       // SEEN sitting in the composer.
       if (attachedOk) {
@@ -4722,12 +4831,14 @@
       // is deleted — an empty composer proves nothing.
       var hit = await waitForValue(function () {
         var msgs = findMessages();
-        var inThread = msgs.some(function (m) {
-          return m.direction === "out" && (normMsg(m.body) === want || normMsg(m.body).indexOf(want.slice(0, 60)) === 0);
-        });
+        // [CAPTURE-REVIVE-213 / S3] The count of matching
+        // OUT bubbles must EXCEED the pre-submit baseline —
+        // existence alone no longer proves this send.
+        var nowCount213 = countOut213();
+        var inThread = nowCount213 > baseCount213;
         try {
           ccDlvAttempt315 += 1;
-          ccDlv("dlv_verify", { attempt: ccDlvAttempt315, composerText: textOf(composer).slice(0, 120), threadHasBody: inThread, tailBubbles: msgs.slice(-3).map(function (mm) { return { dir: mm.direction, text: String(mm.body || "").slice(0, 80) }; }) }, p.threadRef);
+          ccDlv("dlv_verify", { attempt: ccDlvAttempt315, composerText: textOf(composer).slice(0, 120), threadHasBody: inThread, baseCount: baseCount213, matchCount: nowCount213, tailBubbles: msgs.slice(-3).map(function (mm) { return { dir: mm.direction, text: String(mm.body || "").slice(0, 80) }; }) }, p.threadRef);
         } catch (e) { /* fail-silent */ }
         if (inThread) return true;
         return null;

@@ -2707,6 +2707,7 @@ async function handleCaptureChat(capture, opts) {
   // conversation — and stubs carry real /t/ refs by
   // construction, so neither is touched.
   if (!/\/t\/\d+/.test(threadRef) && !(capture.messages && capture.messages.length)) {
+    alCapOutcome213("chat", threadRef, { added: 0, skipped: "no_thread_id" });
     return { prospectName: null, added: 0, skipped: "no_thread_id" };
   }
 
@@ -2714,9 +2715,21 @@ async function handleCaptureChat(capture, opts) {
   // the same conversation must never become two prospects just because
   // a list-row name or a listing label scraped differently this time.
   // Name+label matching stays as the fallback for captures with no URL.
-  const rows = await sbGet(`prospects?user_id=eq.${userId}&select=id,name,vehicle_label,thread_ref&order=created_at.desc&limit=200`);
+  // [CAPTURE-REVIVE-213 / S5] Exact lookup first: an ilike on
+  // the canonical /t/<id> finds the prospect however old it
+  // is; the newest-200 window scan below stays as the fallback
+  // (name+label matching included). Returned rows are verified
+  // by canonical key, so a prefix collision can never match.
   let prospect = null;
-  if (threadRef) prospect = rows.find(r => r.thread_ref && norm(r.thread_ref) === norm(threadRef));
+  try {
+    const k0 = alThreadKey(threadRef);
+    if (threadRef && /^\d+$/.test(k0)) {
+      const exactRows = await sbGet(`prospects?user_id=eq.${userId}&thread_ref=ilike.${encodeURIComponent("%/t/" + k0)}&select=id,name,vehicle_label,thread_ref&limit=5`);
+      prospect = (exactRows || []).find(r => alThreadKey(r.thread_ref) === k0) || null;
+    }
+  } catch (e) { /* read failed — the window scan below still applies */ }
+  const rows = await sbGet(`prospects?user_id=eq.${userId}&select=id,name,vehicle_label,thread_ref&order=created_at.desc&limit=200`);
+  if (!prospect && threadRef) prospect = rows.find(r => r.thread_ref && alThreadKey(r.thread_ref) === alThreadKey(threadRef));
   // Tombstone BEFORE the fallback (v2.1.103, note 56): the
   // name+label fallback below can match a DIFFERENT live
   // prospect, and a deleted thread's capture must not be
@@ -2911,6 +2924,7 @@ async function handleCaptureChat(capture, opts) {
   }
   if (fresh.length) { try { await lucaAutoReplyEvaluate(userId, prospect); } catch (e) { /* auto-reply is fail-open */ } }
   if (fresh.length) { try { await lucaAutoReply2Evaluate(userId, prospect); } catch (e) { /* auto-reply 2 is fail-open */ } } /*LUCA2*/
+  alCapOutcome213("chat", threadRef, { added: fresh.length, prospectId: prospect.id || null });
   return { prospectName: prospect.name || name, added: fresh.length };
 }
 
@@ -2931,14 +2945,38 @@ async function handleCaptureChat(capture, opts) {
 // off, live again untouched if it ever turns back
 // on. The app's paste-in flow is the only message
 // intake while capture is parked.
+// [CAPTURE-REVIVE-213] Revived 2026-12-31 (Matthew's direction,
+// same night as the Item 4 retirement): capture is back ONLY as a
+// single-account pilot. Three independent conditions must ALL hold
+// before this gate opens — (1) the signed-in account is the pilot
+// owner's account, (2) this helper is at or past the revive build
+// (the wiring the pilot needs does not exist in older helpers, so
+// an old helper can never run capture), and (3) the stored
+// luca_capture_enabled flag for that account is explicitly true.
+// Any other account, any older helper, any absent/NULL/failed read
+// stays OFF, exactly as the retirement left it.
+const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
+const CAPTURE_REVIVE_MIN_VERSION = "2.1.213";
+function alVersionCmp213(a, b) {
+  const pa = String(a || "").split(".").map(x => parseInt(x, 10) || 0);
+  const pb = String(b || "").split(".").map(x => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d < 0 ? -1 : 1;
+  }
+  return 0;
+}
 async function lucaCaptureEnabled392(userId) {
-  // RETIRED 2026-12-31 (Item 4, Matthew's decision): chat capture
-  // is retired. This gate — the single check every capture,
-  // snippet-sync and auto-reply path in this worker consults —
-  // now returns false unconditionally and never reads the stored
-  // luca_capture_enabled value. Capture cannot be revived by a
-  // settings row; it would take a new helper build.
-  return false;
+  if (!userId) return false;
+  if (userId !== CAPTURE_REVIVE_OWNER_ID) return false;
+  try {
+    const v = (chrome.runtime.getManifest() || {}).version || "";
+    if (alVersionCmp213(v, CAPTURE_REVIVE_MIN_VERSION) < 0) return false;
+  } catch (e) { return false; }
+  try {
+    const rows = await sbGet(`user_settings?user_id=eq.${userId}&select=luca_capture_enabled`);
+    return !!(rows && rows[0] && rows[0].luca_capture_enabled === true);
+  } catch (e) { return false; }
 }
 
 // Snippet sync (v2.1.33): the inbox LIST only shows each conversation's
@@ -2953,12 +2991,23 @@ async function handleChatSnippets(snippets) {
   // header note 101): the snippets are dropped —
   // no prospect or message writes, no auto-reply
   // nominations.
-  if (!(await lucaCaptureEnabled392(userId))) return { stored: 0, skipped: "capture_off" };
+  if (!(await lucaCaptureEnabled392(userId))) { alCapOutcome213("snippets", null, { stored: 0, skipped: "capture_off" }); return { stored: 0, skipped: "capture_off" }; }
   if (!userId || !Array.isArray(snippets) || !snippets.length) return { stored: 0 };
   const norm = (s) => (s || "").trim().toLowerCase();
   const rows = await sbGet(`prospects?user_id=eq.${userId}&select=id,thread_ref&order=created_at.desc&limit=200`);
   const byThread = new Map();
-  rows.forEach(r => { if (r.thread_ref) byThread.set(norm(r.thread_ref), r); });
+  rows.forEach(r => { if (r.thread_ref) byThread.set(alThreadKey(r.thread_ref), r); });
+  // [CAPTURE-REVIVE-213 / S5] Exact lookup for any snippet ref
+  // the newest-200 window missed, so an older prospect is
+  // found instead of silently skipped.
+  for (const sn of (snippets || [])) {
+    const k = alThreadKey(sn && sn.threadRef);
+    if (!k || !/^\d+$/.test(k) || byThread.has(k)) continue;
+    try {
+      const exactRows = await sbGet(`prospects?user_id=eq.${userId}&thread_ref=ilike.${encodeURIComponent("%/t/" + k)}&select=id,thread_ref&limit=5`);
+      for (const r of (exactRows || [])) if (alThreadKey(r.thread_ref) === k) { byThread.set(k, r); break; }
+    } catch (e) { /* the window result stands */ }
+  }
   // v2.1.105 (note 58): nominate BEFORE the store loop below.
   // A stored snippet is itself a closer_messages row and the
   // nominator's thread-state gate counts stored rows as
@@ -2977,7 +3026,7 @@ async function handleChatSnippets(snippets) {
   for (const sn of snippets.slice(0, 15)) {
     // v2.1.108 (note 60): button records are never stored.
     if (sn && sn.rowKind === "inbox_button") continue;
-    const prospect = byThread.get(norm(sn.threadRef || ""));
+    const prospect = byThread.get(alThreadKey(sn.threadRef || ""));
     const body = String(sn.snippet || "").trim();
     if (!prospect || body.length < 2) continue;
     // v2.1.106 (note 59): FB's first-contact system line is a
@@ -2992,6 +3041,12 @@ async function handleChatSnippets(snippets) {
     // which guards the thread-scrape path; this is the snippet
     // path's choke point.
     if (/^[.·]?\s*\d{1,3}\s*[mhdw]$/i.test(body)) continue;
+    // [CAPTURE-REVIVE-213 / S4] Worker-side backstop for the
+    // E2EE furniture sentence: the snippet lane's
+    // longest-segment rule used to store it as a buyer
+    // message; the content script cuts it at the source and
+    // this guard drops it here too, so no lane can store it.
+    if (/Messages and calls are secured with end-to-end encryption/.test(body)) continue;
     const direction = sn.direction === "out" ? "out" : "in";
     const recent = await sbGet(`closer_messages?user_id=eq.${userId}&prospect_id=eq.${prospect.id}&select=body,direction&order=created_at.desc&limit=30`);
     if (!recent.length) continue; // v2.1.105 (note 58): no captured messages yet — the nomination above owns this thread; a stored preview would be mistaken for a capture downstream.
@@ -3011,6 +3066,7 @@ async function handleChatSnippets(snippets) {
     }]);
     stored++;
   }
+  alCapOutcome213("snippets", null, { stored: stored, offered: snippets.length });
   return { stored };
 }
 
@@ -3032,6 +3088,18 @@ let alTraceSeq = 0;
 let alTraceDropped = 0;
 let alTraceLastFlushAt = 0;
 function alTraceText(s) { return String(s == null ? "" : s).slice(0, AL_TRACE_TEXT_MAX); }
+// [CAPTURE-REVIVE-213] Capture-outcome tracing: one
+// cap_outcome record per capture-lane result, so a dropped
+// or refused capture is provable from helper_trace instead
+// of inferred from missing rows (the S10 blind spot: the
+// snippet lane and the route's error path traced nothing).
+// Guarded and fail-silent like every alTrace call.
+function alCapOutcome213(lane, threadRef, detail) {
+  try {
+    if (typeof alTrace === "function") alTrace("cap_outcome", threadRef || null, Object.assign({ lane: lane }, detail || {}));
+  } catch (e) { /* tracing never breaks a lane */ }
+}
+
 function alTraceThreadKey(ref) {
   const m = String(ref || "").match(/\/t\/(\d+)/);
   if (!m) return null;
@@ -3258,12 +3326,12 @@ async function lucaAutoReplyEvaluate(userId, prospect) {
 async function lucaAutoReplyEvaluateThreads(userId, snippets) {
   if (!userId || !Array.isArray(snippets) || !snippets.length) return;
   const norm = (s) => (s || "").trim().toLowerCase();
-  const want = new Set(snippets.map(sn => norm(sn.threadRef || "")).filter(Boolean));
+  const want = new Set(snippets.map(sn => alThreadKey(sn.threadRef || "")).filter(Boolean));
   if (!want.size) return;
   const rows = (await sbGet(`prospects?user_id=eq.${userId}&select=id,name,vehicle_label,thread_ref&order=created_at.desc&limit=200`)) || [];
   const seen = new Set();
   for (const p of rows) {
-    if (!p.thread_ref || !/\/t\/\d+/.test(p.thread_ref) || !want.has(norm(p.thread_ref)) || seen.has(p.id)) continue;
+    if (!p.thread_ref || !/\/t\/\d+/.test(p.thread_ref) || !want.has(alThreadKey(p.thread_ref)) || seen.has(p.id)) continue;
     seen.add(p.id);
     try { await lucaAutoReplyEvaluate(userId, p); } catch (e) { /* per-thread fail-open */ }
     try { await lucaAutoReply2Evaluate(userId, p); } catch (e) { /* per-thread fail-open */ } /*LUCA2*/
@@ -3445,23 +3513,37 @@ async function lucaAutoReply2ProcessPending() {
         return;
       }
       if (!rowId) return;
-      const key = "lucaDeliver:" + rowId;
-      await chrome.storage.local.set({
-        luca_pending_delivery: {
-          rowId, key, prospectId: item.prospectId, threadRef: item.threadRef,
-          body: item.body, vin: item.vin || null, startedAt: Date.now()
-        }
-      });
+      // [CAPTURE-REVIVE-213 / S1] The pending slot is written in
+      // the CANONICAL shape every consumer expects —
+      // {messageId, threadRef, body, tabId, at} — exactly as the
+      // phase-1 processor and checkOutboundReplies write it.
+      // The old lane-2 shape (row id under the wrong field name,
+      // a poke key in the slot, a start-time field no reader
+      // knew) matched nothing: maybeDeliverPending() exits on a missing
+      // messageId, finishOutboundReply() could never settle the
+      // row, and the timeout sweep read the absent `at` as epoch
+      // and patched id=eq.undefined, leaving the inserted row at
+      // "sending" forever. Tab pick mirrors phase 1 (numeric
+      // thread key, facebook.com only); the finish is awaited.
+      const key = (String(item.threadRef || "").match(/\/t\/(\d+)/) || [])[1] || "";
       let tab = null;
       try {
-        const tabs = await chrome.tabs.query({ url: ["https://www.messenger.com/*", "https://www.facebook.com/*"] });
-        tab = tabs.find(t => t.active) || tabs[0] || null;
-      } catch (e) { /* no tab to poke — the inbox watcher can still pick it up */ }
-      const poke346 = tab ? await lucaAutoReplyPokeTab(tab, key, item.threadRef) : null;
-      if (poke346 && poke346.load !== "complete") {
-        // Same rule as phase 1: never finish (never type) into
-        // a tab whose document has not finished loading.
-        finishOutboundReply(rowId, false, "auto_reply_tab_still_loading");
+        const tabs = await chrome.tabs.query({ url: ["https://www.facebook.com/*"] });
+        tab = tabs.find(t => key && (t.url || "").includes("/t/" + key))
+          || tabs.find(t => (t.url || "").includes("/messages"))
+          || tabs.find(t => (t.url || "").includes("/marketplace"))
+          || tabs[0] || null;
+      } catch (e) { /* no tab to poke — the slot still lets an open thread tab claim it, and the sweep settles it honestly */ }
+      await chrome.storage.local.set({
+        luca_pending_delivery: { messageId: rowId, threadRef: item.threadRef, body: item.body, tabId: tab ? tab.id : null, at: Date.now() }
+      });
+      if (tab) {
+        const poke346 = await lucaAutoReplyPokeTab(tab, key, item.threadRef);
+        if (poke346 && poke346.load !== "complete") {
+          // Same rule as phase 1: never finish (never type) into
+          // a tab whose document has not finished loading.
+          await finishOutboundReply(rowId, false, "auto_reply_tab_still_loading");
+        }
       }
       return;
     }
@@ -3707,9 +3789,9 @@ async function lucaAutoReplyTriggerFor(prospectId, threadRef) {
       // v2.1.108 (note 60): a ref-only open carries no
       // prospectId (the prospect is born during the open);
       // the thread ref is the same thread either way.
-      const nf = String(f.threadRef || "").trim().toLowerCase();
-      const nt = String(threadRef || "").trim().toLowerCase();
-      if (nf && nt && nf === nt) return "inbox_auto";
+      const nf = alThreadKey(f.threadRef || "");
+      const nt = alThreadKey(threadRef || "");
+      if (nf && nt && nf === nt) return "inbox_auto"; // [CAPTURE-REVIVE-213 / S5] canonical key, not raw spelling
     }
   } catch (e) { /* labeling is best-effort */ }
   return null;
@@ -3730,10 +3812,21 @@ async function lucaAutoReplyThreadState(userId, prospectId) {
 // ref — nominated before any prospect existed, or born
 // as a stub during the verification open itself.
 async function lucaAutoReplyProspectByRef(userId, threadRef) {
-  const nt = String(threadRef || "").trim().toLowerCase();
+  const nt = alThreadKey(threadRef || "");
   if (!nt) return null;
+  // [CAPTURE-REVIVE-213 / S5] Exact lookup first (canonical
+  // /t/<id> ilike), window scan as fallback — same shape as
+  // handleCaptureChat, so an older prospect is findable here
+  // too instead of capped by the newest-200 window.
+  if (/^\d+$/.test(nt)) {
+    try {
+      const exactRows = await sbGet(`prospects?user_id=eq.${userId}&thread_ref=ilike.${encodeURIComponent("%/t/" + nt)}&select=id,name,vehicle_label,thread_ref&limit=5`);
+      const hit = (exactRows || []).find(r => alThreadKey(r.thread_ref) === nt);
+      if (hit) return hit;
+    } catch (e) { /* the window scan below still applies */ }
+  }
   const rows = (await sbGet(`prospects?user_id=eq.${userId}&select=id,name,vehicle_label,thread_ref&limit=200`)) || [];
-  return rows.find(r => r.thread_ref && String(r.thread_ref).trim().toLowerCase() === nt) || null;
+  return rows.find(r => r.thread_ref && alThreadKey(r.thread_ref) === nt) || null;
 }
 
 // Fail-safe record: a candidate whose verification open never
@@ -3773,7 +3866,7 @@ async function lucaAutoReplyNoteCandidates(userId, snippets) {
   const settingsRows = await sbGet(`user_settings?user_id=eq.${userId}&select=luca_autoreply_availability`);
   if (!settingsRows || !settingsRows[0] || settingsRows[0].luca_autoreply_availability !== true) return;
   const norm = (s) => (s || "").trim().toLowerCase();
-  const want = new Set(textual.map(sn => norm(sn.threadRef || "")).filter(Boolean));
+  const want = new Set(textual.map(sn => alThreadKey(sn.threadRef || "")).filter(Boolean)); // [CAPTURE-REVIVE-213 / S5] canonical keys, not raw norm() refs
   // v2.1.108 (note 60): button records may resolve without
   // any ref at all (the unique-match route below), so an
   // empty want-set no longer ends the pass by itself.
@@ -3783,7 +3876,7 @@ async function lucaAutoReplyNoteCandidates(userId, snippets) {
   // join the same want-set; records WITHOUT one nominate
   // only through an exactly-one (name, clean label) match.
   for (const sn of btnTextual) {
-    if (sn.threadRef) want.add(norm(sn.threadRef));
+    if (sn.threadRef) want.add(alThreadKey(sn.threadRef));
   }
   const matchedIds = new Set();
   for (const sn of btnTextual) {
@@ -3791,17 +3884,28 @@ async function lucaAutoReplyNoteCandidates(userId, snippets) {
     const hit = lucaAutoReplyUniqueProspectMatch(rows, sn.buyerName, sn.vehicleLabel);
     if (hit) matchedIds.add(hit.id);
   }
+  // [CAPTURE-REVIVE-213 / S2] Remember which nominated refs
+  // were seen UNREAD in the list (button rows carry the state;
+  // anchor snippets do not, so this map is partial — a thread
+  // absent from it is "unknown", never "read"). A known-unread
+  // thread must never be opened by the verification lane: the
+  // open itself would clear the rep's unread marker, and the
+  // hub tab has no list surface to restore it from.
+  const unreadByRef213 = new Map();
+  for (const sn of (snippets || [])) {
+    if (sn && sn.unread === true && sn.threadRef) unreadByRef213.set(alThreadKey(sn.threadRef), true);
+  }
   const store = await chrome.storage.local.get(["luca_auto_reply_candidates", "luca_auto_reply_open"]);
   const queue = Array.isArray(store.luca_auto_reply_candidates) ? store.luca_auto_reply_candidates.slice() : [];
-  const busy = new Set(queue.map(c => norm((c && c.threadRef) || "")));
-  if (store.luca_auto_reply_open && store.luca_auto_reply_open.threadRef) busy.add(norm(store.luca_auto_reply_open.threadRef));
+  const busy = new Set(queue.map(c => alThreadKey((c && c.threadRef) || "")));
+  if (store.luca_auto_reply_open && store.luca_auto_reply_open.threadRef) busy.add(alThreadKey(store.luca_auto_reply_open.threadRef));
   let changed = false;
   for (const p of rows) {
-    if (!p.thread_ref || !/\/t\/\d+/.test(p.thread_ref) || (!want.has(norm(p.thread_ref)) && !matchedIds.has(p.id)) || busy.has(norm(p.thread_ref))) continue;
+    if (!p.thread_ref || !/\/t\/\d+/.test(p.thread_ref) || (!want.has(alThreadKey(p.thread_ref)) && !matchedIds.has(p.id)) || busy.has(alThreadKey(p.thread_ref))) continue;
     const st = await lucaAutoReplyThreadState(userId, p.id);
     if (st.decided) continue; // note 64: captured-but-undecided threads queue too — the pop branch decides them from the stored rows
-    queue.push({ threadRef: p.thread_ref, prospectId: p.id, queuedAt: Date.now(), tries: 0, notBefore: 0 });
-    busy.add(norm(p.thread_ref));
+    queue.push({ threadRef: p.thread_ref, prospectId: p.id, queuedAt: Date.now(), tries: 0, notBefore: 0, unread: unreadByRef213.has(alThreadKey(p.thread_ref)) ? true : undefined });
+    busy.add(alThreadKey(p.thread_ref));
     changed = true;
   }
   // v2.1.108 (note 60): a button record whose resolved ref
@@ -3811,12 +3915,12 @@ async function lucaAutoReplyNoteCandidates(userId, snippets) {
   // page, and the processor adopts it by ref. A ref that
   // matches a row was handled by the loop above (queued,
   // or state-gated off) and is never double-queued here.
-  const rowRefs = new Set(rows.map(p => norm(p.thread_ref || "")).filter(Boolean));
+  const rowRefs = new Set(rows.map(p => alThreadKey(p.thread_ref || "")).filter(Boolean));
   for (const sn of btnTextual) {
-    const ref = norm(sn.threadRef || "");
+    const ref = alThreadKey(sn.threadRef || "");
     if (!ref || !/\/t\/\d+/.test(sn.threadRef || "")) continue;
     if (rowRefs.has(ref) || busy.has(ref)) continue;
-    queue.push({ threadRef: sn.threadRef, prospectId: null, queuedAt: Date.now(), tries: 0, notBefore: 0 });
+    queue.push({ threadRef: sn.threadRef, prospectId: null, queuedAt: Date.now(), tries: 0, notBefore: 0, unread: unreadByRef213.has(ref) ? true : undefined });
     busy.add(ref);
     changed = true;
   }
@@ -4002,6 +4106,22 @@ async function lucaAutoReplyProcessCandidates() {
     const idx = queue.findIndex(c => c && (c.notBefore || 0) <= now);
     if (idx < 0) return;
     const cand = queue[idx];
+    // [CAPTURE-REVIVE-213 / S2] A candidate nominated while its
+    // thread was UNREAD is never opened by this lane: opening
+    // marks the thread read in the rep's own inbox, and the
+    // hub tab cannot restore the marker. The thread gets the
+    // unverified decision instead (terminal, no send can come
+    // out of it) — exactly the fail-safe record an unproductive
+    // open would have earned, without touching the marker. A
+    // prospectless nomination simply ends; if the rep reads
+    // the thread himself, the normal lanes birth it later.
+    if (cand.unread === true) {
+      queue.splice(idx, 1);
+      await chrome.storage.local.set({ luca_auto_reply_candidates: queue });
+      if (cand.prospectId) { try { await lucaAutoReplyWriteUnverified(userId, cand.prospectId); } catch (e) { /* logging is best-effort */ } }
+      if (typeof alTrace === "function") alTrace("dlv_outcome", cand.threadRef || null, { written: "skipped", basis: "unread_not_opened", messageId: null });
+      return;
+    }
     // v2.1.108 (note 60): a ref-only button-row candidate
     // adopts its prospect if one exists by now (matched
     // since nomination, or stub-born on an earlier pass).
@@ -4074,20 +4194,35 @@ async function lucaAutoReplyProcessCandidates() {
 // the reply simply stays queued (the hub rule). A delivery in flight
 // for over 3 minutes is marked failed rather than retried blindly —
 // a half-sent state must never resend itself.
+// [CAPTURE-REVIVE-213 / S5] One canonical thread key for every
+// prospect/thread comparison: the numeric /t/<id> when the ref
+// carries one, else the trimmed lowercase ref (the same shape
+// as the tombstone key inside handleCaptureChat). The shipped
+// code compared raw norm() URL strings at these sites, so a
+// trailing slash, a query string, or a URL variant silently
+// missed the same thread — and a prospect older than the
+// newest-200 window was unfindable, so it was skipped or
+// duplicated.
+function alThreadKey(threadRef) {
+  const s = String(threadRef || "").trim().toLowerCase();
+  const m = s.match(/\/t\/(\d+)/);
+  return m ? m[1] : s;
+}
+
 let outboundBusy = false;
 async function checkOutboundReplies() {
-  // RETIRED 2026-12-31 (Item 4, Matthew's decision): outbound reply
-  // delivery is retired. This claim engine never runs: it does not
-  // read closer_messages, never claims a queued row, and never
-  // hands anything to a Facebook tab. Rows already in the table
-  // are left exactly as they are. The early return below is the
-  // retirement; the body under it is unreachable.
-  return;
+  // [CAPTURE-REVIVE-213] The Item 4 early return is removed; the
+  // claim engine runs again, behind lucaCaptureEnabled392() (pilot
+  // owner + helper >= 2.1.213 + stored flag) at its head below.
   if (outboundBusy) return;
   outboundBusy = true;
   try {
     const { autolaunch_user_id: userId } = await chrome.storage.local.get(["autolaunch_user_id"]);
     if (!userId) return;
+    // [CAPTURE-REVIVE-213] Explicit pilot gate at the head of the
+    // claim engine: no account but the owner's, no helper older
+    // than the revive build, no stored flag = no claims, ever.
+    if (!(await lucaCaptureEnabled392(userId))) return;
     const { luca_pending_delivery: pending } = await chrome.storage.local.get(["luca_pending_delivery"]);
     if (pending) {
       if (Date.now() - (pending.at || 0) > 3 * 60 * 1000) {
@@ -4099,47 +4234,55 @@ async function checkOutboundReplies() {
     }
     const rows = await sbGet(`closer_messages?user_id=eq.${userId}&status=eq.queued&select=id,prospect_id,thread_ref,body&order=created_at.asc&limit=1`);
     const row = rows && rows[0];
-    if (!row || !row.thread_ref) return;
+    if (!row) return;
+    // [CAPTURE-REVIVE-213 / S6] Fail fast on a row that can never
+    // deliver: no thread_ref means no address to deliver to. The
+    // old code returned silently here, so the row sat at "queued"
+    // forever at the head of the line while the app pill promised
+    // the helper would deliver it — and every later reply queued
+    // behind it. Settle it failed, visibly, and move on.
+    if (!row.thread_ref) {
+      try { await sbPatch(`closer_messages?id=eq.${row.id}&status=eq.queued`, { status: "failed", delivery_error: "missing_thread_id" }); } catch (e) { /* best effort */ }
+      if (typeof alTrace === "function") alTrace("dlv_outcome", null, { written: "failed", basis: "missing_thread_id", messageId: row.id });
+      return;
+    }
     const tabs = await chrome.tabs.query({ url: ["https://www.facebook.com/*"] });
-    if (!tabs.length) return; // no hub tab — stays queued
+    if (!tabs.length) return; // no tab at all — stays queued
+    // [CAPTURE-REVIVE-213 / S6] Never deliver from a tab another
+    // lane owns: the auto-reply hub tab and the live posting
+    // job's tab are excluded from every pick below (posting
+    // isolation, plan Rule 2). If only owned tabs exist, the
+    // reply stays queued — the recommended branch of the plan's
+    // open question; the worker never opens its own delivery tab
+    // for the manual lane.
+    const ownStore = await chrome.storage.local.get(["luca_auto_reply_hub", "current_posting_job"]);
+    const ownedTabIds = new Set();
+    if (ownStore.luca_auto_reply_hub && ownStore.luca_auto_reply_hub.tabId != null) ownedTabIds.add(ownStore.luca_auto_reply_hub.tabId);
+    if (ownStore.current_posting_job && ownStore.current_posting_job.tabId != null) ownedTabIds.add(ownStore.current_posting_job.tabId);
+    const safeTabs = tabs.filter(t => t.id != null && !ownedTabIds.has(t.id));
+    if (!safeTabs.length) return; // only owned tabs open — stays queued
     const key = (String(row.thread_ref).match(/\/t\/(\d+)/) || [])[1] || "";
-    const tab = tabs.find(t => key && (t.url || "").includes("/t/" + key))
-      || tabs.find(t => (t.url || "").includes("/messages"))
-      || tabs.find(t => (t.url || "").includes("/marketplace"))
-      || tabs[0];
+    const tab = safeTabs.find(t => key && (t.url || "").includes("/t/" + key))
+      || safeTabs.find(t => (t.url || "").includes("/messages"))
+      || safeTabs.find(t => (t.url || "").includes("/marketplace"))
+      || safeTabs[0];
     if (!tab || tab.id == null) return;
     const claimed = await sbPatch(`closer_messages?id=eq.${row.id}&status=eq.queued`, { status: "sending" });
     if (!claimed || !claimed.length) return; // someone else took it
     await chrome.storage.local.set({
       luca_pending_delivery: { messageId: row.id, threadRef: row.thread_ref, body: row.body, tabId: tab.id, at: Date.now() }
     });
-    if (key && (tab.url || "").includes("/t/" + key)) {
-      // Poke — but demand an ACK (v2.1.35). A tab whose capture script
-      // died (the classic case: the helper was updated while the tab
-      // sat open) never answers; reloading that tab re-injects the
-      // current script, which picks the pending delivery up from
-      // storage on load. Without this, a dead tab silently eats the
-      // reply until the 3-minute timeout fails it (seen live
-      // 2026-10-25 on the first reply attempt).
-      const acked = await new Promise(resolve => {
-        let done = false;
-        const timer = setTimeout(() => { if (!done) { done = true; resolve(false); } }, 6000);
-        try {
-          chrome.tabs.sendMessage(tab.id, { type: "AUTOLAUNCH_DELIVER_NOW" }, resp => {
-            if (done) return;
-            done = true;
-            clearTimeout(timer);
-            resolve(!chrome.runtime.lastError && !!(resp && resp.accepted));
-          });
-        } catch (e) {
-          if (!done) { done = true; clearTimeout(timer); resolve(false); }
-        }
-      });
-      if (!acked) {
-        try { await chrome.tabs.reload(tab.id); } catch (e) { /* the timeout sweep fails it honestly */ }
-      }
-    } else {
-      await chrome.tabs.update(tab.id, { url: row.thread_ref });
+    // [CAPTURE-REVIVE-213 / S6] Route through the shared NAV317
+    // poke (lucaAutoReplyPokeTab): fresh navigation to the
+    // remembered address, the DELIVER_NOW poke with its
+    // reload-on-no-ACK, and a loud settle when the load never
+    // completes — the same delivery path the auto-reply lanes
+    // use, replacing this lane's private copy, which trusted
+    // whatever state a long-lived tab had been sitting in (the
+    // 3.16 ghost-composer failure).
+    const pokeS6 = await lucaAutoReplyPokeTab(tab, key, row.thread_ref);
+    if (pokeS6 && pokeS6.load !== "complete") {
+      await finishOutboundReply(row.id, false, "navigation_failed");
     }
   } catch (e) { /* next tick retries */ } finally {
     outboundBusy = false;
@@ -9436,10 +9579,20 @@ async function handleCdp(message, tabId) {
       // `text` makes printable keys actually produce characters in
       // fields that read it from the key event (native selects do).
       if (message.text) base.text = String(message.text);
-      await cdpSendCommand(tabId, "Input.dispatchKeyEvent",
-        Object.assign({ type: "keyDown" }, base));
-      await cdpSendCommand(tabId, "Input.dispatchKeyEvent",
-        Object.assign({ type: "keyUp" }, base));
+      // [CAPTURE-REVIVE-213 / S9] Virtual key codes: without
+      // them, a trusted Enter carries no keyCode identity and
+      // the Messenger composer does not submit on it. Enter
+      // also carries its carriage return as text on keyDown
+      // ONLY — the same text on keyUp can read as a second
+      // input. Other keys keep their text on both events,
+      // exactly as before.
+      const vk213 = { Enter: 13, Backspace: 8, Escape: 27 }[base.key];
+      if (vk213) { base.windowsVirtualKeyCode = vk213; base.nativeVirtualKeyCode = vk213; }
+      const down213 = Object.assign({ type: "keyDown" }, base);
+      const up213 = Object.assign({ type: "keyUp" }, base);
+      if (base.key === "Enter") { down213.text = "\r"; delete up213.text; }
+      await cdpSendCommand(tabId, "Input.dispatchKeyEvent", down213);
+      await cdpSendCommand(tabId, "Input.dispatchKeyEvent", up213);
       return { ok: true };
     }
     // [PWV379-SPOOF-BEGIN]
@@ -14510,7 +14663,7 @@ chrome.runtime.onStartup.addListener(() => {
   checkDwsSyncSafe();
 });
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === POLL_ALARM) { checkQueue(); checkDwsSyncSafe(); } // Item 4 retirement 2026-12-31: outbound-claim and Luca auto-reply processors no longer run on the poll alarm.
+  if (alarm.name === POLL_ALARM) { checkQueue(); checkOutboundReplies(); checkDwsSyncSafe(); lucaAutoReplyProcessPending(); lucaAutoReplyProcessCandidates(); lucaAutoReply2ProcessPending(); /*LUCA2*/ } // [CAPTURE-REVIVE-213] processors restored; each self-gates on lucaCaptureEnabled392().
 });
 
 // The app is served from two first-party origins: the custom domain
@@ -14657,12 +14810,66 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  // RETIRED 2026-12-31 (Item 4): the AUTOLAUNCH_CAPTURE_CHAT,
-  // AUTOLAUNCH_TRACE, AUTOLAUNCH_CHAT_SNIPPETS and
-  // AUTOLAUNCH_REPLY_RESULT routes are removed. The worker
-  // accepts no captured chat, no chat snippets and no delivery
-  // results from any tab. (AUTOLAUNCH_TRACE's only sender was
-  // the capture script, which the manifest no longer loads.)
+  // [CAPTURE-REVIVE-213] Routes restored (reverses the Item 4 cut):
+  // capture, snippets, trace and reply-result traffic flows again,
+  // every handler behind lucaCaptureEnabled392()'s pilot gate.
+  if (message.type === "AUTOLAUNCH_CAPTURE_CHAT" && message.capture) {
+    // Only the capture script on facebook.com may hand us a chat —
+    // same sender discipline as the ping above.
+    const fromFb = (sender.tab && sender.tab.url || "").startsWith("https://www.facebook.com/");
+    if (!fromFb) return;
+    (async () => {
+      try {
+        // Hub containment (v2.1.103, note 56): a capture that
+        // arrives from the worker's OWN inbox hub tab is list
+        // surface by definition — handleCaptureChat drops its
+        // full captures (its stub captures still flow).
+        let fromHubTab = false;
+        try {
+          const hubStore = await chrome.storage.local.get(["luca_auto_reply_hub"]);
+          fromHubTab = !!(sender.tab && sender.tab.id != null && hubStore.luca_auto_reply_hub
+            && hubStore.luca_auto_reply_hub.tabId === sender.tab.id);
+        } catch (e) { /* containment is best-effort; the id guard still applies */ }
+        const result = await handleCaptureChat(message.capture, { fromHubTab });
+        sendResponse(Object.assign({ ok: true }, result));
+      } catch (err) {
+        console.warn("[AutoLaunch] chat capture failed:", err && err.message ? err.message : err);
+        alCapOutcome213("chat", (message.capture || {}).threadUrl || null, { error: String((err && err.message) || err || "unknown").slice(0, 120) });
+        sendResponse({ ok: false, error: (err && err.code) || "save_failed" });
+      }
+    })();
+    return true;
+  }
+
+  // [DLVTRACE315-ROUTE-BEGIN] delivery trace (v2.1.115, note 66)
+  if (message.type === "AUTOLAUNCH_TRACE") {
+    if (!(sender && sender.tab && /^https:\/\/www\.facebook\.com\//.test(sender.tab.url || ""))) return false;
+    if (typeof alTraceIngest === "function") alTraceIngest(message);
+    return false;
+  }
+  // [DLVTRACE315-ROUTE-END]
+  if (message.type === "AUTOLAUNCH_CHAT_SNIPPETS" && Array.isArray(message.snippets)) {
+    const fromFbSnip = (sender.tab && sender.tab.url || "").startsWith("https://www.facebook.com/");
+    if (!fromFbSnip) return;
+    (async () => {
+      try { await handleChatSnippets(message.snippets); } catch (e) { /* next pass retries */ }
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+
+  if (message.type === "AUTOLAUNCH_REPLY_RESULT" && message.messageId) {
+    // Only a Facebook tab may report a delivery (same discipline as
+    // the job-finish messages). The result flips the queued reply's
+    // status in the database — that status is the rep's receipt.
+    const senderUrl = (sender && sender.tab && sender.tab.url) || "";
+    if (!senderUrl.startsWith("https://www.facebook.com/")) return;
+    (async () => {
+      await finishOutboundReply(message.messageId, !!message.ok, message.error || null);
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
   if (message.type === "AUTOLAUNCH_SET_USER_ID" && message.userId) {
     const fromApp = isAppUrl(sender.tab && sender.tab.url);
     if (!fromApp) return;
@@ -14692,10 +14899,78 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  // RETIRED 2026-12-31 (Item 4): the AUTOLAUNCH_CAPTURE_STATE,
-  // AUTOLAUNCH_SYNC_REQUEST and AUTOLAUNCH_NUDGE_OUTBOUND routes
-  // are removed. Nothing can ask this worker whether capture is
-  // on, wake a capture pass, or nudge an outbound claim.
+  // [CAPTURE-REVIVE-213] Routes restored (reverses the Item 4 cut):
+  // capture-state, app sync and outbound-nudge routes live again,
+  // each answering through the pilot gate.
+  if (message.type === "AUTOLAUNCH_CAPTURE_STATE") {
+    // [CAPTURE-GATE-392] The capture script asks
+    // whether capture is on before rendering its
+    // button or running a sync pass (v2.1.192,
+    // header note 101). Same sender discipline as
+    // the capture route: Facebook tabs only.
+    const fromFbCap = (sender.tab && sender.tab.url || "").startsWith("https://www.facebook.com/");
+    if (!fromFbCap) return;
+    (async () => {
+      const { autolaunch_user_id: capUserId } = await chrome.storage.local.get(["autolaunch_user_id"]);
+      sendResponse({ enabled: await lucaCaptureEnabled392(capUserId) });
+    })();
+    return true;
+  }
+  if (message.type === "AUTOLAUNCH_SYNC_REQUEST") {
+    // App-driven inbound sync (v2.1.38): the Prospects screen asks for
+    // a capture pass NOW because the Facebook tab's own timers are
+    // throttled while it sits in the background. Only the bridge on
+    // the AutoLaunch origin may ask. We drive the best Facebook tab's
+    // capture script and answer only when it confirms the writes.
+    const fromApp = isAppUrl(sender.tab && sender.tab.url);
+    if (!fromApp) return;
+    (async () => {
+      // [CAPTURE-GATE-392] Capture parked (v2.1.192,
+      // header note 101): answer not-captured and
+      // never wake the Facebook tabs — no capture
+      // pass runs at all while the switch is off.
+      const { autolaunch_user_id: syncUserId } = await chrome.storage.local.get(["autolaunch_user_id"]);
+      if (!(await lucaCaptureEnabled392(syncUserId))) { sendResponse({ ok: false, skipped: "capture_off" }); return; }
+      let synced = false;
+      try {
+        const tabs = await chrome.tabs.query({ url: ["https://www.facebook.com/*"] });
+        // Ask EVERY Facebook tab (v2.1.39): each one captures what
+        // IT can see — a list tab contributes snippets, the thread's
+        // own tab the full conversation. The first version stopped at
+        // the first tab that answered, which starved the thread tab
+        // whenever another tab replied first.
+        const attempts = tabs.slice(0, 3).map(t => new Promise(resolve => {
+          let done = false;
+          const timer = setTimeout(() => { if (!done) { done = true; resolve(false); } }, 8000);
+          try {
+            chrome.tabs.sendMessage(t.id, { type: "AUTOLAUNCH_SYNC_NOW" }, resp => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              resolve(!chrome.runtime.lastError && !!(resp && resp.ok));
+            });
+          } catch (e) {
+            if (!done) { done = true; clearTimeout(timer); resolve(false); }
+          }
+        }));
+        const results = await Promise.all(attempts);
+        synced = results.some(Boolean);
+      } catch (e) { /* answer what we have */ }
+      sendResponse({ ok: synced });
+    })();
+    return true;
+  }
+
+  if (message.type === "AUTOLAUNCH_NUDGE_OUTBOUND") {
+    // Only the bridge on the AutoLaunch origin may nudge (same sender
+    // discipline as the login handoff). Runs the outbound claim
+    // immediately — the 1-minute alarm stays as the safety net.
+    const fromApp = isAppUrl(sender.tab && sender.tab.url);
+    if (!fromApp) return;
+    checkOutboundReplies();
+    sendResponse({ ok: true });
+    return true;
+  }
   if (message.type === "AUTOLAUNCH_FETCH_PHOTO") {
     // Only the Facebook content script may use the relay (it is the one
     // CORS-blocked from dealer photo servers), and only real URLs — the

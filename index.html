@@ -2060,9 +2060,25 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       🌙 <strong>Luca only drafts — you always send.</strong> Your profile below is what he works from: your name, your schedule, your lot, your credit-app link, your rules. He drafts from your live inventory and never invents a price, a payment, or a promise.
     </div>
 
-    <!-- Luca auto-replies section removed 2026-12-31 (Item 4 retirement):
-         auto-reply delivery depended on chat capture, which is retired.
-         Luca is draft-only from paste-in; the rep sends every reply. -->
+    <div id="lucaAutoReplySection" class="hidden space-y-6">
+    <div>
+      <h2 class="text-base font-black text-slate-900">Luca auto-replies</h2>
+      <p class="text-[11px] text-slate-500 mt-0.5">The only message Luca ever sends himself: one fixed availability reply, below. It has its own switch, off by default, and the switch stops it instantly. Everything else stays draft-only — Luca drafts, you send. This section only appears on the pilot account while chat capture is on.</p>
+    </div>
+
+    <div class="glass-card rounded-2xl border border-slate-200 bg-white shadow-sm p-6">
+      <div class="flex items-center justify-between">
+        <div>
+          <strong class="text-slate-900 block">Luca auto-reply — availability only</strong>
+          <span class="text-[11px] text-slate-500">When ON, Luca himself answers a buyer's very first "Is this available?" message — and only that message — with one fixed reply, after checking the car is really still in your inventory. Everything else stays draft-only: any extra question, a second message, or a car he can't verify means no auto-reply. Needs helper 2.1.213 or newer. Off by default; turning this off stops it instantly.</span>
+        </div>
+        <label class="relative inline-flex items-center cursor-pointer">
+          <input type="checkbox" id="lucaAutoReplyToggle" class="sr-only peer" onchange="lucaAutoReplyToggleChanged(this)">
+          <div class="w-8 h-4 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-blue-600"></div>
+        </label>
+      </div>
+    </div>
+    </div>
 
     <div id="closerStorageNotice" class="hidden p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
       📱 <strong>Saved on this device for now.</strong> Luca's profile is stored in this browser until the closer table is enabled in Supabase. Nothing is lost; it just won't sync to your other devices yet.
@@ -2309,7 +2325,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.212 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.213 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -6437,23 +6453,49 @@ let marketplaceSweepEnabled = false;
 // Luca capture master switch (Matthew, 2026-12-06):
 // user_settings.luca_capture_enabled. DEFAULT OFF — the
 // deliberate opposite of auto_sync_enabled: an absent
-// column (the additive migration not applied yet), an
-// absent row, or a NULL all read as OFF; only an
-// explicit saved true turns capture on. While off, the
-// app never asks the helper to capture (the Prospects
-// auto-sync scheduler never starts and the sync poke is
-// a no-op), the Luca auto-replies section stays hidden,
-// and the helper files nothing from Messenger. There
-// is NO UI switch: the feature is parked, and the flag
-// is flipped server-side if it is ever revived. The
-// paste-in flow is the only message intake while off.
-// RETIRED 2026-12-31 (Item 4, Matthew's decision): Marketplace chat
-// capture into Prospects is retired for good. This flag is now a
-// permanent const false — nothing reads a stored setting into it,
-// no UI can raise it, and the Luca auto-replies section it used to
-// gate has been removed from the page. The paste-in flow is the
-// only message intake. Existing prospect/message records are kept.
-const lucaCaptureEnabled = false;
+// column, an absent row, or a NULL all read as OFF; only an
+// explicit saved true turns capture on.
+// [CAPTURE-REVIVE-213] Revived 2026-12-31 as a single-account
+// pilot (Matthew's direction, the same night as the Item 4
+// retirement): the stored flag is read again, but the app
+// treats capture as live ONLY when lucaCaptureLive() also
+// holds — the signed-in account is the pilot owner's AND the
+// connected helper reports at least the revive build. For
+// every other account the app behaves exactly as the
+// retirement left it: no sync pokes, no scheduler, no
+// auto-replies section, no reply box. There is still NO UI
+// switch for the master flag; it is flipped server-side for
+// the pilot account only. The paste-in flow stays the intake
+// for everyone else.
+// [CAPTURE-REVIVE-213] lucaCaptureEnabled is the EFFECTIVE
+// value, derived — never the raw stored flag. The raw flag is
+// held in lucaCaptureStoredFlag213; lucaCaptureRefresh213()
+// recomputes the effective value as: stored flag on AND the
+// signed-in account is the pilot owner's AND the connected
+// helper reports at least the revive build. Every consumer
+// (the scheduler, the poke, the status line, the section and
+// the reply box) reads the one boolean, exactly as before the
+// retirement — so no code path can act on the stored flag
+// alone, and for every non-pilot account the app behaves
+// exactly as the retirement left it. The worker enforces the
+// same gate independently (lucaCaptureEnabled392 there).
+let lucaCaptureEnabled = false;
+let lucaCaptureStoredFlag213 = false;
+const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
+const CAPTURE_REVIVE_MIN_HELPER = "2.1.213";
+function lucaCaptureRefresh213() {
+  const v = (typeof helperPongVersion === "string" && helperPongVersion) ? helperPongVersion : null;
+  lucaCaptureEnabled = !!(lucaCaptureStoredFlag213
+    && currentUser && currentUser.id === CAPTURE_REVIVE_OWNER_ID
+    && v && extVersionAtLeast(v, CAPTURE_REVIVE_MIN_HELPER));
+  renderLucaCaptureGate();
+  return lucaCaptureEnabled;
+}
+function lucaCaptureLive() { return lucaCaptureEnabled; }
+function renderLucaCaptureGate() {
+  const sec = document.getElementById("lucaAutoReplySection");
+  if (sec) sec.classList.toggle("hidden", !lucaCaptureEnabled);
+}
 // Preferred sync time (Matthew, 2026-11-25): user_settings
 // .preferred_sync_hour (0-23 in the user's own timezone; NULL = off)
 // + .preferred_sync_timezone (the IANA name captured from this
@@ -14130,9 +14172,14 @@ updateLastSyncDisplay();
         const chkSweep = document.getElementById("chkMarketplaceSweep");
         if (chkSweep) chkSweep.checked = marketplaceSweepEnabled;
       }
-      // Luca capture retired 2026-12-31 (Item 4): the stored
-      // luca_capture_enabled value is no longer read — capture
-      // stays off regardless of what an old row still holds.
+      // Luca capture: absent column / NULL leaves the default
+      // (OFF — see the declaration; the opposite default from
+      // auto-sync). An explicit true revives capture for the
+      // pilot account, subject to lucaCaptureLive().
+      if (data.luca_capture_enabled !== undefined && data.luca_capture_enabled !== null) {
+        lucaCaptureStoredFlag213 = !!data.luca_capture_enabled;
+      }
+      lucaCaptureRefresh213();
       // Preferred sync time: an absent column or value leaves it off.
       if (data.preferred_sync_hour !== undefined) {
         let ph = data.preferred_sync_hour === null ? null : Number(data.preferred_sync_hour);
@@ -22075,7 +22122,7 @@ let extPongListener = null;
 // self-reported version against it and calls out an out-of-date helper
 // instead of a bare "ready" (Matthew, 2026-10-25 — a v2.1.11 install
 // happily reported "ready" before the helper could report a version).
-const EXPECTED_EXT_VERSION = "2.1.212";
+const EXPECTED_EXT_VERSION = "2.1.213";
 // Stored helper version (2026-10-28): the PONG in checkExtensionStatus
 // and the sign-in probe below carry the helper's self-reported version.
 // Persist it on user_settings (helper_version / helper_seen_at) so Ask
@@ -22083,7 +22130,7 @@ const EXPECTED_EXT_VERSION = "2.1.212";
 // but write ONLY when the stored value differs, never on every ping.
 let helperVersionPersisted = null;
 async function persistHelperVersion(version) {
-  if (version) { helperPongAt = Date.now(); helperPongVersion = String(version); }
+  if (version) { helperPongAt = Date.now(); helperPongVersion = String(version); try { lucaCaptureRefresh213(); } catch (e) { /* the gate also recomputes on settings load */ } }
   if (!currentUser || !version || typeof supabaseClient === "undefined") return;
   const v = String(version);
   if (helperVersionPersisted === v) return;
@@ -23519,6 +23566,7 @@ function dismissProspectIntel(id, el) {
 let prospects = [];
 let prospectChats = {}; // prospect_id -> {count, latest, direction} from closer_messages
 let prospectMessages = {}; // prospect_id -> chronological captured messages (conversation view)
+let prospectOutbound = {}; // [CAPTURE-REVIVE-213] prospect_id -> latest outbound reply {status, body, created_at}
 const expandedThreadIds = new Set(); // prospect ids whose conversation panel is open
 // [PROSPECTS-COLLAPSE-356-JS-BEGIN]
 // PROSPECTS CARD COLLAPSE (Matthew, 2026-11-20): every card fully
@@ -23640,6 +23688,7 @@ async function loadProspects() {
         if (!msgPage || msgPage.length < 1000) break;
       }
       prospectChats = {};
+      prospectOutbound = {};
       prospectMessages = {};
       (msgs || []).forEach(m => {
         if (!m.prospect_id) return;
@@ -23655,6 +23704,11 @@ async function loadProspects() {
         // Newest-first rows: the first INBOUND row seen per prospect
         // is its latest buyer message — drives the attention badge.
         if (m.direction === "in" && !slot.lastInboundAt) slot.lastInboundAt = m.created_at;
+        // Rows are newest-first: the first statused row per prospect is
+        // its latest outbound reply state.
+        if (m.status && !prospectOutbound[m.prospect_id]) {
+          prospectOutbound[m.prospect_id] = { status: m.status, body: m.body || "", created_at: m.created_at };
+        }
       });
       // Conversation view reads oldest -> newest.
       Object.values(prospectMessages).forEach(list => list.reverse());
@@ -24567,7 +24621,7 @@ async function showProspectsPage() {
   updateProspectsSyncStatus();
   markProspectsSeen(); // he's looking at them now — badge clears
   syncQueuePoller();
-  // Prospects sync poke retired 2026-12-31 (Item 4): opening the page no longer asks the helper to capture.
+  prospectsAutoSyncPageShown(); // [CAPTURE-REVIVE-213] Prospects syncs itself (pilot gate inside): poke the helper now, then every ~60s while open
 }
 
 // PROSPECTS SYNC STATUS LINE (2026-10-28, Rachel's support case):
@@ -24861,6 +24915,20 @@ function renderProspects() {
       <div class="mt-3 pt-3 border-t border-slate-100">
         <button data-prospect-action="trade-link" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer shadow-sm">🔗 Trade appraisal</button>
       </div>
+      ${lucaCaptureLive() && p.thread_ref ? `
+      <div class="mt-3 pt-3 border-t border-slate-100">
+        <p id="lucaChatLine-${escapeHtml(String(p.id))}" class="text-[11px] text-slate-400">${chat && chat.count ? `💬 ${chat.count} captured · last: “${escapeHtml(String(chat.latest || "").slice(0, 90))}”` : "💬 Conversation linked"}</p>
+        <button data-prospect-action="toggle-thread" data-prospect-id="${escapeHtml(String(p.id))}" class="mt-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer">💬 View conversation (${chat ? chat.count : 0}) ▾</button>
+        <div id="lucaThreadWrap-${escapeHtml(String(p.id))}" class="hidden mt-2">
+          <div class="flex justify-end"><button data-prospect-action="close-thread" data-prospect-id="${escapeHtml(String(p.id))}" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer">✕ Close</button></div>
+          <div id="lucaThread-${escapeHtml(String(p.id))}" class="max-h-96 overflow-y-auto pr-1">${threadBubblesHtml(p)}</div>
+          <div class="mt-2 flex items-start gap-1.5">
+            <textarea id="lucaReplyText-${escapeHtml(String(p.id))}" rows="2" placeholder="Write a reply — the helper delivers it into this Messenger thread" class="flex-1 min-w-0 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+            <button data-prospect-action="reply" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3 py-1.5 rounded-lg btn-gradient text-white text-[11px] font-bold cursor-pointer shrink-0">Send</button>
+          </div>
+          <span id="lucaReplyStatus-${escapeHtml(String(p.id))}">${outboundPillHtml(prospectOutbound[p.id])}</span>
+        </div>
+      </div>` : ""}
       </div>
     </div>`;
   }).join("");
@@ -24891,6 +24959,7 @@ document.addEventListener("click", function (e) {
   else if (act === "add-note") addProspectNote(id);
   else if (act === "delete") deleteProspect(id);
   else if (act === "crm") openProspectCrm(id);
+  else if (act === "reply") sendLucaReply(id, el);
   else if (act === "draft") draftLucaReply(id, el);
   else if (act === "copy-draft") copyLucaDraft(id, el);
   else if (act === "nudge-draft") draftLucaNudgeReply(id, el);
@@ -25868,6 +25937,8 @@ async function refreshProspectsSoft() {
         const btn = document.querySelector(`[data-prospect-action="toggle-thread"][data-prospect-id="${p.id}"]`);
         if (btn && chat) btn.innerHTML = `💬 View conversation (${chat.count}) ▾`;
       }
+      const pill = document.getElementById("lucaReplyStatus-" + p.id);
+      if (pill) pill.innerHTML = outboundPillHtml(prospectOutbound[p.id]);
     });
     // He's on the page watching updates land — count them as seen so
     // the sidebar badge doesn't light up for what's on his screen.
@@ -25886,37 +25957,171 @@ async function refreshProspectsSoft() {
 // can see at 3x the read load - and the moments freshness is actually
 // looked at (opening the tab, returning to the window) repaint
 // immediately through the page-shown / focus paths, not the cycle.
-// SOFT-REALTIME DRIVER (retired capture, 2026-12-31, Item 4): the
-// 15-second driver used to poke the helper for a capture pass
-// (AUTOLAUNCH_EXT_SYNC_REQUEST / SYNC_PONG / requestLucaSyncNow).
-// That path is removed. The driver now only re-reads what is
-// already stored and repaints — it never asks the helper to
-// capture, and no PONG listener remains.
+let lucaSyncReqSeq = 0;
+let lucaSyncFallbackTimer = null;
+window.addEventListener("message", (event) => {
+  if (event.origin !== window.location.origin) return;
+  const d = event.data;
+  if (d && d.type === "AUTOLAUNCH_EXT_SYNC_PONG") {
+    if (lucaSyncFallbackTimer) { clearTimeout(lucaSyncFallbackTimer); lucaSyncFallbackTimer = null; }
+    setTimeout(() => refreshProspectsSoft(), 600);
+  }
+});
+// The one and only sync poke: ask the helper (via the bridge) to run a
+// capture pass now, then repaint from what it stored — at once on its
+// PONG (listener above), or after 4s if no confirmation arrives. The
+// soft-realtime driver below and the Prospects auto-sync scheduler
+// both call this; there is no second poke path.
+function requestLucaSyncNow() {
+  // [CAPTURE-GATE-392] Capture parked (Matthew, 2026-12-06):
+  // while luca_capture_enabled is off (the default), the poke
+  // is never sent — no capture pass is ever requested, from
+  // the scheduler or the soft-realtime driver alike.
+  if (!lucaCaptureEnabled) return;
+  try { window.postMessage({ type: "AUTOLAUNCH_EXT_SYNC_REQUEST", reqId: ++lucaSyncReqSeq }, "*"); } catch (e) { /* repaint fallback below */ }
+  if (lucaSyncFallbackTimer) clearTimeout(lucaSyncFallbackTimer);
+  lucaSyncFallbackTimer = setTimeout(() => refreshProspectsSoft(), 4000);
+}
 setInterval(() => {
   if (document.hidden) return;
   const list = document.getElementById("prospectsList");
   if (!list || list.getClientRects().length === 0) return;
-  refreshProspectsSoft();
+  requestLucaSyncNow();
 }, 15000);
 
-// PROSPECTS AUTO-SYNC — RETIRED 2026-12-31 (Item 4, Matthew's
-// decision). The scheduler that poked the helper for capture
-// passes (prospectsSyncPoke / startProspectsAutoSync /
-// stopProspectsAutoSync / prospectsAutoSyncPageShown and its
-// visibility/focus drivers) is removed. Prospects opens on the
-// records already stored; nothing requests a capture pass.
+// PROSPECTS AUTO-SYNC (2026-10-27): the Prospects screen syncs ITSELF —
+// no manual sync click. Opening Prospects pokes the helper once (via
+// requestLucaSyncNow, the same poke the soft-realtime driver uses),
+// and while the page stays open and visible the poke repeats every
+// ~60s. The helper's capture passes live in the Facebook tab, whose
+// timers Chrome throttles in the background; this scheduler lives in
+// the app tab the rep is actually looking at, so a new buyer shows up
+// on its own. Stop rules: leaving Prospects or hiding the tab stops
+// the pokes (every tick re-checks all guards and the timer
+// self-clears), and coming back to a visible Prospects re-pokes once
+// and resumes. Guards: never fire signed-out or under the auth
+// overlay, and never stack on an in-flight poke — a poke counts as in
+// flight until its PONG lands or 5s pass (past the 4s repaint
+// fallback window). A poke nobody answers stays silent, exactly like
+// the manual path always has.
+const PROSPECTS_AUTOSYNC_MS = 60000;
+let prospectsSyncInFlight = false;
+let prospectsSyncInFlightTimer = null;
+let prospectsAutoSyncTimer = null;
+function prospectsSyncCanFire() {
+  // [CAPTURE-GATE-392] While capture is parked the scheduler
+  // never starts and a running one stops at its next tick.
+  if (!lucaCaptureEnabled) return false;
+  if (!currentUser) return false;
+  const overlay = document.getElementById("authOverlay");
+  if (overlay && !overlay.classList.contains("hidden")) return false;
+  const page = document.getElementById("prospectsPage");
+  if (!page || page.classList.contains("hidden")) return false;
+  if (document.hidden) return false;
+  return true;
+}
+function prospectsSyncPoke() {
+  if (prospectsSyncInFlight) return;
+  if (!prospectsSyncCanFire()) { stopProspectsAutoSync(); return; }
+  prospectsSyncInFlight = true;
+  if (prospectsSyncInFlightTimer) clearTimeout(prospectsSyncInFlightTimer);
+  prospectsSyncInFlightTimer = setTimeout(() => { prospectsSyncInFlight = false; prospectsSyncInFlightTimer = null; }, 5000);
+  requestLucaSyncNow();
+}
+function startProspectsAutoSync() {
+  if (prospectsAutoSyncTimer) return;
+  prospectsAutoSyncTimer = setInterval(prospectsSyncPoke, PROSPECTS_AUTOSYNC_MS);
+}
+function stopProspectsAutoSync() {
+  if (prospectsAutoSyncTimer) { clearInterval(prospectsAutoSyncTimer); prospectsAutoSyncTimer = null; }
+}
+function prospectsAutoSyncPageShown() {
+  prospectsSyncPoke();
+  if (prospectsSyncCanFire()) startProspectsAutoSync();
+}
+window.addEventListener("message", (event) => {
+  if (event.origin !== window.location.origin) return;
+  const d = event.data;
+  if (d && d.type === "AUTOLAUNCH_EXT_SYNC_PONG") {
+    prospectsSyncInFlight = false;
+    if (prospectsSyncInFlightTimer) { clearTimeout(prospectsSyncInFlightTimer); prospectsSyncInFlightTimer = null; }
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { stopProspectsAutoSync(); return; }
+  const page = document.getElementById("prospectsPage");
+  if (page && !page.classList.contains("hidden")) prospectsAutoSyncPageShown();
+});
 
-// OUTBOUND REPLIES — RETIRED 2026-12-31 (Item 4, Matthew's
-// decision). The thread_ref-gated delivery flow is removed:
-// outboundPillHtml (the "Queued — the helper will deliver it to
-// Messenger" / "Sent through Messenger" receipts) and
-// sendLucaReply (which inserted a status:"queued" closer_messages
-// row and nudged the helper via AUTOLAUNCH_EXT_NUDGE_OUTBOUND)
-// no longer exist. No code path in this app can queue a message
-// for helper delivery. Luca drafts only; the rep copies the
-// draft into Messenger and sends it themselves. Existing
-// closer_messages rows are untouched and still read back by
-// loadProspects for the conversation history.
+// Window focus is the other "he's looking at it again" signal (alt-tab
+// back without a visibility flip, a second monitor, clicking back from
+// another app): same page-shown path - poke + repaint - so the view is
+// current the moment he lands on it, not up to a cycle later.
+window.addEventListener("focus", () => {
+  const page = document.getElementById("prospectsPage");
+  if (page && !page.classList.contains("hidden")) prospectsAutoSyncPageShown();
+});
+
+// OUTBOUND REPLIES (Prospects inbox step 2, 2026-10-25): the rep types
+// in AutoLaunch; the row lands in closer_messages with status "queued";
+// the helper (with a Messenger tab open) claims it, delivers it into
+// the thread, verifies it appears, and flips the status to sent/failed.
+// The pill is the rep's receipt — it only ever shows "Delivered"
+// for a row the helper settled after verifying the bubble in the
+// thread; every other state describes the wait, not the outcome.
+function outboundPillHtml(o) {
+  if (!o || !o.status) return "";
+  const map = {
+    queued: ["⏳ Queued for the helper — it delivers from your open Messenger tab", "bg-slate-100 text-slate-600 border-slate-200"],
+    sending: ["📤 Delivering through Messenger…", "bg-blue-50 text-blue-700 border-blue-200"],
+    sent: ["✓ Delivered — verified in the Messenger thread", "bg-emerald-50 text-emerald-700 border-emerald-200"],
+    failed: ["⚠ Not delivered — open Messenger and check the chat", "bg-rose-50 text-rose-700 border-rose-200"],
+  };
+  const hit = map[o.status];
+  if (!hit) return "";
+  return `<span class="inline-block mt-1.5 px-2 py-0.5 rounded-full border text-[10px] font-bold ${hit[1]}">${hit[0]}</span>`;
+}
+
+async function sendLucaReply(id, btn) {
+  const ta = document.getElementById("lucaReplyText-" + id);
+  const statusEl = document.getElementById("lucaReplyStatus-" + id);
+  const body = (ta ? ta.value : "").trim();
+  if (!body) { if (ta) ta.focus(); return; }
+  const p = prospects.find(x => String(x.id) === String(id));
+  if (!p || !p.thread_ref || !currentUser) {
+    alert("This prospect has no Messenger thread linked yet — capture the chat first.");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const { error } = await supabaseClient.from("closer_messages").insert({
+      user_id: currentUser.id,
+      prospect_id: p.id,
+      thread_ref: p.thread_ref,
+      direction: "out",
+      origin: "rep",
+      body,
+      status: "queued",
+    });
+    if (error) throw error;
+    if (ta) ta.value = "";
+    prospectOutbound[id] = { status: "queued", body, created_at: new Date().toISOString() };
+    if (statusEl) statusEl.innerHTML = outboundPillHtml(prospectOutbound[id]);
+    // Realtime fast path (2026-10-25): poke the helper through the
+    // bridge so it claims the reply NOW instead of at its next
+    // 1-minute poll. The alarm stays as the fallback — "time lost
+    // kills deals" (Matthew).
+    try { window.postMessage({ type: "AUTOLAUNCH_EXT_NUDGE_OUTBOUND" }, "*"); } catch (e) { /* alarm fallback */ }
+    // AUTO-LEARN (2026-10-26): if Luca drafted a reply for this buyer
+    // turn, the gap between his draft and what was just sent is the
+    // lesson. Fire-and-forget — it can never block or break a send.
+    learnFromLucaSend(id, body);
+  } catch (err) {
+    alert("Could not queue that reply: " + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
 
 // LUCA DRAFTING (Phase 2, 2026-10-25): ask the luca-draft Edge Function
 // (Gemini free tier, rep profile + hard floor server-side) for a reply
@@ -26175,9 +26380,28 @@ function bumpLucaAcceptTally() {
   } catch (e) { /* tally is best-effort */ }
 }
 
-// learnFromLucaSend — REMOVED 2026-12-31 (Item 4): its only
-// caller was the retired sendLucaReply delivery path. Draft-side
-// learning (copyLucaDraft -> recordLucaCorrection) is untouched.
+// Called by sendLucaReply after the rep's message has been queued.
+// Evaluates the pairing once and consumes the retained draft, so a
+// second send for the same buyer turn can never double-record.
+async function learnFromLucaSend(id, sentBody) {
+  try {
+    const pending = loadLucaPendingDrafts()[String(id)];
+    if (!pending) return;
+    const latestKey = await lucaLatestInboundKey(id);
+    const decision = lucaPairDecision(pending, sentBody, latestKey);
+    if (decision.action === "correction") {
+      await recordLucaCorrection(id, decision.draft, decision.final);
+      clearLucaPendingDraft(id);
+    } else if (decision.action === "accepted") {
+      bumpLucaAcceptTally();
+      clearLucaPendingDraft(id);
+    } else if (decision.action === "stale") {
+      clearLucaPendingDraft(id);
+    }
+    // "none" (empty send — sendLucaReply already guards it) keeps the
+    // retained draft; pairing is re-evaluated on the next send.
+  } catch (e) { /* learning never breaks sending */ }
+}
 
 // CORRECTIONS BANK (Phase 3 foundation, 2026-10-25; dedupe added
 // 2026-10-26): save draft -> final to closer_corrections (keyed by
@@ -26513,12 +26737,39 @@ async function loadCloserProfile() {
   }
 }
 
-// Luca auto-reply settings — REMOVED 2026-12-31 (Item 4): the
-// availability / hours / visit / trade auto-reply toggles, their
-// loaders (loadLucaAutoReplySetting / loadLucaAutoReply2Settings)
-// and their user_settings writes are gone with the retired
-// capture/delivery flow. The stored columns are left in place;
-// nothing reads or writes them from this app anymore.
+// Luca availability-only auto-reply setting (Matthew's amendment,
+// 2026-11-12): one opt-in flag in user_settings. The helper
+// (2.1.117+) is the only thing that ever acts on it — older helpers
+// never read it, so the flag alone can never cause a send.
+async function loadLucaAutoReplySetting() {
+  const el = document.getElementById("lucaAutoReplyToggle");
+  if (!el || !currentUser) return;
+  try {
+    const { data } = await supabaseClient.from("user_settings")
+      .select("luca_autoreply_availability").eq("user_id", currentUser.id).maybeSingle();
+    el.checked = !!(data && data.luca_autoreply_availability);
+  } catch (e) { /* leave the switch as-is on failure */ }
+}
+
+async function lucaAutoReplyToggleChanged(el) {
+  if (!currentUser) { el.checked = false; return; }
+  try {
+    const { error } = await supabaseClient.from("user_settings").upsert({
+      user_id: currentUser.id,
+      luca_autoreply_availability: !!el.checked,
+      updated_at: new Date().toISOString()
+    }, { onConflict: "user_id" });
+    if (error) throw error;
+  } catch (e) {
+    el.checked = !el.checked;
+    alert("Could not save the auto-reply setting — please try again.");
+  }
+}
+// [CAPTURE-REVIVE-213] The hours / visit / trade toggles are NOT
+// restored in the app: the only auto-send surface is the
+// availability reply above, per the standing Luca rule. The
+// worker-side lanes for the other classes are fixed (S1) but
+// have no switch here; their stored flags stay as they were.
 
 async function persistCloserProfile() {
   if (closerStorageMode !== "local" && currentUser) {
@@ -26742,6 +26993,7 @@ async function showCloserPage() {
   document.getElementById("closerPage").classList.remove("hidden");
   await loadCloserProfile();
   fillCloserForm();
+  loadLucaAutoReplySetting();
   syncQueuePoller();
 }
 
