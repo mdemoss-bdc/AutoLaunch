@@ -758,10 +758,173 @@ async def extract_cards_from_page(page, default_condition: str = "Used", active_
 
     return vehicles
 
+
+# =============================================================================
+# ============ SYNC CLEANUP LANE (CANDIDATE 2026-12-31, NOT SHIPPED) ==========
+# =============================================================================
+# Matt's Dec 31 rulings, applied at the single choke point every feed
+# passes through (push_batch_to_supabase), so SRP/DWS/VDP records all
+# get the same treatment:
+#   * Make/model normalization uses EXPLICIT (make, model) pairs ONLY.
+#     No length rule, ever: real short models (Lexus RX/NX/TX/ES/GX/UX/
+#     LX/IS, BMW X1/X3/X5) are not in any map and pass through untouched.
+#     Pairs whose true model cannot be proven from the record itself
+#     are FLAG-ONLY (returned in the flags list, record unchanged).
+#   * " W And " -> " With " in color / interior_color (the dealer feed's
+#     mangled "w/" two-tone / stitching separator).
+#   * Machine tags in brackets ("[Extra_Cost_Color]", "[Soul_Red]")
+#     are stripped from color / interior_color.
+#   * Interior placeholders ("Sport", "Pro-4X", "G") are blanked to
+#     None. Missing interior color is NEVER auto-filled (hard rule).
+#   * VIN-as-stock is a FLAG ONLY: stock_number == last 8 of VIN (the
+#     fallback three extractors use when a feed shows no stock number).
+#     stock_number itself is NEVER rewritten (it is a matching key).
+#     The flag is logged per batch; persisting it needs an additive
+#     boolean column, which is a separate gated DDL (not in this build).
+#   * The 1,000-mile new-car placeholder is NOT touched by this lane.
+# Pure functions; the harness in items/sync exercises them directly.
+
+_MAKE_CANONICAL = {"Bmw": "BMW"}
+
+# (make, model) -> canonical model. Every entry is an explicit pair
+# verified against live rows + the row's own trim evidence (see
+# REPORT-sync.md). BMW numeric singles are the Series cars: every
+# sampled live row's trim begins "Series-".
+_MODEL_CANONICAL = {
+    ("BMW", "2"): "2 Series",
+    ("BMW", "3"): "3 Series",
+    ("BMW", "4"): "4 Series",
+    ("BMW", "5"): "5 Series",
+    ("BMW", "6"): "6 Series",
+    ("BMW", "7"): "7 Series",
+    ("BMW", "8"): "8 Series",
+    ("BMW", "Ix3"): "iX3",
+    ("BMW", "Ix5"): "iX5",
+    ("Toyota", "Bz"): "bZ",
+    ("Lexus", "Rz"): "RZ",
+    ("Ford", "F-250"): "Super Duty F-250",
+    ("Ford", "F-350"): "Super Duty F-350",
+    ("Ford", "F-350SD"): "Super Duty F-350",
+}
+
+# (make, model) -> model provable only when the record's trim carries
+# the named token; otherwise flag-only.
+_MODEL_TRIM_EVIDENCE = {
+    ("Toyota", "Gr"): ("Corolla", "GR Corolla"),
+    ("Toyota", "C"): ("HR-", "C-HR"),
+    ("Toyota", "Toyota"): ("Crown-Signia", "Crown Signia"),
+}
+
+# Explicit pairs known junky but NOT provable from the record: flag
+# only, never rewritten.
+_MODEL_FLAG_ONLY = {
+    ("Toyota", "Grmn"),
+    ("Mercedes-Benz", "AMG"),
+    ("Other", "Vehicle"),
+}
+
+_INTERIOR_PLACEHOLDERS = {"Sport", "Pro-4X", "G"}
+_BRACKET_TAG_RE = re.compile(r"\s*\[[A-Za-z0-9_\- ]*_[A-Za-z0-9_\- ]*\]")
+
+
+def _clean_color_text(value):
+    """' W And ' -> ' With '; strip [Machine_Tag] segments. None-safe."""
+    if not value or not isinstance(value, str):
+        return value
+    out = _BRACKET_TAG_RE.sub("", value)
+    out = re.sub(r"\s+W\s+And\s+", " With ", out)
+    return re.sub(r"\s{2,}", " ", out).strip() or None
+
+
+def stock_number_is_vin(stock_number, vin):
+    """True when stock_number is the VIN-derived fallback: the full
+    VIN or its last 8 characters (the extractors' no-stock fallback)."""
+    if not stock_number or not vin:
+        return False
+    s = str(stock_number).strip().upper()
+    v = str(vin).strip().upper()
+    return s == v or (len(v) == 17 and s == v[-8:])
+
+
+def normalize_sync_record(rec):
+    """Apply the sync cleanup lane to one record in place.
+    Returns a list of flag strings (flag-only findings, VIN-as-stock).
+    Never touches mileage, price, photos, or stock_number."""
+    flags = []
+    if not isinstance(rec, dict):
+        return flags
+    make = rec.get("make")
+    if isinstance(make, str) and make in _MAKE_CANONICAL:
+        rec["make"] = _MAKE_CANONICAL[make]
+        make = rec["make"]
+    model = rec.get("model")
+    if isinstance(model, str) and model:
+        trim = rec.get("trim") or ""
+        if make == "Harley" and model == "Davidson":
+            rec["make"] = "Harley-Davidson"
+            rec["model"] = ""  # model column is NOT NULL; '' = no model token proven
+            flags.append("harley_split_merged")
+        elif (make, model) in _MODEL_CANONICAL:
+            rec["model"] = _MODEL_CANONICAL[(make, model)]
+        elif (make, model) in _MODEL_TRIM_EVIDENCE:
+            token, target = _MODEL_TRIM_EVIDENCE[(make, model)]
+            if token in trim:
+                rec["model"] = target
+            else:
+                flags.append(f"model_unproven:{make}/{model}")
+        elif (make, model) in _MODEL_FLAG_ONLY:
+            flags.append(f"model_unproven:{make}/{model}")
+        # ("Toyota","Toyota") with a Crown trim that is not Signia:
+        if (make, model) == ("Toyota", "Toyota") and "Crown-" in trim and "Crown-Signia" not in trim:
+            rec["model"] = "Crown"
+            flags = [f for f in flags if f != "model_unproven:Toyota/Toyota"]
+    for key in ("color", "interior_color"):
+        if key in rec:
+            rec[key] = _clean_color_text(rec.get(key))
+    ic = rec.get("interior_color")
+    if isinstance(ic, str) and ic.strip() in _INTERIOR_PLACEHOLDERS:
+        rec["interior_color"] = None
+        flags.append("interior_placeholder_blanked")
+    if stock_number_is_vin(rec.get("stock_number"), rec.get("vin")):
+        flags.append("stock_is_vin")
+    return flags
+
+
+def _record_matches_stored(rec, stored):
+    """True only when every key the record carries already equals the
+    stored row (diff-before-write). Any doubt (missing stored row,
+    type mismatch that does not coerce cleanly) returns False, so the
+    record is written exactly as before this lane existed."""
+    if stored is None:
+        return False
+    for k, v in rec.items():
+        if k.startswith("_"):
+            continue
+        sv = stored.get(k)
+        if v == sv:
+            continue
+        # PostgREST returns numbers as int/float and jsonb as Python
+        # objects; a str() pass covers int-vs-float spelling only.
+        if isinstance(v, (int, float)) and isinstance(sv, (int, float)) and v == sv:
+            continue
+        return False
+    return True
+
+# ========================== SYNC CLEANUP LANE END ============================
+
 def push_batch_to_supabase(records: List[dict]) -> int:
     if not records:
         return 0
     unique_by_vin = {r["vin"]: r for r in records if r.get("vin")}
+    # SYNC CLEANUP LANE: normalize every record once, here, before any
+    # preservation/diff logic reads it. Flags are counted + logged;
+    # flag-only findings never mutate the record.
+    _cleanup_flags = {}
+    for _r in unique_by_vin.values():
+        for _f in normalize_sync_record(_r):
+            _cleanup_flags[_f] = _cleanup_flags.get(_f, 0) + 1
+    if _cleanup_flags:
+        print(f"[*] Sync cleanup: {_cleanup_flags}")
 
     # Preserve a numeric price already stored when this scrape found none.
     # This protects a price the user typed in manually for a Call for
@@ -872,12 +1035,55 @@ def push_batch_to_supabase(records: List[dict]) -> int:
     except Exception as e:
         print(f"[!] Custom-photo retirement warning (non-fatal): {e}")
 
+    # DIFF-BEFORE-WRITE (candidate, see REPORT-sync.md): the stored
+    # rows for this batch are already the ground truth the tally
+    # compares against; a record identical to its stored row on every
+    # key it carries is skipped instead of upserted. Fail-open: any
+    # read failure writes the whole batch exactly as before. Return
+    # value keeps the tally contract: upserted + verified-unchanged
+    # == records confirmed present, so _prod_tally_register_push sees
+    # the same "every unique VIN accounted for" signal as before.
+    to_write = list(unique_by_vin.values())
+    verified_unchanged = 0
+    try:
+        by_user = {}
+        for r in to_write:
+            if r.get("user_id"):
+                by_user.setdefault(r["user_id"], []).append(r["vin"])
+        stored_by_key = {}
+        for uid, vins in by_user.items():
+            for i in range(0, len(vins), 200):
+                chunk = vins[i:i + 200]
+                res = (
+                    db.table("scraped_inventory")
+                    .select("*")
+                    .eq("user_id", uid)
+                    .in_("vin", chunk)
+                    .execute()
+                )
+                for row in res.data or []:
+                    stored_by_key[(uid, row.get("vin"))] = row
+        kept = []
+        for r in to_write:
+            if _record_matches_stored(r, stored_by_key.get((r.get("user_id"), r.get("vin")))):
+                verified_unchanged += 1
+            else:
+                kept.append(r)
+        to_write = kept
+        if verified_unchanged:
+            print(f"[*] Diff-before-write: skipped {verified_unchanged} unchanged record(s)")
+    except Exception as e:
+        print(f"[!] Diff-before-write warning (non-fatal, writing all): {e}")
+        to_write = list(unique_by_vin.values())
+        verified_unchanged = 0
+    if not to_write:
+        return verified_unchanged
     try:
         res = db.table("scraped_inventory").upsert(
-            list(unique_by_vin.values()),
+            to_write,
             on_conflict="vin, user_id"
         ).execute()
-        return len(res.data) if res.data else 0
+        return (len(res.data) if res.data else 0) + verified_unchanged
     except Exception as e:
         print(f"[!] Batch upsert error: {e}")
         return 0
