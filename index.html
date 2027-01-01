@@ -1927,10 +1927,6 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       </div>
     </div>
 
-    <p id="prospectsSyncStatusRow" class="flex items-center gap-2 text-xs text-slate-500 -mt-2">
-      <span id="prospectsSyncStatusDot" class="w-2 h-2 rounded-full shrink-0 bg-slate-300"></span>
-      <span id="prospectsSyncStatus">Checking helper status…</span>
-    </p>
 
     <div id="prospectsStorageNotice" class="hidden p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
       📱 <strong>Saved on this device for now.</strong> Your prospects are stored in this browser until the prospects table is enabled in Supabase (applying <span class="font-mono">supabase/migrations_draft/ai_closer_migration_APPLIED_2026-10-25.sql</span>). Nothing is lost; they just won't sync to your other devices yet.
@@ -2012,7 +2008,6 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
 
     <div id="prospectsTodayStrip" class="hidden"></div>
 
-    <div id="prospectsNudgeStrip" class="hidden"></div>
 
     <div id="prospectsList" class="space-y-4">
       <p class="text-sm text-slate-400">Loading your prospects…</p>
@@ -2060,25 +2055,6 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       🌙 <strong>Luca only drafts — you always send.</strong> Your profile below is what he works from: your name, your schedule, your lot, your credit-app link, your rules. He drafts from your live inventory and never invents a price, a payment, or a promise.
     </div>
 
-    <div id="lucaAutoReplySection" class="hidden space-y-6">
-    <div>
-      <h2 class="text-base font-black text-slate-900">Luca auto-replies</h2>
-      <p class="text-[11px] text-slate-500 mt-0.5">The only message Luca ever sends himself: one fixed availability reply, below. It has its own switch, off by default, and the switch stops it instantly. Everything else stays draft-only — Luca drafts, you send. This section only appears on the pilot account while chat capture is on.</p>
-    </div>
-
-    <div class="glass-card rounded-2xl border border-slate-200 bg-white shadow-sm p-6">
-      <div class="flex items-center justify-between">
-        <div>
-          <strong class="text-slate-900 block">Luca auto-reply — availability only</strong>
-          <span class="text-[11px] text-slate-500">When ON, Luca himself answers a buyer's very first "Is this available?" message — and only that message — with one fixed reply, after checking the car is really still in your inventory. Everything else stays draft-only: any extra question, a second message, or a car he can't verify means no auto-reply. Needs helper 2.1.220 or newer. Off by default; turning this off stops it instantly.</span>
-        </div>
-        <label class="relative inline-flex items-center cursor-pointer">
-          <input type="checkbox" id="lucaAutoReplyToggle" class="sr-only peer" onchange="lucaAutoReplyToggleChanged(this)">
-          <div class="w-8 h-4 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-blue-600"></div>
-        </label>
-      </div>
-    </div>
-    </div>
 
     <div id="closerStorageNotice" class="hidden p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-800 leading-relaxed">
       📱 <strong>Saved on this device for now.</strong> Luca's profile is stored in this browser until the closer table is enabled in Supabase. Nothing is lost; it just won't sync to your other devices yet.
@@ -2325,7 +2301,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.220 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.221 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -6450,52 +6426,6 @@ let dualMonitorEnabled = false;
 // as report-only Ask Luna cards (marketplace_mismatch). It
 // never changes a listing, a price, or a record on its own.
 let marketplaceSweepEnabled = false;
-// Luca capture master switch (Matthew, 2026-12-06):
-// user_settings.luca_capture_enabled. DEFAULT OFF — the
-// deliberate opposite of auto_sync_enabled: an absent
-// column, an absent row, or a NULL all read as OFF; only an
-// explicit saved true turns capture on.
-// [CAPTURE-REVIVE-213] Revived 2026-12-31 as a single-account
-// pilot (Matthew's direction, the same night as the Item 4
-// retirement): the stored flag is read again, but the app
-// treats capture as live ONLY when lucaCaptureLive() also
-// holds — the signed-in account is the pilot owner's AND the
-// connected helper reports at least the revive build. For
-// every other account the app behaves exactly as the
-// retirement left it: no sync pokes, no scheduler, no
-// auto-replies section, no reply box. There is still NO UI
-// switch for the master flag; it is flipped server-side for
-// the pilot account only. The paste-in flow stays the intake
-// for everyone else.
-// [CAPTURE-REVIVE-213] lucaCaptureEnabled is the EFFECTIVE
-// value, derived — never the raw stored flag. The raw flag is
-// held in lucaCaptureStoredFlag213; lucaCaptureRefresh213()
-// recomputes the effective value as: stored flag on AND the
-// signed-in account is the pilot owner's AND the connected
-// helper reports at least the revive build. Every consumer
-// (the scheduler, the poke, the status line, the section and
-// the reply box) reads the one boolean, exactly as before the
-// retirement — so no code path can act on the stored flag
-// alone, and for every non-pilot account the app behaves
-// exactly as the retirement left it. The worker enforces the
-// same gate independently (lucaCaptureEnabled392 there).
-let lucaCaptureEnabled = false;
-let lucaCaptureStoredFlag213 = false;
-const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
-const CAPTURE_REVIVE_MIN_HELPER = "2.1.220";
-function lucaCaptureRefresh213() {
-  const v = (typeof helperPongVersion === "string" && helperPongVersion) ? helperPongVersion : null;
-  lucaCaptureEnabled = !!(lucaCaptureStoredFlag213
-    && currentUser && currentUser.id === CAPTURE_REVIVE_OWNER_ID
-    && v && extVersionAtLeast(v, CAPTURE_REVIVE_MIN_HELPER));
-  renderLucaCaptureGate();
-  return lucaCaptureEnabled;
-}
-function lucaCaptureLive() { return lucaCaptureEnabled; }
-function renderLucaCaptureGate() {
-  const sec = document.getElementById("lucaAutoReplySection");
-  if (sec) sec.classList.toggle("hidden", !lucaCaptureEnabled);
-}
 // Preferred sync time (Matthew, 2026-11-25): user_settings
 // .preferred_sync_hour (0-23 in the user's own timezone; NULL = off)
 // + .preferred_sync_timezone (the IANA name captured from this
@@ -7769,14 +7699,10 @@ let currentBilling = {
 // loadUserStoreSettings), plus whether the helper answered THIS
 // tab during this session (helperPongAt — persistHelperVersion
 // is the funnel every bridge PONG passes through, so a call
-// there is a live sighting). prospectsLastBuyerAt is the newest
-// inbound buyer message the helper has landed in Prospects
-// (closer_messages.created_at via prospectChats.lastInboundAt),
-// recomputed by loadProspects(); null = nothing synced yet.
+// there is a live sighting).
 let currentHelperInfo = { version: null, seenAt: null, leaseExpiresAt: null };
 let helperPongAt = 0;
 let helperPongVersion = null;
-let prospectsLastBuyerAt = null;
 
 // DEALERSHIP ACCOUNTS (Phases 1-2, 2026-10-26; see TIERS.md
 // "Dealership accounts"): this account's dealership membership,
@@ -14172,14 +14098,6 @@ updateLastSyncDisplay();
         const chkSweep = document.getElementById("chkMarketplaceSweep");
         if (chkSweep) chkSweep.checked = marketplaceSweepEnabled;
       }
-      // Luca capture: absent column / NULL leaves the default
-      // (OFF — see the declaration; the opposite default from
-      // auto-sync). An explicit true revives capture for the
-      // pilot account, subject to lucaCaptureLive().
-      if (data.luca_capture_enabled !== undefined && data.luca_capture_enabled !== null) {
-        lucaCaptureStoredFlag213 = !!data.luca_capture_enabled;
-      }
-      lucaCaptureRefresh213();
       // Preferred sync time: an absent column or value leaves it off.
       if (data.preferred_sync_hour !== undefined) {
         let ph = data.preferred_sync_hour === null ? null : Number(data.preferred_sync_hour);
@@ -22122,7 +22040,7 @@ let extPongListener = null;
 // self-reported version against it and calls out an out-of-date helper
 // instead of a bare "ready" (Matthew, 2026-10-25 — a v2.1.11 install
 // happily reported "ready" before the helper could report a version).
-const EXPECTED_EXT_VERSION = "2.1.220";
+const EXPECTED_EXT_VERSION = "2.1.221";
 // Stored helper version (2026-10-28): the PONG in checkExtensionStatus
 // and the sign-in probe below carry the helper's self-reported version.
 // Persist it on user_settings (helper_version / helper_seen_at) so Ask
@@ -22130,7 +22048,7 @@ const EXPECTED_EXT_VERSION = "2.1.220";
 // but write ONLY when the stored value differs, never on every ping.
 let helperVersionPersisted = null;
 async function persistHelperVersion(version) {
-  if (version) { helperPongAt = Date.now(); helperPongVersion = String(version); try { lucaCaptureRefresh213(); } catch (e) { /* the gate also recomputes on settings load */ } }
+  if (version) { helperPongAt = Date.now(); helperPongVersion = String(version); }
   if (!currentUser || !version || typeof supabaseClient === "undefined") return;
   const v = String(version);
   if (helperVersionPersisted === v) return;
@@ -23077,152 +22995,18 @@ function prospectStageOptions(current) {
   return list;
 }
 // [pipeline-pure:start]
-// FOLLOW-UP NUDGES (Pipeline build, 2026-10-28): a prospect is
-// "follow-up due" when the buyer's latest captured message is older
-// than PROSPECT_FOLLOWUP_HOURS and the conversation is still open
-// (not Sold / Lost). Pure + injectable clock so the harness can pin
-// the rule. Luca drafts the follow-up — he never sends it.
-const PROSPECT_FOLLOWUP_HOURS = 48;
-function prospectFollowUpDue(p, chat, nowMs) {
-  if (!p || !chat || !chat.lastInboundAt) return false;
-  const stage = p.stage || "new";
-  if (stage === "sold" || stage === "not_now") return false;
-  const last = Date.parse(chat.lastInboundAt);
-  if (!isFinite(last)) return false;
-  return (nowMs - last) >= PROSPECT_FOLLOWUP_HOURS * 3600 * 1000;
-}
 function prospectLastActivity(p, chat) {
   if (chat && chat.lastInboundAt) return chat.lastInboundAt;
   return (p && (p.updated_at || p.created_at)) || null;
 }
 // [pipeline-pure:end]
-// [luca-nudge-pure:start]
-/* LUCA PHASE 2 — FOLLOW-UP NUDGES (rebuild only, spec
-   2026-11-17 Track A): rules-based, no AI guessing. Quiet = no
-   real message (buyer or rep; Luca's own draft rows never count)
-   since last touch. Stage rules:
-   - New: the buyer's message is still unanswered after 4 of the
-     rep's WORKING hours (schedule-aware; wall clock when the
-     profile carries no schedule).
-   - Talking: quiet 48h.
-   - Visit set: quiet 24h. The prospect row stores no appointment
-     date, so a full quiet day in Visit set is the "the visit day
-     has come and gone with no outcome" signal.
-   - Came in: quiet 72h.
-   - Sold / Lost: never nudged.
-   A prospect whose nudge_snooze_until is still ahead is skipped.
-   Pure + injectable clock and schedule so the harness can pin
-   the rules. */
-const LUCA_NUDGE_NEW_WORK_MIN = 240;
-const LUCA_NUDGE_TALKING_MS = 48 * 3600 * 1000;
-const LUCA_NUDGE_VISIT_MS = 24 * 3600 * 1000;
-const LUCA_NUDGE_CAMEIN_MS = 72 * 3600 * 1000;
-const LUCA_NUDGE_SNOOZE_MS = 72 * 3600 * 1000;
+// Day keys indexed by Date.getDay() (sun..sat) — used by the
+// quick-chip store-hours draft.
 const LUCA_NUDGE_DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-function lucaNudgeLastTouch(msgs) {
-  let best = null;
-  (msgs || []).forEach(m => {
-    if (!m || m.origin === "ai") return;
-    const t = Date.parse(m.created_at || "");
-    if (!isFinite(t)) return;
-    if (!best || t > best.at) best = { at: t, direction: m.direction || "in" };
-  });
-  return best;
-}
-function lucaNudgeWorkMinutes(fromMs, toMs, sched) {
-  // Minutes inside the rep's working windows between two
-  // instants, in 15-minute steps. sched is clEffectiveSchedule's
-  // shape: {dayKey: {on, start: "HH:MM", end: "HH:MM"}} local.
-  // No schedule -> wall-clock minutes (the spec's fallback).
-  if (!(toMs > fromMs)) return 0;
-  if (!sched) return Math.round((toMs - fromMs) / 60000);
-  const STEP = 15 * 60000;
-  let mins = 0;
-  for (let t = fromMs; t < toMs; t += STEP) {
-    const d = new Date(t);
-    const day = sched[LUCA_NUDGE_DAYS[d.getDay()]];
-    if (!day || !day.on) continue;
-    const hm = d.getHours() * 60 + d.getMinutes();
-    const sp = String(day.start || "09:00").split(":").map(Number);
-    const ep = String(day.end || "19:00").split(":").map(Number);
-    if (hm >= sp[0] * 60 + (sp[1] || 0) && hm < ep[0] * 60 + (ep[1] || 0)) mins += 15;
-  }
-  return mins;
-}
-function lucaComputeNudges(prospectList, msgsById, nowMs, sched) {
-  const out = [];
-  (prospectList || []).forEach(p => {
-    if (!p) return;
-    const stage = p.stage || "new";
-    if (stage === "sold" || stage === "not_now") return;
-    const snooze = Date.parse(p.nudge_snooze_until || "");
-    if (isFinite(snooze) && snooze > nowMs) return;
-    const touch = lucaNudgeLastTouch((msgsById || {})[p.id]);
-    if (!touch) return;
-    const quietMs = nowMs - touch.at;
-    const quietHrs = Math.floor(quietMs / 3600000);
-    if (stage === "new") {
-      if (touch.direction !== "in") return;
-      const workMin = lucaNudgeWorkMinutes(touch.at, nowMs, sched);
-      if (workMin >= LUCA_NUDGE_NEW_WORK_MIN) {
-        out.push({ id: p.id, rule: "new_unanswered", lastTouchAt: touch.at,
-          why: "Unanswered opener — waiting " + (Math.round(workMin / 6) / 10) + " working hours" });
-      }
-    } else if (stage === "talking") {
-      if (quietMs >= LUCA_NUDGE_TALKING_MS) {
-        out.push({ id: p.id, rule: "talking_quiet", lastTouchAt: touch.at,
-          why: "gone quiet — no messages for " + quietHrs + " hours" });
-      }
-    } else if (stage === "visit_set") {
-      if (quietMs >= LUCA_NUDGE_VISIT_MS) {
-        out.push({ id: p.id, rule: "visit_passed", lastTouchAt: touch.at,
-          why: "visit day has passed with no update — quiet for " + quietHrs + " hours" });
-      }
-    } else if (stage === "came_in") {
-      if (quietMs >= LUCA_NUDGE_CAMEIN_MS) {
-        out.push({ id: p.id, rule: "camein_quiet", lastTouchAt: touch.at,
-          why: "came in, then quiet — no messages for " + quietHrs + " hours" });
-      }
-    }
-  });
-  return out;
-}
-// [luca-nudge-pure:end]
 
-// [autopull-pure:start]
-/* LIGHT CRM — PROSPECTS AUTO-PULL (rebuild only, 2026-11-12,
-   Matthew's ask: "a light version on rebuild only"). Deterministic
-   extraction from a prospect's captured closer_messages — NO AI
-   calls, no auto-writes. The engine below is pure: it reads buyer
-   messages and returns structured intel WITH the evidence quote for
-   every item, so a rep can trust-but-verify before tapping Apply.
-   Rules are deliberately conservative: when in doubt, no find.
-   - Contact (email / phone) comes ONLY from buyer messages
-     (direction "in" / origin "buyer"). Rep and AI rows are never a
-     source, so the dealership's own numbers in a rep message can
-     never be harvested as the buyer's.
-   - Location comes ONLY from an explicit buyer statement
-     ("I'm in Huntington, WV" / "I live in Ashland KY") — never
-     guessed from an area code.
-   - Signals are keyword+context rules with negation guards
-     documented per rule. Stage suggestions derive ONLY from the
-     appointment / not-interested signals and are never auto-applied. */
-const PROSPECT_STATE_NAMES = {
-  "alabama": "AL", "alaska": "AK", "arizona": "AZ", "arkansas": "AR",
-  "california": "CA", "colorado": "CO", "connecticut": "CT", "delaware": "DE",
-  "district of columbia": "DC", "florida": "FL", "georgia": "GA", "hawaii": "HI",
-  "idaho": "ID", "illinois": "IL", "indiana": "IN", "iowa": "IA",
-  "kansas": "KS", "kentucky": "KY", "louisiana": "LA", "maine": "ME",
-  "maryland": "MD", "massachusetts": "MA", "michigan": "MI", "minnesota": "MN",
-  "mississippi": "MS", "missouri": "MO", "montana": "MT", "nebraska": "NE",
-  "nevada": "NV", "new hampshire": "NH", "new jersey": "NJ", "new mexico": "NM",
-  "new york": "NY", "north carolina": "NC", "north dakota": "ND", "ohio": "OH",
-  "oklahoma": "OK", "oregon": "OR", "pennsylvania": "PA", "rhode island": "RI",
-  "south carolina": "SC", "south dakota": "SD", "tennessee": "TN", "texas": "TX",
-  "utah": "UT", "vermont": "VT", "virginia": "VA", "washington": "WA",
-  "west virginia": "WV", "wisconsin": "WI", "wyoming": "WY"
-};
-const PROSPECT_STATE_ABBRS = new Set(Object.values(PROSPECT_STATE_NAMES).concat(["DC"]));
+// Kept from the retired prospect-intel block: the card-notes guard
+// (prospectCardNotesHtml) uses these predicates so stored buyer-
+// message text never renders as the rep's own notes.
 // Captured-thread furniture (Facebook page chrome stored as message
 // rows by early capture) and pure timestamp/divider rows can never
 // yield intel.
@@ -23252,322 +23036,8 @@ function prospectIntelIsBuyer(m) {
 function prospectIntelIsReal(m) {
   return !!m && m.origin !== "ai" && !prospectIntelIsJunk(m.body);
 }
-function prospectIntelQuote(body) {
-  const s = String(body || "").trim().replace(/\s+/g, " ");
-  return s.length > 220 ? s.slice(0, 217) + "…" : s;
-}
-function prospectIntelState(token) {
-  const t = String(token || "").trim().replace(/\.$/, "");
-  if (/^[A-Za-z]{2}$/.test(t)) {
-    const up = t.toUpperCase();
-    return PROSPECT_STATE_ABBRS.has(up) ? up : null;
-  }
-  return PROSPECT_STATE_NAMES[t.toLowerCase().replace(/\s+/g, " ")] || null;
-}
-// US phone candidates in ONE message body. Requires a full 10-digit
-// number (separators, parens, +1, or a bare 10-digit run) — so a
-// price ($23,220), a year, a mileage or a ZIP can never match, and a
-// 17-char VIN token is scrubbed before scanning. Normalized to
-// "(304) 555-1234" everywhere.
-function prospectIntelPhones(text) {
-  const cleaned = String(text || "").replace(/\b[A-HJ-NPR-Z0-9]{17}\b/gi, " ");
-  const out = [];
-  const re = /(^|[^\d])((?:\+?1[\s.\-]?)?(?:\(\d{3}\)|\d{3})[\s.\-]?\d{3}[\s.\-]?\d{4})(?!\d)/g;
-  let m;
-  while ((m = re.exec(cleaned))) {
-    const digits = m[2].replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
-    if (digits.length !== 10) continue;
-    if (digits[0] === "0" || digits[0] === "1") continue;
-    const fmt = "(" + digits.slice(0, 3) + ") " + digits.slice(3, 6) + "-" + digits.slice(6);
-    if (!out.includes(fmt)) out.push(fmt);
-  }
-  return out;
-}
-function prospectIntelEmails(text) {
-  const out = [];
-  const re = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-  let m;
-  const s = String(text || "");
-  while ((m = re.exec(s))) {
-    const v = m[0].toLowerCase();
-    if (!out.includes(v)) out.push(v);
-  }
-  return out;
-}
-const PROSPECT_CITY_STOP = new Set(["the", "a", "an", "your", "town", "area", "market", "facebook", "today", "tomorrow", "tonight", "here", "there"]);
-// Explicit buyer location statement, or null. Two shapes: the
-// comma form ("from Barboursville, WV" / "I live in Huntington,
-// West Virginia") and the bare-abbrev form ("I'm in Huntington WV" —
-// the state token must be uppercase in the raw text there, so
-// ordinary sentence words can't pose as a state). The state token
-// is matched against the KNOWN state list (longest first, built
-// from the map above) instead of a lazy word pattern — a lazy
-// pattern stops at "West" and never resolves "West Virginia".
-const PROSPECT_STATE_TOKEN = "(?:"
-  + Object.keys(PROSPECT_STATE_NAMES).map(n => n.replace(/ /g, "\\s+"))
-      .concat(Object.values(PROSPECT_STATE_NAMES))
-      .sort((a, b) => b.length - a.length).join("|") + ")";
-const PROSPECT_STATE_ABBR_TOKEN = "(?:" + Object.values(PROSPECT_STATE_NAMES).sort().join("|") + ")";
-const PROSPECT_LOC_PREFIX = "(?:i'?m in|i am in|i live in|we live in|we'?re in|living in|i'?m from|from|out of)";
-const PROSPECT_LOC_CITY = "([A-Za-z][A-Za-z'\\-]*(?:\\s+[A-Za-z][A-Za-z'\\-]*){0,2})";
-const PROSPECT_LOC_COMMA_RE = new RegExp("\\b" + PROSPECT_LOC_PREFIX + "\\s+" + PROSPECT_LOC_CITY + "\\s*,\\s*(" + PROSPECT_STATE_TOKEN + ")\\b", "i");
-const PROSPECT_LOC_BARE_RE = new RegExp("\\b" + PROSPECT_LOC_PREFIX + "\\s+" + PROSPECT_LOC_CITY + "\\s+(" + PROSPECT_STATE_ABBR_TOKEN + ")(?=[\\s.,!?]|$)", "i");
-function prospectIntelLocation(text) {
-  const s = String(text || "");
-  const cityOk = raw => {
-    const words = raw.trim().split(/\s+/);
-    if (!words.length || words.length > 3) return null;
-    if (words.some(w => PROSPECT_CITY_STOP.has(w.toLowerCase()))) return null;
-    if (!words.every(w => /^[A-Za-z][A-Za-z'\-.]*$/.test(w))) return null;
-    return words.map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
-  };
-  let m = s.match(PROSPECT_LOC_COMMA_RE);
-  if (m) {
-    // A 2-letter state token counts only in uppercase in the raw
-    // text — ", in the morning" must not resolve to Indiana.
-    const abbrevOk = !/^[A-Za-z]{2}$/.test(m[2]) || m[2] === m[2].toUpperCase();
-    const city = cityOk(m[1]);
-    const st = abbrevOk ? prospectIntelState(m[2]) : null;
-    if (city && st) return { city, state: st };
-  }
-  m = s.match(PROSPECT_LOC_BARE_RE);
-  if (m && m[2] === m[2].toUpperCase()) {
-    const city = cityOk(m[1]);
-    const st = prospectIntelState(m[2]);
-    if (city && st) return { city, state: st };
-  }
-  return null;
-}
-// Signal rules (buyer messages only). Negation handling, decided:
-// a signal is suppressed when its own negation pattern matches the
-// SAME message — trade: "no trade" / "don't have a trade" /
-// "trade-in: no"; financing: an explicit cash/no-financing statement
-// in the same message ("paying cash", "no financing needed").
-const PROSPECT_INTEL_SIGNALS = [
-  { type: "trade", label: "Trade-in mentioned",
-    test: t => /\b(trade[\s\-]?in|trading in|have a trade|my trade)\b/i.test(t)
-      && !/\b(no|not|never|don'?t|doesn'?t)\b[^.!?]{0,30}\btrade/i.test(t)
-      && !/\btrade[\s\-]?in\b[^.!?]{0,12}\b(no|none)\b/i.test(t) },
-  { type: "financing", label: "Financing / pre-approval mentioned",
-    test: t => /\b(financ\w*|pre[\s\-]?approv\w*|auto loan|car loan|get a loan|monthly payments?)\b/i.test(t)
-      && !/\b(paying cash|pay cash|cash buyer|no financing|not financing|don'?t need financing|without financing)\b/i.test(t) },
-  { type: "appointment", label: "Visit / appointment intent",
-    test: t => /\b(come (in|by|over|look)|stop by|swing by|drop by|test drive|see it in person|be there|head over|visit)\b/i.test(t)
-      && (/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight|this (morning|afternoon|evening|weekend)|after work)\b/i.test(t)
-        || /\b\d{1,2}(:\d{2})?\s?(am|pm)\b/i.test(t)
-        || /\b\d{1,2}\s?o'?clock\b/i.test(t)) },
-  { type: "price_question", label: "Price question",
-    test: t => /\b(what'?s the price|what is the price|your best price|best price|lowest price|asking price|how much is|how much for|out[\s\-]the[\s\-]door|\botd\b|come down on (the )?price)\b/i.test(t) },
-  { type: "price_offer", label: "Offer made",
-    test: t => /\b(offer|offering|give you|pay you|i'?ll do|can do|would do)\b[^.!?]{0,30}\$\s?\d[\d,]*/i.test(t)
-      || /\$\s?\d[\d,]*\s*(cash|out the door|otd|offer)\b/i.test(t) },
-  { type: "not_interested", label: "Bought elsewhere / not interested",
-    test: t => /\b(bought (a |one |it )?(elsewhere|already|from another)|already bought|already purchased|found (a |one )?(elsewhere|already)|got (a |one )?(elsewhere|already)|not interested|no longer interested|no longer looking|stop (messaging|texting|contacting) me)\b/i.test(t) }
-];
-// Pure extraction over one prospect's closer_messages (any order —
-// rows are sorted by created_at when every row carries a parseable
-// one). Returns { emails, phones, location, signals, lastTouch,
-// stageSuggestion }; every find carries its evidence quote + date.
-function extractProspectIntel(messages) {
-  const rows = (Array.isArray(messages) ? messages : []).filter(prospectIntelIsReal);
-  if (rows.every(m => m.created_at && isFinite(Date.parse(m.created_at)))) {
-    rows.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
-  }
-  const intel = { emails: [], phones: [], location: null, signals: [], lastTouch: null, stageSuggestion: null };
-  if (!rows.length) return intel;
-  const buyerRows = rows.filter(prospectIntelIsBuyer);
-  const seenEmail = new Set(), seenPhone = new Set();
-  const sigByType = {};
-  buyerRows.forEach(m => {
-    const body = String(m.body || "");
-    const quote = prospectIntelQuote(body);
-    prospectIntelEmails(body).forEach(v => {
-      if (!seenEmail.has(v)) { seenEmail.add(v); intel.emails.push({ value: v, quote, at: m.created_at || null }); }
-    });
-    prospectIntelPhones(body).forEach(v => {
-      if (!seenPhone.has(v)) { seenPhone.add(v); intel.phones.push({ value: v, quote, at: m.created_at || null }); }
-    });
-    if (!intel.location) {
-      const loc = prospectIntelLocation(body);
-      if (loc) intel.location = { city: loc.city, state: loc.state, quote, at: m.created_at || null };
-    }
-    PROSPECT_INTEL_SIGNALS.forEach(def => {
-      if (def.test(body)) sigByType[def.type] = { type: def.type, label: def.label, quote, at: m.created_at || null };
-    });
-  });
-  // One entry per signal type — the LATEST firing message is the
-  // evidence (sigByType overwrote in chronological order).
-  PROSPECT_INTEL_SIGNALS.forEach(def => { if (sigByType[def.type]) intel.signals.push(sigByType[def.type]); });
-  const last = rows[rows.length - 1];
-  const lastWho = prospectIntelIsBuyer(last) ? "buyer" : "rep";
-  intel.lastTouch = { who: lastWho, at: last.created_at || null, waiting: lastWho === "buyer" ? "waiting_on_you" : "waiting_on_buyer" };
-  // Stage suggestion derives ONLY from appointment / not-interested;
-  // when both fired, the more recent one wins.
-  const cands = [];
-  if (sigByType.appointment) cands.push({ stage: "visit_set", at: sigByType.appointment.at, quote: sigByType.appointment.quote });
-  if (sigByType.not_interested) cands.push({ stage: "not_now", at: sigByType.not_interested.at, quote: sigByType.not_interested.quote });
-  if (cands.length) {
-    cands.sort((a, b) => String(a.at || "") < String(b.at || "") ? -1 : 1);
-    const top = cands[cands.length - 1];
-    intel.stageSuggestion = { stage: top.stage, quote: top.quote, at: top.at };
-  }
-  return intel;
-}
-// [autopull-pure:end]
-
-/* AUTO-PULL UI (rebuild only, 2026-11-12): the "Pulled from
-   messages" card section. Extraction runs in memory over the
-   already-loaded prospectMessages — NOTHING is written on load.
-   A find that fills an EMPTY field, or conflicts with one, applies
-   only on the rep's tap, through the same persistProspect path the
-   manual edit uses; applied/dismissed items leave the pending list.
-   Phone finds apply the same way since 2026-11-12 (Matthew approved
-   the additive prospects.phone column — see the autopull spec
-   addendum). */
-const dismissedIntelKeys = new Set();
-function prospectIntelDate(iso) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return isFinite(d) ? d.toLocaleDateString([], { month: "short", day: "numeric" }) : "";
-}
-function prospectIntelFinds(p) {
-  const msgs = (prospectMessages[p.id] || []).filter(isRealChatMessage);
-  if (!msgs.length) return null;
-  const intel = extractProspectIntel(msgs);
-  const items = [];
-  intel.emails.forEach(e => {
-    if ((p.email || "").trim().toLowerCase() !== e.value) {
-      items.push({ kind: "email", key: "email:" + e.value, label: "Email", value: e.value, existing: p.email || "", quote: e.quote, at: e.at });
-    }
-  });
-  intel.phones.forEach(ph => {
-    if ((p.phone || "").trim() !== ph.value) {
-      items.push({ kind: "phone", key: "phone:" + ph.value, label: "Phone", value: ph.value, existing: p.phone || "", quote: ph.quote, at: ph.at });
-    }
-  });
-  if (intel.location) {
-    const L = intel.location;
-    const cityDiff = (p.city || "").trim().toLowerCase() !== L.city.toLowerCase();
-    const stateDiff = (p.state || "").trim().toUpperCase() !== L.state;
-    if (cityDiff || stateDiff) {
-      items.push({ kind: "location", key: "location:" + L.city + "|" + L.state, label: "Location", value: L.city + ", " + L.state, city: L.city, state: L.state, existing: [p.city, p.state].filter(Boolean).join(", "), quote: L.quote, at: L.at });
-    }
-  }
-  const pending = items.filter(it => !dismissedIntelKeys.has(String(p.id) + "|" + it.key));
-  const sug = intel.stageSuggestion;
-  const stageSug = sug && sug.stage !== (p.stage || "new") && !dismissedIntelKeys.has(String(p.id) + "|stage:" + sug.stage) ? sug : null;
-  return { intel, items: pending, stageSug };
-}
-function prospectIntelHtml(p) {
-  const f = prospectIntelFinds(p);
-  if (!f) return "";
-  const { intel, items, stageSug } = f;
-  if (!items.length && !intel.signals.length && !stageSug) return "";
-  const pid = escapeHtml(String(p.id));
-  const src = at => {
-    const d = prospectIntelDate(at);
-    return "from buyer's message" + (d ? ", " + escapeHtml(d) : "");
-  };
-  const parts = [];
-  parts.push(`<p class="text-[11px] font-black text-emerald-700 uppercase tracking-wider">🔎 Pulled from messages</p>`);
-  if (intel.lastTouch) {
-    const who = intel.lastTouch.who === "buyer" ? "Buyer" : "You";
-    const wait = intel.lastTouch.waiting === "waiting_on_you"
-      ? `<span class="font-semibold text-amber-700">waiting on you</span>`
-      : `<span class="font-semibold text-slate-500">waiting on buyer</span>`;
-    const d = prospectIntelDate(intel.lastTouch.at);
-    parts.push(`<p class="text-xs text-slate-500 mt-1">Last message: ${who}${d ? " · " + escapeHtml(d) : ""} — ${wait}</p>`);
-  }
-  items.forEach(it => {
-    const existing = it.existing ? ` <span class="text-slate-400">(card has “${escapeHtml(it.existing)}”)</span>` : "";
-    const when = src(it.at);
-    const right = `<div class="flex gap-1.5 shrink-0">
-          <button data-prospect-action="intel-apply" data-prospect-id="${pid}" data-intel-kind="${it.kind}" data-intel-value="${escapeHtml(it.value)}" data-intel-city="${escapeHtml(it.city || "")}" data-intel-state="${escapeHtml(it.state || "")}" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer">Apply</button>
-          <button data-prospect-action="intel-dismiss" data-prospect-id="${pid}" data-intel-key="${escapeHtml(it.key)}" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] font-bold cursor-pointer">Dismiss</button>
-        </div>`;
-    parts.push(`<div class="mt-2 flex items-start justify-between gap-2 flex-wrap">
-      <p class="text-xs text-slate-600 min-w-0"><span class="font-bold text-slate-900">${it.label}:</span> ${escapeHtml(it.value)}${existing}<br><span class="text-slate-400">${escapeHtml(when)}: “${escapeHtml(it.quote)}”</span></p>
-      ${right}
-    </div>`);
-  });
-  const applicable = items;
-  if (applicable.length >= 2) {
-    parts.push(`<button data-prospect-action="intel-apply-all" data-prospect-id="${pid}" class="mt-2 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer">Apply all</button>`);
-  }
-  intel.signals.forEach(sg => {
-    const d = prospectIntelDate(sg.at);
-    parts.push(`<p class="text-xs text-slate-600 mt-2">🏷 <span class="font-semibold text-slate-900">${escapeHtml(sg.label)}</span> — “${escapeHtml(sg.quote)}”${d ? ` <span class="text-slate-400">(${escapeHtml(d)})</span>` : ""}</p>`);
-  });
-  if (stageSug) {
-    const lbl = prospectStage(stageSug.stage).label;
-    parts.push(`<div class="mt-2 flex items-start justify-between gap-2 flex-wrap">
-      <p class="text-xs text-slate-600 min-w-0"><span class="font-bold text-slate-900">Suggested stage: ${escapeHtml(lbl)}</span><br><span class="text-slate-400">because the buyer said: “${escapeHtml(stageSug.quote)}”</span></p>
-      <div class="flex gap-1.5 shrink-0">
-        <button data-prospect-action="intel-stage" data-prospect-id="${pid}" data-intel-stage="${stageSug.stage}" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer">Set to ${escapeHtml(lbl)}</button>
-        <button data-prospect-action="intel-dismiss" data-prospect-id="${pid}" data-intel-key="stage:${stageSug.stage}" class="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-600 text-[11px] font-bold cursor-pointer">Dismiss</button>
-      </div>
-    </div>`);
-  }
-  return `<div class="mt-3 pt-3 border-t border-slate-100"><div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3">${parts.join("")}</div></div>`;
-}
-async function applyProspectIntel(id, el) {
-  const entry = prospects.find(x => String(x.id) === String(id));
-  if (!entry || !el) return;
-  const kind = el.getAttribute("data-intel-kind");
-  const payload = {};
-  if (kind === "email") {
-    payload.email = el.getAttribute("data-intel-value") || "";
-    entry.email = payload.email;
-    dismissedIntelKeys.add(String(id) + "|email:" + payload.email);
-  } else if (kind === "phone") {
-    payload.phone = el.getAttribute("data-intel-value") || "";
-    entry.phone = payload.phone;
-    dismissedIntelKeys.add(String(id) + "|phone:" + payload.phone);
-  } else if (kind === "location") {
-    payload.city = el.getAttribute("data-intel-city") || "";
-    payload.state = el.getAttribute("data-intel-state") || "";
-    entry.city = payload.city;
-    entry.state = payload.state;
-    dismissedIntelKeys.add(String(id) + "|location:" + payload.city + "|" + payload.state);
-  } else return;
-  try { await persistProspect(payload, id); }
-  catch (err) { console.warn("Intel apply failed:", err); alert("Could not save that: " + err.message); }
-  renderProspects();
-}
-async function applyAllProspectIntel(id) {
-  const entry = prospects.find(x => String(x.id) === String(id));
-  if (!entry) return;
-  const f = prospectIntelFinds(entry);
-  if (!f) return;
-  const payload = {};
-  f.items.forEach(it => {
-    if (it.kind === "email") { payload.email = it.value; entry.email = it.value; }
-    if (it.kind === "phone") { payload.phone = it.value; entry.phone = it.value; }
-    if (it.kind === "location") { payload.city = it.city; payload.state = it.state; entry.city = it.city; entry.state = it.state; }
-    dismissedIntelKeys.add(String(id) + "|" + it.key);
-  });
-  if (!Object.keys(payload).length) return;
-  try { await persistProspect(payload, id); }
-  catch (err) { console.warn("Intel apply-all failed:", err); alert("Could not save that: " + err.message); }
-  renderProspects();
-}
-async function applyProspectIntelStage(id, el) {
-  const stage = el && el.getAttribute("data-intel-stage");
-  if (!stage) return;
-  dismissedIntelKeys.add(String(id) + "|stage:" + stage);
-  await setProspectStage(id, stage);
-}
-function dismissProspectIntel(id, el) {
-  const key = el && el.getAttribute("data-intel-key");
-  if (!key) return;
-  dismissedIntelKeys.add(String(id) + "|" + key);
-  renderProspects();
-}
 let prospects = [];
-let prospectChats = {}; // prospect_id -> {count, latest, direction} from closer_messages
 let prospectMessages = {}; // prospect_id -> chronological captured messages (conversation view)
-let prospectOutbound = {}; // [CAPTURE-REVIVE-213] prospect_id -> latest outbound reply {status, body, created_at}
-const expandedThreadIds = new Set(); // prospect ids whose conversation panel is open
 // [PROSPECTS-COLLAPSE-356-JS-BEGIN]
 // PROSPECTS CARD COLLAPSE (Matthew, 2026-11-20): every card fully
 // expanded made the Prospects list endless, so the card header (name,
@@ -23603,11 +23073,6 @@ function prospectCardIsOpen(p, followDue) {
   if (Object.prototype.hasOwnProperty.call(prospectCardState, id)) return prospectCardState[id];
   return !!followDue;
 }
-function prospectCardReplyBusy(id) {
-  const ta = document.getElementById("lucaReplyText-" + id);
-  if (!ta) return false;
-  return document.activeElement === ta || String(ta.value || "").trim() !== "";
-}
 function prospectCardApplyDom(id, open) {
   const body = document.querySelector(`[data-prospect-body="${id}"]`);
   if (body) body.classList.toggle("hidden", !open);
@@ -23618,7 +23083,6 @@ function prospectCardApplyDom(id, open) {
 }
 function setProspectCardOpen(id, open) {
   id = String(id);
-  if (!open && prospectCardReplyBusy(id)) return false;
   prospectCardStateLoad();
   prospectCardState[id] = !!open;
   prospectCardStateSave();
@@ -23634,9 +23098,7 @@ function setAllProspectCards(open) {
   prospectCardStateLoad();
   prospects.forEach(p => {
     const id = String(p.id);
-    // Mid-reply cards stay open under collapse-all — and are
-    // remembered open, so the next render agrees.
-    prospectCardState[id] = (!open && prospectCardReplyBusy(id)) ? true : !!open;
+    prospectCardState[id] = !!open;
     prospectCardApplyDom(id, prospectCardState[id]);
   });
   prospectCardStateSave();
@@ -23668,59 +23130,6 @@ async function loadProspects() {
       .order("updated_at", { ascending: false });
     if (error) throw error;
     prospects = data || [];
-    // Captured chats (Luca Phase 2): count + latest line per prospect.
-    // Non-fatal — a missing messages table just means no chat lines.
-    try {
-      // PostgREST caps a response at 1,000 rows: the old .limit(1000)
-      // silently dropped older threads from chat counts, the
-      // conversation view and the attention badge once a rep passed
-      // 1,000 captured messages. Paginate newest-first until a short
-      // page (10-page safety stop so a corrupt loop can't spin).
-      const msgs = [];
-      for (let msgFrom = 0; msgFrom < 10000; msgFrom += 1000) {
-        const { data: msgPage } = await supabaseClient
-          .from("closer_messages")
-          .select("id, prospect_id, body, direction, origin, status, created_at, auto_reply, delivery_error")
-          .eq("user_id", currentUser.id)
-          .order("created_at", { ascending: false })
-          .range(msgFrom, msgFrom + 999);
-        msgs.push(...(msgPage || []));
-        if (!msgPage || msgPage.length < 1000) break;
-      }
-      prospectChats = {};
-      prospectOutbound = {};
-      prospectMessages = {};
-      (msgs || []).forEach(m => {
-        if (!m.prospect_id) return;
-        (prospectMessages[m.prospect_id] = prospectMessages[m.prospect_id] || []).push(m);
-        // Counts, the "last:" snippet and the outbound pill describe
-        // the REAL conversation only — Luca's unsent draft rows
-        // (origin 'ai') are stored above but never counted or
-        // quoted (2026-10-26, Matthew's ask).
-        if (!isRealChatMessage(m)) return;
-        const slot = prospectChats[m.prospect_id] || (prospectChats[m.prospect_id] = { count: 0, latest: "", direction: "in" });
-        slot.count++;
-        if (!slot.latest) { slot.latest = m.body || ""; slot.direction = m.direction || "in"; }
-        // Newest-first rows: the first INBOUND row seen per prospect
-        // is its latest buyer message — drives the attention badge.
-        if (m.direction === "in" && !slot.lastInboundAt) slot.lastInboundAt = m.created_at;
-        // Rows are newest-first: the first statused row per prospect is
-        // its latest outbound reply state.
-        if (m.status && !prospectOutbound[m.prospect_id]) {
-          prospectOutbound[m.prospect_id] = { status: m.status, body: m.body || "", created_at: m.created_at, id: m.id, delivery_error: m.delivery_error || null }; // [CAPTURE-AUTOPULL-219] id + failure reason ride along: the failed pill names the reason and Retry re-queues this exact row
-        }
-      });
-      // Conversation view reads oldest -> newest.
-      Object.values(prospectMessages).forEach(list => list.reverse());
-      // Newest buyer message the helper has landed anywhere in
-      // Prospects — the status line's "last buyer synced" signal.
-      prospectsLastBuyerAt = null;
-      Object.values(prospectChats).forEach(slot => {
-        if (slot.lastInboundAt && (!prospectsLastBuyerAt || slot.lastInboundAt > prospectsLastBuyerAt)) {
-          prospectsLastBuyerAt = slot.lastInboundAt;
-        }
-      });
-    } catch (e) { prospectChats = {}; }
   } catch (err) {
     if (isMissingTableError(err)) prospectsStorageMode = "local";
     else console.warn("Prospects load failed:", err);
@@ -23824,9 +23233,9 @@ async function setProspectStage(id, stage) {
 // ATTENTION-ONLY BADGE (Matthew's ask, 2026-10-25): the sidebar
 // number used to count every New-stage prospect, so it sat at "1"
 // forever and meant nothing. Now it counts only prospects with an
-// update he hasn't seen: a buyer message captured since his last
-// visit to this page, or a brand-new Marketplace prospect Luca
-// captured for him. Opening Prospects marks everything seen.
+// update he hasn't seen: a brand-new Marketplace prospect added
+// since his last visit to this page. Opening Prospects marks
+// everything seen.
 function prospectsSeenKey() { return "autolaunch_prospects_seen_" + (currentUser ? currentUser.id : "anon"); }
 function getProspectsSeenAt() {
   try { return Number(localStorage.getItem(prospectsSeenKey()) || 0); } catch (e) { return 0; }
@@ -23836,8 +23245,6 @@ function markProspectsSeen() {
   updateProspectsBadge();
 }
 function prospectNeedsAttention(p, seenAt) {
-  const chat = prospectChats[p.id];
-  if (chat && chat.lastInboundAt && Date.parse(chat.lastInboundAt) > seenAt) return true;
   if (p.source === "marketplace" && p.created_at && Date.parse(p.created_at) > seenAt) return true;
   return false;
 }
@@ -24560,7 +23967,6 @@ function setProspectsTeaserMode(on) {
   };
   hide("prospectsTeaser", !on);
   hide("addProspectBtn", on);
-  hide("prospectsSyncStatusRow", on);
   hide("prospectsStorageNotice", on);
   hide("prospectsStagePills", on);
   hide("prospectsPipelineStats", on);
@@ -24618,34 +24024,9 @@ async function showProspectsPage() {
   await loadProspects();
   igInboxLoad();
   renderProspects();
-  updateProspectsSyncStatus();
   markProspectsSeen(); // he's looking at them now — badge clears
   syncQueuePoller();
-  prospectsAutoSyncPageShown(); // [CAPTURE-REVIVE-213] Prospects syncs itself (pilot gate inside): poke the helper now, then every ~60s while open
 }
-
-// PROSPECTS SYNC STATUS LINE (2026-10-28, Rachel's support case):
-// an empty Prospects page used to give zero signal — dead helper,
-// stale Facebook tab, expired session and "no qualifying
-// conversation yet" all looked identical. This one line, under
-// the page header, says which it is, from data the app already
-// holds: the helper version recorded on user_settings, whether
-// the helper answered this tab during this session, and the
-// newest buyer message capture has landed.
-//
-// helper_seen_at is written ONLY when the recorded version
-// changes (see persistHelperVersion), so it means "this helper
-// build was confirmed on the account at that time" — not a
-// heartbeat, and (QW4, 2026-11-12) it no longer decides liveness:
-// a dead helper used to read "connected" for up to 7 days off
-// seen_at alone. The present-tense "connected" verdict now comes
-// from helper_lease_expires_at — the 10-minute lease the holding
-// helper renews on every claim cycle — allowing 2 minutes of
-// grace past expiry so the line does not flicker between renewals;
-// the helper answering this session (pongAt) also counts, since
-// that interrogates the helper directly. Past the lease (+grace)
-// the line softens to not-connected, with seen_at still shown as
-// build-confirmed info.
 
 // [sync-status-pure:start]
 function prospectsRelTime(iso, nowMs) {
@@ -24662,52 +24043,8 @@ function prospectsRelTime(iso, nowMs) {
   return "on " + new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-function prospectsSyncStatus(input) {
-  const nowMs = input.nowMs;
-  const version = input.pongVersion || input.storedVersion || null;
-  const buyerSeg = input.lastBuyerAt
-    ? "last buyer synced " + prospectsRelTime(input.lastBuyerAt, nowMs)
-    : (input.captureOff
-      ? "no buyers added yet — paste a chat to draft a reply, and save the buyers who matter"
-      : "no buyers synced yet — open a Marketplace conversation on Facebook to start");
-  if (!version) {
-    return { tone: "warn", text: "Helper not connected yet — open the Extension page to finish setup, then keep a Facebook tab open." };
-  }
-  if (!extVersionAtLeast(version, input.expectedVersion)) {
-    return { tone: "warn", text: "Helper out of date (v" + version + " — current is v" + input.expectedVersion + "). Update it from the Extension page. · " + buyerSeg };
-  }
-  const leaseMs = Date.parse(input.storedLeaseExpiresAt || "");
-  const LEASE_GRACE_MS = 2 * 60 * 1000; // grace past lease expiry, anti-flicker
-  const fresh = !!input.pongAt || (isFinite(leaseMs) && nowMs <= leaseMs + LEASE_GRACE_MS);
-  if (fresh) {
-    return { tone: "ok", text: "Helper connected · v" + version + " · " + buyerSeg };
-  }
-  const seenRel = prospectsRelTime(input.storedSeenAt, nowMs);
-  if (seenRel) {
-    return { tone: "warn", text: "Helper not connected — build v" + version + " confirmed " + seenRel + " · " + buyerSeg };
-  }
-  return { tone: "warn", text: "Helper v" + version + " — open the Extension page to check the connection. · " + buyerSeg };
-}
 // [sync-status-pure:end]
 
-function updateProspectsSyncStatus() {
-  const el = document.getElementById("prospectsSyncStatus");
-  if (!el) return;
-  const s = prospectsSyncStatus({
-    storedVersion: currentHelperInfo.version,
-    storedSeenAt: currentHelperInfo.seenAt,
-    storedLeaseExpiresAt: currentHelperInfo.leaseExpiresAt,
-    pongAt: helperPongAt,
-    pongVersion: helperPongVersion,
-    expectedVersion: EXPECTED_EXT_VERSION,
-    lastBuyerAt: prospectsLastBuyerAt,
-    captureOff: !lucaCaptureEnabled,
-    nowMs: Date.now()
-  });
-  el.textContent = s.text;
-  const dot = document.getElementById("prospectsSyncStatusDot");
-  if (dot) dot.className = "w-2 h-2 rounded-full shrink-0 " + (s.tone === "ok" ? "bg-emerald-500" : "bg-amber-500");
-}
 
 // Prospect notes (Matt, 2026-12-06): the rep's own notes about
 // a customer, one note per line in prospects.notes. Each line
@@ -24796,57 +24133,16 @@ function renderProspects() {
   if (pipeStats) {
     const nowMs = Date.now();
     const soldCount = prospects.filter(p => (p.stage || "new") === "sold").length;
-    const dueCount = prospects.filter(p => prospectFollowUpDue(p, prospectChats[p.id], nowMs)).length;
     const parts = [];
     if (soldCount) parts.push(`🏆 ${soldCount} sold from Marketplace conversations`);
-    if (dueCount) parts.push(`<span class="text-amber-600">⏰ ${dueCount} follow-up${dueCount === 1 ? "" : "s"} due</span>`);
     pipeStats.innerHTML = parts.join(" · ");
     pipeStats.classList.toggle("hidden", !parts.length);
   }
   // PROSPECTS UPGRADE (2026-11-30): "Needs you today" strip —
   // rendered by renderProspectsTodayStrip from data already loaded
-  // (the same nudge computation the strip below uses, plus Visit
-  // set). Display only: it writes nothing.
+  // (Visit set). Display only: it writes nothing.
   renderProspectsTodayStrip();
 
-  // LUCA PHASE 2 — "Needs a follow-up" strip (Track A). Rules
-  // live in [luca-nudge-pure]; the strip only renders them.
-  // Draft asks luca-draft into the strip's own panel; Dismiss
-  // snoozes 72h. Nothing auto-sends, nothing auto-applies.
-  const nudgeStrip = document.getElementById("prospectsNudgeStrip");
-  if (nudgeStrip) {
-    const nudgeProf = (closerRecord && closerRecord.profile) || {};
-    const nudgeHasSched = !!(nudgeProf.schedule || (Array.isArray(nudgeProf.work_days) && nudgeProf.work_days.length));
-    const nudges = lucaComputeNudges(prospects, prospectMessages, Date.now(), nudgeHasSched ? clEffectiveSchedule(nudgeProf) : null);
-    if (!nudges.length) {
-      nudgeStrip.innerHTML = "";
-      nudgeStrip.classList.add("hidden");
-    } else {
-      const nudgeById = {};
-      prospects.forEach(p => { nudgeById[p.id] = p; });
-      nudgeStrip.innerHTML = `<div class="glass-card rounded-2xl border border-amber-200 bg-amber-50 shadow-sm p-5">
-        <h3 class="font-bold text-slate-900 text-sm">⏰ Needs a follow-up <span class="font-mono text-amber-700">${nudges.length}</span></h3>
-        <p class="text-[11px] text-slate-500 mt-0.5">Luca flagged these from your stages and message history. He drafts — you send.</p>
-        <div class="mt-3 space-y-3">${nudges.map(n => {
-          const np = nudgeById[n.id] || {};
-          return `<div class="rounded-xl bg-white border border-amber-200 p-3">
-            <div class="flex items-center justify-between gap-3 flex-wrap">
-              <div class="min-w-0">
-                <p class="text-sm font-bold text-slate-900">${escapeHtml(np.name || "Prospect")}${np.vehicle_label ? ` <span class="font-semibold text-slate-500">· ${escapeHtml(np.vehicle_label)}</span>` : ""}</p>
-                <p class="text-[11px] text-amber-800 font-semibold">${escapeHtml(n.why)}</p>
-              </div>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <button data-prospect-action="nudge-draft" data-prospect-id="${escapeHtml(String(n.id))}" class="px-3.5 py-2 rounded-xl btn-gradient text-white text-[11px] font-bold cursor-pointer shadow-sm">🌙 Draft with Luca</button>
-                <button data-prospect-action="nudge-dismiss" data-prospect-id="${escapeHtml(String(n.id))}" class="px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer">Dismiss</button>
-              </div>
-            </div>
-            <div id="lucaNudgeDraft-${escapeHtml(String(n.id))}"></div>
-          </div>`;
-        }).join("")}</div>
-      </div>`;
-      nudgeStrip.classList.remove("hidden");
-    }
-  }
 
 
   // [PROSPECTS-COLLAPSE-356] The Expand/Collapse-all row shows
@@ -24879,12 +24175,10 @@ function renderProspects() {
     const stage = prospectStage(p.stage || "new");
     const options = prospectStageOptions(p.stage || "new").map(s =>
       `<option value="${s.key}" ${s.key === (p.stage || "new") ? "selected" : ""}>${s.label}</option>`).join("");
-    const chat = prospectChats[p.id];
-    const followDue = prospectFollowUpDue(p, chat, Date.now());
-    const lastAct = prospectLastActivity(p, chat);
+    const lastAct = prospectLastActivity(p);
     const lastActRel = lastAct ? prospectsRelTime(lastAct, Date.now()) : null;
     const soldWhen = p.sold_at ? new Date(p.sold_at).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : "";
-    const cardOpen = prospectCardIsOpen(p, followDue) || prospectCardReplyBusy(p.id);
+    const cardOpen = prospectCardIsOpen(p, false);
     return `<div data-prospect-card="${escapeHtml(String(p.id))}" class="glass-card rounded-2xl border border-slate-200 bg-white shadow-sm p-5">
       <div class="prospect-card-head" data-prospect-action="toggle-card" data-prospect-id="${escapeHtml(String(p.id))}" data-prospect-card-head="${escapeHtml(String(p.id))}" role="button" aria-expanded="${cardOpen ? "true" : "false"}" title="Show or hide details">
       <div class="flex items-start justify-between gap-3 flex-wrap">
@@ -24892,7 +24186,6 @@ function renderProspects() {
           <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2 flex-wrap">
             ${escapeHtml(p.name || "Prospect")}
             <span class="px-2 py-0.5 rounded-full ${stage.pill} border text-[10px] font-bold">${stage.label}</span>
-            ${followDue ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">⏰ Follow-up due</span>` : ""}
           </h3>
           ${p.vehicle_label ? `<p class="text-xs text-slate-600 mt-1"><span class="font-semibold text-slate-900">${(p.stage || "new") === "sold" ? "Bought" : "Asking about"}:</span> ${escapeHtml(p.vehicle_label)}</p>` : ""}
           ${lastActRel ? `<p class="text-[11px] text-slate-400 mt-0.5">Last activity ${escapeHtml(lastActRel)}</p>` : ""}
@@ -24915,39 +24208,9 @@ function renderProspects() {
       <div class="mt-3 pt-3 border-t border-slate-100">
         <button data-prospect-action="trade-link" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-[11px] font-bold cursor-pointer shadow-sm">🔗 Trade appraisal</button>
       </div>
-      ${lucaCaptureLive() && p.thread_ref ? `
-      <div class="mt-3 pt-3 border-t border-slate-100">
-        <p id="lucaChatLine-${escapeHtml(String(p.id))}" class="text-[11px] text-slate-400">${chat && chat.count ? `💬 ${chat.count} captured · last: “${escapeHtml(String(chat.latest || "").slice(0, 90))}”` : "💬 Conversation linked"}</p>
-        <button data-prospect-action="toggle-thread" data-prospect-id="${escapeHtml(String(p.id))}" class="mt-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold cursor-pointer">💬 View conversation (${chat ? chat.count : 0}) ▾</button>
-        <div id="lucaThreadWrap-${escapeHtml(String(p.id))}" class="hidden mt-2">
-          <div class="flex justify-end"><button data-prospect-action="close-thread" data-prospect-id="${escapeHtml(String(p.id))}" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11px] font-bold cursor-pointer">✕ Close</button></div>
-          <div id="lucaThread-${escapeHtml(String(p.id))}" class="max-h-96 overflow-y-auto pr-1">${threadBubblesHtml(p)}</div>
-          <div class="mt-2 flex items-start gap-1.5">
-            <textarea id="lucaReplyText-${escapeHtml(String(p.id))}" rows="2" placeholder="Write a reply — the helper delivers it into this Messenger thread" class="flex-1 min-w-0 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
-            <button data-prospect-action="reply" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3 py-1.5 rounded-lg btn-gradient text-white text-[11px] font-bold cursor-pointer shrink-0">Send</button>
-          </div>
-          <div class="mt-1.5 flex items-center gap-2 flex-wrap">
-            <button data-prospect-action="draft" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold cursor-pointer">🌙 Draft with Luca</button>
-            <span class="text-[11px] text-slate-400">Luca drafts into the reply box — you edit it and press Send. He never sends.</span>
-          </div>
-          <div id="lucaDraftNote-${escapeHtml(String(p.id))}"></div>
-          <span id="lucaReplyStatus-${escapeHtml(String(p.id))}">${outboundPillHtml(prospectOutbound[p.id], p.id)}</span>
-        </div>
-      </div>` : ""}
       </div>
     </div>`;
   }).join("");
-  // Reopen conversation panels that were expanded before this render
-  // (soft refresh / filter changes re-render the list).
-  expandedThreadIds.forEach(id => {
-    const wrap = document.getElementById("lucaThreadWrap-" + id);
-    if (!wrap) return;
-    wrap.classList.remove("hidden");
-    const btn = document.querySelector(`[data-prospect-action="toggle-thread"][data-prospect-id="${id}"]`);
-    if (btn) btn.innerHTML = "💬 Hide conversation ▴";
-    const panel = document.getElementById("lucaThread-" + id);
-    if (panel) panel.scrollTop = panel.scrollHeight;
-  });
 }
 
 function setProspectsStageFilter(key) {
@@ -24964,21 +24227,8 @@ document.addEventListener("click", function (e) {
   else if (act === "add-note") addProspectNote(id);
   else if (act === "delete") deleteProspect(id);
   else if (act === "crm") openProspectCrm(id);
-  else if (act === "reply") sendLucaReply(id, el);
-  else if (act === "retry-reply") retryLucaReply(id, el);
-  else if (act === "draft") draftLucaReply(id, el);
   else if (act === "copy-draft") copyLucaDraft(id, el);
-  else if (act === "nudge-draft") draftLucaNudgeReply(id, el);
-  else if (act === "copy-nudge-draft") copyLucaNudgeDraft(id, el);
-  else if (act === "nudge-dismiss") dismissLucaNudge(id);
   else if (act === "trade-link") copyProspectTradeLink(id, el);
-  else if (act === "toggle-thread") toggleThread(id, el);
-  else if (act === "close-thread") closeThread(id);
-  else if (act === "copy-msg") copyProspectMsg(el.getAttribute("data-msg-id"), el);
-  else if (act === "intel-apply") applyProspectIntel(id, el);
-  else if (act === "intel-apply-all") applyAllProspectIntel(id, el);
-  else if (act === "intel-stage") applyProspectIntelStage(id, el);
-  else if (act === "intel-dismiss") dismissProspectIntel(id, el);
   else if (act === "toggle-card") toggleProspectCard(id);
   else if (act === "today-open") openProspectToday(id);
   else if (act === "quick-chip") applyQuickChip(id, el.getAttribute("data-chip"), el);
@@ -25206,16 +24456,13 @@ function parsePastedChat(text, inventory, repName) {
 
 /* ---- Prospects upgrade · UI wiring (not pure) ---- */
 
-// "Needs you today" strip: rendered from renderProspects with the
-// same nudge computation the follow-up strip uses, plus Visit set.
-// Tapping an entry opens that prospect's card — display only.
+// "Needs you today" strip: rendered from renderProspects; Visit
+// set entries only. Tapping an entry opens that prospect's card —
+// display only.
 function renderProspectsTodayStrip() {
   const strip = document.getElementById("prospectsTodayStrip");
   if (!strip) return;
-  const prof = (closerRecord && closerRecord.profile) || {};
-  const hasSched = !!(prof.schedule || (Array.isArray(prof.work_days) && prof.work_days.length));
-  const nudges = lucaComputeNudges(prospects, prospectMessages, Date.now(), hasSched ? clEffectiveSchedule(prof) : null);
-  const entries = prospectsTodayEntries(prospects, nudges, Date.now());
+  const entries = prospectsTodayEntries(prospects, [], Date.now());
   if (!entries.length) {
     strip.innerHTML = "";
     strip.classList.add("hidden");
@@ -25225,7 +24472,7 @@ function renderProspectsTodayStrip() {
   prospects.forEach(p => { byId[String(p.id)] = p; });
   strip.innerHTML = `<div class="glass-card rounded-2xl border border-rose-200 bg-rose-50 shadow-sm p-5">
     <h3 class="font-bold text-slate-900 text-sm">🔥 Needs you today <span class="font-mono text-rose-700">${entries.length}</span></h3>
-    <p class="text-[11px] text-slate-500 mt-0.5">Follow-ups that are due, and visits on the books. Tap one to jump to their card.</p>
+    <p class="text-[11px] text-slate-500 mt-0.5">Visits on the books. Tap one to jump to their card.</p>
     <div class="mt-3 space-y-2">${entries.map(en => {
       const ep = byId[String(en.id)] || {};
       return `<button data-prospect-action="today-open" data-prospect-id="${escapeHtml(String(en.id))}" class="w-full text-left rounded-xl bg-white border border-rose-200 p-3 cursor-pointer hover:bg-rose-50">
@@ -25780,92 +25027,6 @@ function isRealChatMessage(m) {
   return !!m && m.origin !== "ai";
 }
 
-// CONVERSATION VIEW (Matthew's ask, 2026-10-25): expand a prospect to
-// read the whole captured thread as chat bubbles — buyer left, you
-// right — with every message individually copyable (button +
-// selectable text) for pasting anywhere. Since 2026-10-26 the view
-// shows real exchanged messages only (see isRealChatMessage).
-function threadBubblesHtml(p) {
-  const all = (prospectMessages[p.id] || []).filter(isRealChatMessage);
-  const list = all.slice(-100);
-  if (!list.length) return `<p class="text-xs text-slate-400">No messages captured yet.</p>`;
-  const tags = { queued: "⏳ queued", sending: "📤 sending", sent: "✓ sent", failed: "⚠ failed" };
-  const rows = list.map(m => {
-    const out = m.direction === "out";
-    const when = m.created_at ? new Date(m.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
-    const bubbleCls = out
-        ? "bg-blue-600 border-blue-600 text-white"
-        : "bg-white border-slate-200 text-slate-800";
-    const who = out ? (m.auto_reply ? "You · 🤖 AUTO-REPLY" : "You") : (p.name || "Buyer");
-    const statusTag = m.status && tags[m.status] ? ` · <span class="font-bold">${tags[m.status]}</span>` : "";
-    return `<div class="flex ${out ? "justify-end" : "justify-start"} mb-2">
-      <div class="max-w-[85%]">
-        <div class="px-3 py-2 rounded-2xl border ${bubbleCls} text-[13px] leading-snug select-text whitespace-pre-wrap break-words">${escapeHtml(String(m.body || ""))}</div>
-        <div class="mt-0.5 flex items-center gap-2 ${out ? "justify-end" : ""} text-[10px] text-slate-400">
-          <span>${escapeHtml(who)} · ${escapeHtml(when)}${statusTag}</span>
-          <button data-prospect-action="copy-msg" data-msg-id="${escapeHtml(String(m.id))}" class="font-bold text-blue-600 cursor-pointer">Copy</button>
-        </div>
-      </div>
-    </div>`;
-  }).join("");
-  const decisions = (prospectMessages[p.id] || []).filter(m => m.status === "auto_decision").slice(-5);
-  const logHtml = decisions.map(m => {
-    let d = {}; try { d = JSON.parse(m.body || "{}"); } catch (e) {}
-    const dw = m.created_at ? new Date(m.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
-    const what = d.action === "send" ? ("sent (" + (d.branch || "") + ")") : ((d.action || "skip") + " — " + (d.reason || ""));
-    return `<p class="text-[11px] text-slate-400 mt-1">🤖 Auto-reply: ${escapeHtml(what)} · ${escapeHtml(dw)}</p>`;
-  }).join("");
-  return (all.length > 100 ? `<p class="text-[11px] text-slate-400 mb-2">Showing the latest 100 messages.</p>` : "") + rows + logHtml;
-}
-
-function toggleThread(id, btn) {
-  const wrap = document.getElementById("lucaThreadWrap-" + id);
-  if (!wrap) return;
-  const opening = wrap.classList.contains("hidden");
-  wrap.classList.toggle("hidden");
-  if (opening) expandedThreadIds.add(String(id)); else expandedThreadIds.delete(String(id));
-  const count = (prospectMessages[id] || []).filter(isRealChatMessage).length;
-  if (btn) btn.innerHTML = opening ? "💬 Hide conversation ▴" : `💬 View conversation (${count}) ▾`;
-  if (opening) {
-    const panel = document.getElementById("lucaThread-" + id);
-    if (panel) panel.scrollTop = panel.scrollHeight;
-  }
-}
-
-// Close-chat (Matthew's ask, 2026-10-25): an unmissable way out of an
-// open conversation — collapse the panel and land back on the card in
-// the prospects list. Wired to the ✕ buttons at the panel's top and
-// bottom (long threads scroll internally, so one is always in reach).
-function closeThread(id) {
-  const wrap = document.getElementById("lucaThreadWrap-" + id);
-  if (wrap) wrap.classList.add("hidden");
-  expandedThreadIds.delete(String(id));
-  const btn = document.querySelector(`[data-prospect-action="toggle-thread"][data-prospect-id="${id}"]`);
-  const count = (prospectMessages[id] || []).filter(isRealChatMessage).length;
-  if (btn) btn.innerHTML = `💬 View conversation (${count}) ▾`;
-  const card = document.querySelector(`[data-prospect-card="${id}"]`);
-  if (card) card.scrollIntoView({ block: "start", behavior: "smooth" });
-}
-
-function copyProspectMsg(msgId, btn) {
-  let body = "";
-  Object.values(prospectMessages).forEach(list => list.forEach(m => {
-    if (String(m.id) === String(msgId)) body = m.body || "";
-  }));
-  if (!body) return;
-  const done = () => { const o = btn.innerHTML; btn.innerHTML = "Copied ✓"; setTimeout(() => { btn.innerHTML = o; }, 1500); };
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(body).then(done).catch(done);
-  } else {
-    const ta = document.createElement("textarea");
-    ta.value = body;
-    document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand("copy"); } catch (e) { /* best effort */ }
-    ta.remove();
-    done();
-  }
-}
 
 // TRADE LINK ON THE PROSPECT CARD (Matthew's ask, 2026-10-29): one
 // tap copies the rep's OWN trade appraisal intake link, ready to
@@ -25905,344 +25066,10 @@ async function copyProspectTradeLink(id, btn) {
   flash(ok ? "Link copied ✓" : "⚠ Copy failed");
 }
 
-// SOFT REALTIME (2026-10-25): while the Prospects page is on screen,
-// re-read the chat data every ~8 seconds and patch the DOM in place —
-// new buyer lines, counts, open conversation panels and delivery
-// pills update WITHOUT a full re-render, so a half-typed reply or an
-// open thread is never wiped. Only a changed prospect SET (a brand
-// new prospect) triggers a full render, with reply drafts preserved.
-let prospectsSoftBusy = false;
-async function refreshProspectsSoft() {
-  if (prospectsSoftBusy || document.hidden) return;
-  const list = document.getElementById("prospectsList");
-  if (!list || list.getClientRects().length === 0) return; // Prospects not on screen
-  prospectsSoftBusy = true;
-  try {
-    const beforeIds = prospects.map(p => String(p.id)).join(",");
-    const drafts = {};
-    document.querySelectorAll('[id^="lucaReplyText-"]').forEach(ta => { if (ta.value) drafts[ta.id] = ta.value; });
-    await loadProspects();
-    updateProspectsSyncStatus();
-    const afterIds = prospects.map(p => String(p.id)).join(",");
-    if (beforeIds !== afterIds) {
-      renderProspects();
-      Object.entries(drafts).forEach(([tid, v]) => { const ta = document.getElementById(tid); if (ta) ta.value = v; });
-      return;
-    }
-    prospects.forEach(p => {
-      const chat = prospectChats[p.id];
-      const line = document.getElementById("lucaChatLine-" + p.id);
-      if (line && chat) line.innerHTML = `💬 ${chat.count} captured · last: “${escapeHtml(String(chat.latest || "").slice(0, 90))}”`;
-      const panel = document.getElementById("lucaThread-" + p.id);
-      const wrap = document.getElementById("lucaThreadWrap-" + p.id);
-      if (panel && wrap && !wrap.classList.contains("hidden")) {
-        const nearBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 80;
-        panel.innerHTML = threadBubblesHtml(p);
-        if (nearBottom) panel.scrollTop = panel.scrollHeight;
-      } else if (panel) {
-        const btn = document.querySelector(`[data-prospect-action="toggle-thread"][data-prospect-id="${p.id}"]`);
-        if (btn && chat) btn.innerHTML = `💬 View conversation (${chat.count}) ▾`;
-      }
-      const pill = document.getElementById("lucaReplyStatus-" + p.id);
-      if (pill) pill.innerHTML = outboundPillHtml(prospectOutbound[p.id], p.id);
-    });
-    // He's on the page watching updates land — count them as seen so
-    // the sidebar badge doesn't light up for what's on his screen.
-    markProspectsSeen();
-  } catch (e) { /* next tick retries */ } finally {
-    prospectsSoftBusy = false;
-  }
-}
-// The 15-second driver asks the HELPER to sync first (event-driven —
-// a background tab's timers are throttled to ~1/min, which was the
-// inbound lag Matthew measured), then repaints when the helper
-// confirms. If no confirmation arrives in 4s, repaint anyway from
-// whatever is already stored. Cadence set to 15s on 2026-10-31
-// (Matthew's 10-30s band, Luna's pick): every repaint re-reads the
-// full Prospects set, so the old ~5s cycle bought nothing a person
-// can see at 3x the read load - and the moments freshness is actually
-// looked at (opening the tab, returning to the window) repaint
-// immediately through the page-shown / focus paths, not the cycle.
-let lucaSyncReqSeq = 0;
-let lucaSyncFallbackTimer = null;
-window.addEventListener("message", (event) => {
-  if (event.origin !== window.location.origin) return;
-  const d = event.data;
-  if (d && d.type === "AUTOLAUNCH_EXT_SYNC_PONG") {
-    if (lucaSyncFallbackTimer) { clearTimeout(lucaSyncFallbackTimer); lucaSyncFallbackTimer = null; }
-    setTimeout(() => refreshProspectsSoft(), 600);
-  }
-});
-// The one and only sync poke: ask the helper (via the bridge) to run a
-// capture pass now, then repaint from what it stored — at once on its
-// PONG (listener above), or after 4s if no confirmation arrives. The
-// soft-realtime driver below and the Prospects auto-sync scheduler
-// both call this; there is no second poke path.
-function requestLucaSyncNow() {
-  // [CAPTURE-GATE-392] Capture parked (Matthew, 2026-12-06):
-  // while luca_capture_enabled is off (the default), the poke
-  // is never sent — no capture pass is ever requested, from
-  // the scheduler or the soft-realtime driver alike.
-  if (!lucaCaptureEnabled) return;
-  try { window.postMessage({ type: "AUTOLAUNCH_EXT_SYNC_REQUEST", reqId: ++lucaSyncReqSeq }, "*"); } catch (e) { /* repaint fallback below */ }
-  if (lucaSyncFallbackTimer) clearTimeout(lucaSyncFallbackTimer);
-  lucaSyncFallbackTimer = setTimeout(() => refreshProspectsSoft(), 4000);
-}
-setInterval(() => {
-  if (document.hidden) return;
-  const list = document.getElementById("prospectsList");
-  if (!list || list.getClientRects().length === 0) return;
-  requestLucaSyncNow();
-}, 15000);
 
-// PROSPECTS AUTO-SYNC (2026-10-27): the Prospects screen syncs ITSELF —
-// no manual sync click. Opening Prospects pokes the helper once (via
-// requestLucaSyncNow, the same poke the soft-realtime driver uses),
-// and while the page stays open and visible the poke repeats every
-// ~60s. The helper's capture passes live in the Facebook tab, whose
-// timers Chrome throttles in the background; this scheduler lives in
-// the app tab the rep is actually looking at, so a new buyer shows up
-// on its own. Stop rules: leaving Prospects or hiding the tab stops
-// the pokes (every tick re-checks all guards and the timer
-// self-clears), and coming back to a visible Prospects re-pokes once
-// and resumes. Guards: never fire signed-out or under the auth
-// overlay, and never stack on an in-flight poke — a poke counts as in
-// flight until its PONG lands or 5s pass (past the 4s repaint
-// fallback window). A poke nobody answers stays silent, exactly like
-// the manual path always has.
-const PROSPECTS_AUTOSYNC_MS = 60000;
-let prospectsSyncInFlight = false;
-let prospectsSyncInFlightTimer = null;
-let prospectsAutoSyncTimer = null;
-function prospectsSyncCanFire() {
-  // [CAPTURE-GATE-392] While capture is parked the scheduler
-  // never starts and a running one stops at its next tick.
-  if (!lucaCaptureEnabled) return false;
-  if (!currentUser) return false;
-  const overlay = document.getElementById("authOverlay");
-  if (overlay && !overlay.classList.contains("hidden")) return false;
-  const page = document.getElementById("prospectsPage");
-  if (!page || page.classList.contains("hidden")) return false;
-  if (document.hidden) return false;
-  return true;
-}
-function prospectsSyncPoke() {
-  if (prospectsSyncInFlight) return;
-  if (!prospectsSyncCanFire()) { stopProspectsAutoSync(); return; }
-  prospectsSyncInFlight = true;
-  if (prospectsSyncInFlightTimer) clearTimeout(prospectsSyncInFlightTimer);
-  prospectsSyncInFlightTimer = setTimeout(() => { prospectsSyncInFlight = false; prospectsSyncInFlightTimer = null; }, 5000);
-  requestLucaSyncNow();
-}
-function startProspectsAutoSync() {
-  if (prospectsAutoSyncTimer) return;
-  prospectsAutoSyncTimer = setInterval(prospectsSyncPoke, PROSPECTS_AUTOSYNC_MS);
-}
-function stopProspectsAutoSync() {
-  if (prospectsAutoSyncTimer) { clearInterval(prospectsAutoSyncTimer); prospectsAutoSyncTimer = null; }
-}
-function prospectsAutoSyncPageShown() {
-  prospectsSyncPoke();
-  if (prospectsSyncCanFire()) startProspectsAutoSync();
-}
-window.addEventListener("message", (event) => {
-  if (event.origin !== window.location.origin) return;
-  const d = event.data;
-  if (d && d.type === "AUTOLAUNCH_EXT_SYNC_PONG") {
-    prospectsSyncInFlight = false;
-    if (prospectsSyncInFlightTimer) { clearTimeout(prospectsSyncInFlightTimer); prospectsSyncInFlightTimer = null; }
-  }
-});
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { stopProspectsAutoSync(); return; }
-  const page = document.getElementById("prospectsPage");
-  if (page && !page.classList.contains("hidden")) prospectsAutoSyncPageShown();
-});
-
-// Window focus is the other "he's looking at it again" signal (alt-tab
-// back without a visibility flip, a second monitor, clicking back from
-// another app): same page-shown path - poke + repaint - so the view is
-// current the moment he lands on it, not up to a cycle later.
-window.addEventListener("focus", () => {
-  const page = document.getElementById("prospectsPage");
-  if (page && !page.classList.contains("hidden")) prospectsAutoSyncPageShown();
-});
-
-// OUTBOUND REPLIES (Prospects inbox step 2, 2026-10-25): the rep types
-// in AutoLaunch; the row lands in closer_messages with status "queued";
-// the helper (with a Messenger tab open) claims it, delivers it into
-// the thread, verifies it appears, and flips the status to sent/failed.
-// The pill is the rep's receipt — it only ever shows "Delivered"
-// for a row the helper settled after verifying the bubble in the
-// thread; every other state describes the wait, not the outcome.
-function outboundPillHtml(o, pid) {
-  if (!o || !o.status) return "";
-  const map = {
-    queued: ["⏳ Queued for the helper — it delivers from your open Messenger tab", "bg-slate-100 text-slate-600 border-slate-200"],
-    sending: ["📤 Delivering through Messenger…", "bg-blue-50 text-blue-700 border-blue-200"],
-    sent: ["✓ Delivered — verified in the Messenger thread", "bg-emerald-50 text-emerald-700 border-emerald-200"],
-    failed: ["⚠ Not delivered", "bg-rose-50 text-rose-700 border-rose-200"],
-  };
-  const hit = map[o.status];
-  if (!hit) return "";
-  // [CAPTURE-AUTOPULL-219] A failed delivery names its
-  // reason (the helper's delivery_error) and offers a
-  // Retry that re-queues the SAME row — a human tap,
-  // never an automatic retry.
-  let label = hit[0];
-  let retry = "";
-  if (o.status === "failed") {
-    if (o.delivery_error) label += " — " + escapeHtml(String(o.delivery_error).slice(0, 80));
-    if (pid != null) retry = ` <button data-prospect-action="retry-reply" data-prospect-id="${escapeHtml(String(pid))}" class="ml-1 px-2 py-0.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer">Retry</button>`;
-  }
-  return `<span class="inline-block mt-1.5 px-2 py-0.5 rounded-full border text-[10px] font-bold ${hit[1]}">${label}</span>${retry}`;
-}
-
-async function sendLucaReply(id, btn) {
-  const ta = document.getElementById("lucaReplyText-" + id);
-  const statusEl = document.getElementById("lucaReplyStatus-" + id);
-  const body = (ta ? ta.value : "").trim();
-  if (!body) { if (ta) ta.focus(); return; }
-  const p = prospects.find(x => String(x.id) === String(id));
-  if (!p || !p.thread_ref || !currentUser) {
-    alert("This prospect has no Messenger thread linked yet — capture the chat first.");
-    return;
-  }
-  // [CAPTURE-AUTOPULL-219] One reply in flight per
-  // thread: while this chat's previous reply is still
-  // queued or delivering, a second Send is refused
-  // here (not queued behind it) — two in-flight
-  // replies to one thread could land out of order or
-  // double-send, and the pill already tells the rep
-  // where the first one stands.
-  const inFlight219 = prospectOutbound[id];
-  if (inFlight219 && (inFlight219.status === "queued" || inFlight219.status === "sending")) {
-    if (statusEl) statusEl.innerHTML = `<span class="inline-block mt-1.5 px-2 py-0.5 rounded-full border text-[10px] font-bold bg-slate-100 text-slate-600 border-slate-200">⏳ A reply for this chat is already on its way — wait for it to land before sending another</span>`;
-    return;
-  }
-  btn.disabled = true;
-  try {
-    const { data: insRows219, error } = await supabaseClient.from("closer_messages").insert({
-      user_id: currentUser.id,
-      prospect_id: p.id,
-      thread_ref: p.thread_ref,
-      direction: "out",
-      origin: "rep",
-      body,
-      status: "queued",
-    }).select("id");
-    if (error) throw error;
-    if (ta) ta.value = "";
-    prospectOutbound[id] = { status: "queued", body, created_at: new Date().toISOString(), id: (insRows219 && insRows219[0] && insRows219[0].id) || null, delivery_error: null };
-    if (statusEl) statusEl.innerHTML = outboundPillHtml(prospectOutbound[id], id);
-    // Realtime fast path (2026-10-25): poke the helper through the
-    // bridge so it claims the reply NOW instead of at its next
-    // 1-minute poll. The alarm stays as the fallback — "time lost
-    // kills deals" (Matthew).
-    try { window.postMessage({ type: "AUTOLAUNCH_EXT_NUDGE_OUTBOUND" }, "*"); } catch (e) { /* alarm fallback */ }
-    // AUTO-LEARN (2026-10-26): if Luca drafted a reply for this buyer
-    // turn, the gap between his draft and what was just sent is the
-    // lesson. Fire-and-forget — it can never block or break a send.
-    learnFromLucaSend(id, body);
-  } catch (err) {
-    alert("Could not queue that reply: " + err.message);
-  } finally {
-    btn.disabled = false;
-  }
-}
-
-// [CAPTURE-AUTOPULL-219] Retry a failed delivery: the
-// SAME closer_messages row goes back to "queued" (its
-// body is untouched — what the rep wrote is what
-// sends), the helper is nudged to claim it now, and
-// the pill flips back to queued. A human tap is the
-// only way a failed row ever moves again — nothing
-// in the app or the helper retries one on its own.
-async function retryLucaReply(id, btn) {
-  const statusEl = document.getElementById("lucaReplyStatus-" + id);
-  const o = prospectOutbound[id];
-  if (!currentUser || !o || o.status !== "failed") return;
-  if (btn) btn.disabled = true;
-  try {
-    let rowId = o.id || null;
-    if (!rowId) {
-      // Older in-memory state may not carry the row id:
-      // find this thread's latest failed outbound row.
-      const { data: found219 } = await supabaseClient.from("closer_messages")
-        .select("id")
-        .eq("user_id", currentUser.id).eq("prospect_id", id)
-        .eq("direction", "out").eq("status", "failed")
-        .order("created_at", { ascending: false }).limit(1);
-      rowId = (found219 && found219[0] && found219[0].id) || null;
-    }
-    if (!rowId) throw new Error("could not find the failed reply row");
-    const { data: upd219, error } = await supabaseClient.from("closer_messages")
-      .update({ status: "queued", delivery_error: null })
-      .eq("id", rowId).eq("user_id", currentUser.id).eq("status", "failed")
-      .select("id");
-    if (error) throw error;
-    if (!upd219 || !upd219.length) throw new Error("that reply is no longer failed — refresh and check its status");
-    prospectOutbound[id] = { status: "queued", body: o.body || "", created_at: o.created_at || new Date().toISOString(), id: rowId, delivery_error: null };
-    if (statusEl) statusEl.innerHTML = outboundPillHtml(prospectOutbound[id], id);
-    try { window.postMessage({ type: "AUTOLAUNCH_EXT_NUDGE_OUTBOUND" }, "*"); } catch (e) { /* alarm fallback */ }
-  } catch (err) {
-    alert("Could not re-queue that reply: " + err.message);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
-// LUCA DRAFTING (Phase 2, 2026-10-25): ask the luca-draft Edge Function
-// (Gemini free tier, rep profile + hard floor server-side) for a reply
-// to the captured conversation. The function also saves each draft as
-// an origin:"ai" closer_message for later learning.
-// [CAPTURE-AUTOPULL-219] Repaired to the composer's draft affordance:
-// the old build rendered the draft into a separate panel with its own
-// textarea and a Copy button ("paste it into the Facebook chat") — a
-// leftover of the retired copy/paste flow, and the panel it targeted
-// is not even rendered in the current card, so the draft action
-// silently did nothing where the conversations live. Now the draft
-// lands IN the reply composer (lucaReplyText-<id>) as editable text.
-// Draft-only is absolute and unchanged: drafting writes nothing to
-// the outbound queue and sends nothing — the human edits the text in
-// the composer and presses Send, and the composer's final text is
-// the only text that can ever be queued.
+// Shared Luca draft store: drafting surfaces write the current
+// draft here; copyLucaDraft reads it for the corrections bank.
 const lucaDrafts = {};
-async function draftLucaReply(id, btn) {
-  const ta = document.getElementById("lucaReplyText-" + id);
-  const note = document.getElementById("lucaDraftNote-" + id);
-  if (!ta) return; // the conversation panel (and its composer) is not rendered for this card
-  const headers = await tiktokFunctionHeaders();
-  if (!headers) { if (note) note.innerHTML = `<p class="mt-2 text-xs text-rose-600 font-semibold">Sign in to AutoLaunch first.</p>`; return; }
-  const original = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = "Luca is thinking…";
-  if (note) note.innerHTML = "";
-  try {
-    const res = await fetch(SUPABASE_URL + "/functions/v1/luca-draft", {
-      method: "POST", headers, body: JSON.stringify({ prospect_id: id }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) throw new Error(data.error || ("HTTP " + res.status));
-    lucaDrafts[id] = data.draft;
-    // AUTO-LEARN (2026-10-26): retain this draft against the current
-    // buyer turn so the send that follows can be paired against it.
-    retainLucaPendingDraft(id, data.draft);
-    // The draft goes into the composer — nowhere else. Nothing is
-    // queued, nothing is sent; Send (and only Send) queues what the
-    // composer holds when it is pressed.
-    ta.value = data.draft || "";
-    if (note) note.innerHTML = `
-      ${data.needs_human ? `<p class="mt-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">⚠ Luca flagged this one for you personally${data.reason ? " — " + escapeHtml(data.reason) : ""}. The draft in the reply box is just a safe holding reply.</p>` : ""}
-      <p class="mt-1 text-[11px] text-slate-400">🌙 Luca's draft is in the reply box — edit it and press Send. If you change his words, he keeps both versions so he learns how you phrase things. Luca never sends.</p>`;
-    ta.focus();
-  } catch (err) {
-    if (note) note.innerHTML = `<p class="mt-2 text-xs text-rose-600 font-semibold">Luca couldn't draft: ${escapeHtml(err.message)}</p>`;
-  } finally {
-    btn.disabled = false;
-    btn.innerHTML = original;
-  }
-}
 
 // LISTING COPY (hackathon build, 2026-10-26): the listing-copy Edge
 // Function writes Marketplace / TikTok / Page variants for ONE car,
@@ -26345,148 +25172,14 @@ async function copyListingVariant(key, btn) {
   setTimeout(() => { btn.innerHTML = original; }, 1600);
 }
 
-// =====================================================================
-// LUCA AUTO-LEARN (2026-10-26, Matthew's "make Luca smarter faster"
-// lever #1): the strongest lesson is the gap between Luca's draft and
-// what the rep ACTUALLY sends. When a draft exists for the prospect's
-// current buyer turn and the rep sends from the reply box:
-//   sent == draft (modulo whitespace) -> acceptance: tallied locally,
-//     NO correction row (an identical draft/final pair teaches nothing
-//     — luca-draft v12 filters them out anyway)
-//   sent != draft -> exactly one closer_corrections row (draft ->
-//     final), the shape luca-draft v12 already reads — no function
-//     change needed for the lesson to land on the very next draft
-//   buyer wrote again in between -> the draft is stale; no pair, and
-//     the retained state is dropped so a later send can't pair wrong
-// Fire-and-forget throughout: learning can never block or break a
-// send. Retained drafts persist per user in localStorage so a page
-// reload between drafting and sending doesn't lose the lesson.
-// =====================================================================
-function lucaNormText(s) {
-  return String(s || "").trim().replace(/\s+/g, " ");
-}
-
-// Pure pairing decision: given the retained draft state, the text the
-// rep just sent, and the thread's CURRENT latest inbound-message key,
-// decide what this send teaches Luca. (Harness-tested.)
-function lucaPairDecision(pending, sentBody, latestBuyerKey) {
-  if (!pending || !pending.draft) return { action: "none" };
-  if (pending.buyerKey && latestBuyerKey && String(pending.buyerKey) !== String(latestBuyerKey)) {
-    return { action: "stale" };
-  }
-  const sent = lucaNormText(sentBody);
-  if (!sent) return { action: "none" };
-  if (sent === lucaNormText(pending.draft)) return { action: "accepted" };
-  return { action: "correction", draft: String(pending.draft), final: String(sentBody).trim() };
-}
-
 function lucaCorrectionKey(userId, threadRef, draft, final) {
   return [userId || "", threadRef || "", String(draft || "").trim(), String(final || "").trim()].join("¦");
 }
 
-let lucaPendingDrafts = null; // prospect_id -> {draft, buyerKey, thread_ref, at}
-function lucaPendingStorageKey() { return "autolaunch_luca_pending_" + (currentUser ? currentUser.id : "anon"); }
-function loadLucaPendingDrafts() {
-  if (lucaPendingDrafts) return lucaPendingDrafts;
-  try { lucaPendingDrafts = JSON.parse(localStorage.getItem(lucaPendingStorageKey()) || "{}") || {}; }
-  catch (e) { lucaPendingDrafts = {}; }
-  // Prune retained drafts older than 7 days — a week-old draft is not
-  // the current buyer turn anymore.
-  const cutoff = Date.now() - 7 * 24 * 3600 * 1000;
-  Object.keys(lucaPendingDrafts).forEach(k => {
-    const at = Date.parse((lucaPendingDrafts[k] && lucaPendingDrafts[k].at) || "");
-    if (!at || at < cutoff) delete lucaPendingDrafts[k];
-  });
-  return lucaPendingDrafts;
-}
-function saveLucaPendingDrafts() {
-  try { localStorage.setItem(lucaPendingStorageKey(), JSON.stringify(loadLucaPendingDrafts())); }
-  catch (e) { /* in-memory state still covers this session */ }
-}
-function clearLucaPendingDraft(id) {
-  const all = loadLucaPendingDrafts();
-  if (all[String(id)]) { delete all[String(id)]; saveLucaPendingDrafts(); }
-}
-
-// The buyer turn a draft answers = the thread's latest inbound
-// message. DB first (freshest — the helper may have captured a newer
-// buyer line since the page last loaded); the in-memory thread is the
-// fallback. Returns the message id, or null when unknown.
-async function lucaLatestInboundKey(prospectId) {
-  try {
-    const { data } = await supabaseClient
-      .from("closer_messages")
-      .select("id")
-      .eq("prospect_id", prospectId)
-      .eq("direction", "in")
-      .order("created_at", { ascending: false })
-      .limit(1);
-    if (data && data.length) return data[0].id;
-  } catch (e) { /* fall through to the in-memory thread */ }
-  const rows = prospectMessages[prospectId] || [];
-  for (let i = rows.length - 1; i >= 0; i--) {
-    if (rows[i].direction === "in") return rows[i].id || rows[i].created_at || null;
-  }
-  return null;
-}
-
-async function retainLucaPendingDraft(id, draftText) {
-  try {
-    if (!draftText || !currentUser) return;
-    const p = prospects.find(x => String(x.id) === String(id));
-    const buyerKey = await lucaLatestInboundKey(id);
-    loadLucaPendingDrafts()[String(id)] = {
-      draft: String(draftText),
-      buyerKey: buyerKey || null,
-      thread_ref: p ? (p.thread_ref || null) : null,
-      at: new Date().toISOString(),
-    };
-    saveLucaPendingDrafts();
-  } catch (e) { /* retention is best-effort */ }
-}
-
-// Accepted-as-is sends are recorded as a local tally only: no
-// corrections row (identical pairs teach nothing) and no
-// closer_messages write (status values on message rows belong to the
-// delivery machine). The signal is kept — per user, on this device —
-// for future outcome weighting.
-function bumpLucaAcceptTally() {
-  try {
-    const k = "autolaunch_luca_accepts_" + (currentUser ? currentUser.id : "anon");
-    const t = JSON.parse(localStorage.getItem(k) || "{}") || {};
-    t.count = (t.count || 0) + 1;
-    t.last_at = new Date().toISOString();
-    localStorage.setItem(k, JSON.stringify(t));
-  } catch (e) { /* tally is best-effort */ }
-}
-
-// Called by sendLucaReply after the rep's message has been queued.
-// Evaluates the pairing once and consumes the retained draft, so a
-// second send for the same buyer turn can never double-record.
-async function learnFromLucaSend(id, sentBody) {
-  try {
-    const pending = loadLucaPendingDrafts()[String(id)];
-    if (!pending) return;
-    const latestKey = await lucaLatestInboundKey(id);
-    const decision = lucaPairDecision(pending, sentBody, latestKey);
-    if (decision.action === "correction") {
-      await recordLucaCorrection(id, decision.draft, decision.final);
-      clearLucaPendingDraft(id);
-    } else if (decision.action === "accepted") {
-      bumpLucaAcceptTally();
-      clearLucaPendingDraft(id);
-    } else if (decision.action === "stale") {
-      clearLucaPendingDraft(id);
-    }
-    // "none" (empty send — sendLucaReply already guards it) keeps the
-    // retained draft; pairing is re-evaluated on the next send.
-  } catch (e) { /* learning never breaks sending */ }
-}
-
 // CORRECTIONS BANK (Phase 3 foundation, 2026-10-25; dedupe added
 // 2026-10-26): save draft -> final to closer_corrections (keyed by
-// thread). Two writers: copyLucaDraft (edit-then-copy in Draft mode)
-// and learnFromLucaSend (the auto-learn loop above). Fire-and-forget:
+// thread). Written by copyLucaDraft (edit-then-copy in Draft mode).
+// Fire-and-forget:
 // a failed save never blocks the copy or the send. luca-draft reads
 // these as few-shot examples so Luca converges on the rep's own
 // phrasing. DEDUPE: the same (thread, draft, final) pair is never
@@ -26539,87 +25232,9 @@ function copyLucaDraft(id, btn) {
   }
 }
 
-// LUCA PHASE 2 — nudge strip actions (Track A). The draft call is
-// the same luca-draft request draftLucaReply makes (same endpoint,
-// same headers, same learning retention); only the landing panel
-// differs, so a strip draft never hijacks the prospect card below.
-async function draftLucaNudgeReply(id, btn) {
-  const panel = document.getElementById("lucaNudgeDraft-" + id);
-  if (!panel) return;
-  const headers = await tiktokFunctionHeaders();
-  if (!headers) { panel.innerHTML = `<p class="mt-2 text-xs text-rose-600 font-semibold">Sign in to AutoLaunch first.</p>`; return; }
-  const original = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = "Luca is thinking…";
-  panel.innerHTML = "";
-  try {
-    const res = await fetch(SUPABASE_URL + "/functions/v1/luca-draft", {
-      method: "POST", headers, body: JSON.stringify({ prospect_id: id }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) throw new Error(data.error || ("HTTP " + res.status));
-    lucaDrafts[id] = data.draft;
-    retainLucaPendingDraft(id, data.draft);
-    panel.innerHTML = `
-      ${data.needs_human ? `<p class="mt-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">⚠ Luca flagged this one for you personally${data.reason ? " — " + escapeHtml(data.reason) : ""}. The draft below is just a safe holding reply.</p>` : ""}
-      <textarea id="lucaNudgeDraftText-${escapeHtml(String(id))}" rows="3" class="mt-2 w-full p-3 rounded-xl bg-blue-50 border border-blue-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600">${escapeHtml(data.draft)}</textarea>
-      <p class="mt-1 text-[11px] text-slate-400">Edit it right here if you want — Luca learns from the version you actually send.</p>
-      <div class="mt-2 flex items-center gap-2 flex-wrap">
-        <button data-prospect-action="copy-nudge-draft" data-prospect-id="${escapeHtml(String(id))}" class="px-3 py-1.5 rounded-lg btn-gradient text-white text-[11px] font-bold cursor-pointer">Copy draft</button>
-        <span class="text-[11px] text-slate-400">Paste it into the Facebook chat — in Draft mode, Luca never sends for you.</span>
-      </div>`;
-  } catch (err) {
-    panel.innerHTML = `<p class="mt-2 text-xs text-rose-600 font-semibold">Luca couldn't draft: ${escapeHtml(err.message)}</p>`;
-  } finally {
-    btn.disabled = false;
-    btn.innerHTML = original;
-  }
-}
-
-function copyLucaNudgeDraft(id, btn) {
-  const ta = document.getElementById("lucaNudgeDraftText-" + id);
-  const text = (ta ? ta.value : lucaDrafts[id] || "").trim();
-  if (!text) return;
-  const original = lucaDrafts[id] || "";
-  if (original && text !== original) recordLucaCorrection(id, original, text);
-  const done = () => { const o = btn.innerHTML; btn.innerHTML = "Copied ✓"; setTimeout(() => { btn.innerHTML = o; }, 2000); };
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(done).catch(done);
-  } else {
-    const tmp = document.createElement("textarea");
-    tmp.value = text;
-    document.body.appendChild(tmp);
-    tmp.select();
-    try { document.execCommand("copy"); } catch (e) { /* best effort */ }
-    tmp.remove();
-    done();
-  }
-}
-
-// Dismiss = snooze this prospect's nudge for 72h
-// (prospects.nudge_snooze_until). The in-memory row is updated
-// first so the strip re-renders without it even if the write
-// fails; in local mode the snooze persists with the prospect.
-async function dismissLucaNudge(id) {
-  const until = new Date(Date.now() + LUCA_NUDGE_SNOOZE_MS).toISOString();
-  const p = prospects.find(x => String(x.id) === String(id));
-  if (p) p.nudge_snooze_until = until;
-  if (prospectsStorageMode === "local") {
-    saveLocalProspects();
-  } else if (currentUser) {
-    try {
-      const { error } = await supabaseClient.from(PROSPECTS_TABLE)
-        .update({ nudge_snooze_until: until, updated_at: new Date().toISOString() })
-        .eq("id", id).eq("user_id", currentUser.id);
-      if (error) throw error;
-    } catch (e) { /* the in-memory snooze still applies this session */ }
-  }
-  renderProspects();
-}
 
 // SEND-TO-CRM EXPORT (Pipeline build, 2026-10-28): build a plain-text
-// lead summary from what the prospect row + captured chat already
-// know, show it in a modal, and let the REP copy it into their CRM or
+// lead summary from what the prospect row already knows, show it in a modal, and let the REP copy it into their CRM or
 // email it from their own mail client (mailto). The app sends nothing
 // itself, and there is deliberately no CRM integration behind this.
 function buildProspectLeadSummary(p, tradeLine) {
@@ -26635,15 +25250,11 @@ function buildProspectLeadSummary(p, tradeLine) {
   if (p.vehicle_label) lines.push("Vehicle of interest: " + p.vehicle_label);
   if (p.vehicle_id) lines.push("Vehicle ref / VIN: " + p.vehicle_id);
   if (tradeLine) lines.push("Trade appraisal: " + tradeLine);
-  const chat = prospectChats[p.id];
-  if (chat && chat.count) {
-    lines.push("Conversation: " + chat.count + " message" + (chat.count === 1 ? "" : "s") + " captured" + (chat.latest ? " · latest: \u201C" + String(chat.latest).slice(0, 140) + "\u201D" : ""));
-  }
-  const lastAct = prospectLastActivity(p, chat);
+  const lastAct = prospectLastActivity(p);
   if (lastAct) lines.push("Last activity: " + new Date(lastAct).toLocaleString());
   if (p.thread_ref) lines.push("Marketplace chat: " + p.thread_ref);
   if (p.notes) lines.push("Notes: " + p.notes);
-  lines.push("First captured: " + (p.created_at ? new Date(p.created_at).toLocaleDateString() : "—"));
+  lines.push("First added: " + (p.created_at ? new Date(p.created_at).toLocaleDateString() : "—"));
   return lines.join("\n");
 }
 
@@ -26817,39 +25428,6 @@ async function loadCloserProfile() {
   }
 }
 
-// Luca availability-only auto-reply setting (Matthew's amendment,
-// 2026-11-12): one opt-in flag in user_settings. The helper
-// (2.1.117+) is the only thing that ever acts on it — older helpers
-// never read it, so the flag alone can never cause a send.
-async function loadLucaAutoReplySetting() {
-  const el = document.getElementById("lucaAutoReplyToggle");
-  if (!el || !currentUser) return;
-  try {
-    const { data } = await supabaseClient.from("user_settings")
-      .select("luca_autoreply_availability").eq("user_id", currentUser.id).maybeSingle();
-    el.checked = !!(data && data.luca_autoreply_availability);
-  } catch (e) { /* leave the switch as-is on failure */ }
-}
-
-async function lucaAutoReplyToggleChanged(el) {
-  if (!currentUser) { el.checked = false; return; }
-  try {
-    const { error } = await supabaseClient.from("user_settings").upsert({
-      user_id: currentUser.id,
-      luca_autoreply_availability: !!el.checked,
-      updated_at: new Date().toISOString()
-    }, { onConflict: "user_id" });
-    if (error) throw error;
-  } catch (e) {
-    el.checked = !el.checked;
-    alert("Could not save the auto-reply setting — please try again.");
-  }
-}
-// [CAPTURE-REVIVE-213] The hours / visit / trade toggles are NOT
-// restored in the app: the only auto-send surface is the
-// availability reply above, per the standing Luca rule. The
-// worker-side lanes for the other classes are fixed (S1) but
-// have no switch here; their stored flags stay as they were.
 
 async function persistCloserProfile() {
   if (closerStorageMode !== "local" && currentUser) {
@@ -27073,7 +25651,6 @@ async function showCloserPage() {
   document.getElementById("closerPage").classList.remove("hidden");
   await loadCloserProfile();
   fillCloserForm();
-  loadLucaAutoReplySetting();
   syncQueuePoller();
 }
 
@@ -29986,7 +28563,7 @@ const GUIDES = {
     steps: [
       "Open the Chrome Extension page in AutoLaunch and click the Chrome Web Store install button there — one click, and Chrome keeps the helper up to date on its own. (A manual install is on the same page as a fallback: download, unzip, load it in chrome://extensions with Developer mode on.)",
       "Sign in to the helper with the same AutoLaunch account, and keep Chrome signed in to your Facebook account.",
-      "Leave one computer as your hub: it must be AWAKE (locked is fine), with Chrome open and a Facebook or Messenger tab open. Posting and reposts run from that machine, and so do Luca's auto-replies if you switch them on.",
+      "Leave one computer as your hub: it must be AWAKE (locked is fine), with Chrome open and a Facebook or Messenger tab open. Posting and reposts run from that machine.",
       "In Chrome settings, exempt facebook.com from Memory Saver / tab sleeping — a slept Facebook tab can't post or sync.",
       "Confirm vs Full Auto: Confirm mode fills each listing in and waits for your click on Publish. Full Auto posts on its own. Start in Confirm until you trust the flow."
     ],
@@ -30085,8 +28662,8 @@ const GUIDES = {
     steps: [
       "A buyer messages you on Marketplace as usual — the conversation stays in Messenger. When you want Luca's help with it, copy the buyer's message and tap \"Paste or type a message\": Luca drafts your reply, grounded in that car's real listing.",
       "Nothing is pulled in automatically — no chat is read or saved by itself. If a buyer matters beyond one reply, tap \"Save as prospect\" in the paste window and jot your notes about them, or add them by hand with Add Prospect.",
-      "Open a card to see your notes and the messages you pasted, then tap Draft reply with Luca for help with the next reply. Copy the finished draft back into Messenger and send it yourself.",
-      "Move the stage as things progress. The ✕ Close chat buttons collapse an open conversation and take you back to the list."
+      "Open a card to see your notes. For help with the next reply, paste the buyer's latest message the same way and let Luca draft from it. Copy the finished draft back into Messenger and send it yourself.",
+      "Move the stage as things progress."
     ],
     notes: [
       "The sidebar number is an attention light, not a headcount: it only shows for updates you haven't seen and clears when you open Prospects.",
@@ -30123,7 +28700,7 @@ const GUIDES = {
       "Set up his profile on the Luca · AI Assistant page: your name, your credit-app link, the store hours AND your own hours (he only offers times you'd actually be there).",
       "Set 'Your lot' — the location you sell from. If you combined rooftops in Settings → Location Groups, pick the combined name.",
       "Write in the 🎓 Teach Luca box, in your own words: your goals and house rules ('always get them to the lot', 'always ask for the appointment'). He follows it in every draft.",
-      "On any Prospects card, tap 'Draft reply with Luca'. Edit freely — when you copy an edited version, he keeps both and learns how you phrase things."
+      "Paste a buyer's message on the Prospects page or here and tap 'Draft a reply with Luca'. Edit freely — when you copy an edited version, he keeps both and learns how you phrase things."
     ],
     notes: [
       "Luca learns your voice from the drafts you edit: when you copy an edited draft, he keeps both versions and learns how you phrase things. The more you work with him, the more he sounds like you. Your voice is never shared with other accounts.",
