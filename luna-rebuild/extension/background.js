@@ -1824,8 +1824,17 @@ const LUCA_AUTOREPLY_CAP_PER_DAY = 20;
 const LUCA_AUTOREPLY_START_HOUR = 7;
 const LUCA_AUTOREPLY_END_HOUR = 22;
 const LUCA_AUTOREPLY_FRESH_MS = 26 * 60 * 60 * 1000;
-const LUCA_AUTOREPLY_DELAY_MIN_MS = 60 * 1000;
-const LUCA_AUTOREPLY_DELAY_SPAN_MS = 120 * 1000;
+// Instant replies (Matt's decision, 2027-01-01, "Ship
+// 2.1.218, replies instant"): the former 60s + random
+// 120s human-preemption delay is ZERO. A SEND decision's
+// item is due the moment it is filed (dueAt = now) and
+// the same-turn attempt in handleCaptureChat sends it in
+// that worker turn; at send time the processor still
+// re-verifies the toggle and that no human reply landed
+// first. The constants stay named so the wait can be
+// restored in exactly one place if Matt ever reverses.
+const LUCA_AUTOREPLY_DELAY_MIN_MS = 0;
+const LUCA_AUTOREPLY_DELAY_SPAN_MS = 0;
 const LUCA_AUTOREPLY_CANNED = new Set([
   "is this available",
   "is this still available",
@@ -3075,6 +3084,27 @@ async function handleCaptureChat(capture, opts) {
     });
   }
   alCapOutcome213("chat", threadRef, { added: fresh.length, prospectId: prospect.id || null });
+  // [CAPTURE-WALKWORKER-218] Same-turn delivery attempt.
+  // Diagnosis (2027-01-01 Equinox run): the SEND decision
+  // landed at 16:37:50Z but the reply row only went
+  // "sending" at ~16:41:22Z. The wait is scheduling, in
+  // two parts: (a) lucaAutoReplyProcessPending runs ONLY
+  // on the ~60s POLL_ALARM tick, so a filed item waits
+  // out the rest of the minute even once it is due; and
+  // (b) the item's dueAt was DELIBERATELY 60–180s out
+  // (LUCA_AUTOREPLY_DELAY_MIN_MS + a random span) — the
+  // human-preemption window, at whose end the processor
+  // re-verifies the toggle and that no human reply
+  // landed before it sends. Part (a) is fixed here: a
+  // SEND decision now attempts the processor in the
+  // SAME worker turn (the poll remains the backstop).
+  // Part (b) is now ZERO per Matt's decision of
+  // 2027-01-01 ("replies instant") — the constants above
+  // are 0, so a filed item is due immediately and this
+  // same-turn attempt is what sends it.
+  if (evalDecision217 && evalDecision217.action === "send") {
+    try { await lucaAutoReplyProcessPending(); } catch (e) { /* auto-reply delivery is fail-open */ }
+  }
   return { prospectName: prospect.name || name, added: fresh.length };
 }
 
@@ -3106,7 +3136,7 @@ async function handleCaptureChat(capture, opts) {
 // Any other account, any older helper, any absent/NULL/failed read
 // stays OFF, exactly as the retirement left it.
 const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
-const CAPTURE_REVIVE_MIN_VERSION = "2.1.217"; // [CAPTURE-DIAG-217] floor bumped with the build, per the release pattern (an older helper can never run the instrumented visit lifecycle)
+const CAPTURE_REVIVE_MIN_VERSION = "2.1.218"; // [CAPTURE-WALKWORKER-218] floor bumped with the build, per the release pattern (an older helper has no worker-driven walk and must never run capture)
 function alVersionCmp213(a, b) {
   const pa = String(a || "").split(".").map(x => parseInt(x, 10) || 0);
   const pb = String(b || "").split(".").map(x => parseInt(x, 10) || 0);
@@ -3128,6 +3158,773 @@ async function lucaCaptureEnabled392(userId) {
     return !!(rows && rows[0] && rows[0].luca_capture_enabled === true);
   } catch (e) { return false; }
 }
+
+// [CAPTURE-WALKWORKER-218-BEGIN] — the WORKER-DRIVEN WALK.
+//
+// Root cause (proven by the .217 instrumented live run,
+// 2027-01-01, thread t/1808676966903864): the walk_diag
+// trace shows visit_start (unread_owed: true) and
+// nav_issued at 16:37:44Z — then total silence. No
+// thread_surface_ready, no harvest steps, no
+// tail_entered, not even the visit_timeout trace. The
+// in-page walk's async continuations AND its deadline
+// timers lived in the list page's document; navigating
+// into the thread replaced that document and the walk
+// ceased to exist mid-step. That is the failure behind
+// .213/.215/.216 — three in-page redesigns of the same
+// brain in the same dying document. The thread page's
+// own lanes (capture / evaluate / deliver) worked fine
+// in the same run, because they are re-born with every
+// page; the walk was the only thing that had to SURVIVE
+// a navigation, and it was the only thing living in the
+// page.
+//
+// The fix: the walk's state machine lives HERE, in the
+// service worker.
+//  - The worker owns the candidate queue (collected
+//    once, by the list page's executor, through the
+//    walk's existing pure planner), the per-candidate
+//    step state, every deadline, and the run's outcome
+//    tracing (the .217 walk_diag immediate path,
+//    extended with worker step events).
+//  - The content script is a STEP EXECUTOR only
+//    ([CAPTURE-WALKWORKER-218] in chat_capture.js): it
+//    announces itself on every load and URL change
+//    (surface + thread key + per-document id) and
+//    executes discrete commands — COLLECT, NAV,
+//    OPEN_ROW, SCRAPE, GOTO_LIST, READ_LIST, RESTORE,
+//    ROW_UNREAD, SET_LABEL — each a single message
+//    round-trip with its own reply. It holds no walk
+//    state between commands.
+//  - A page death mid-step is a NON-EVENT: the step's
+//    reply never arrives, the worker waits for the
+//    NEW page's announce matching the expected
+//    surface/thread, traces page_replaced_resumed,
+//    and continues. A step that times out is
+//    recovered by the worker itself (chrome.tabs.update
+//    home — no page cooperation needed), traced, and
+//    the standing rules are applied.
+//  - Filing is IN-PROCESS: a visit's capture is handed
+//    to handleCaptureChat by direct call, never by a
+//    page's sendMessage round-trip — the RC-1 hang
+//    class (a page awaiting a worker callback) cannot
+//    occur on the walk path at all.
+//
+// MV3 suspension honesty: this worker can itself be
+// suspended or killed mid-run. The run state (run id,
+// tab, candidate queue, index, counts, rows, the
+// current candidate + step, the owed-unread flag) is
+// persisted to chrome.storage.session at EVERY step
+// transition, and a watchdog alarm (1-minute period —
+// the MV3 floor — created at run start, cleared at run
+// end) plus the startup hook run alWalk218Recover:
+// an orphaned run is CLOSED OUT, never silently
+// abandoned — the tab is driven back to the list via
+// chrome.tabs.update, an owed restore is attempted and
+// verified, the interrupted candidate gets its one
+// outcome trace, and the run ends with run_end. A
+// restart does NOT resume the queue: the candidate
+// list is a snapshot of a list page that may have
+// changed under us, and re-entering threads on a
+// stale snapshot is how markers get spent wrongly.
+// The rep presses Capture again for a fresh run.
+// Limits, plainly: (1) between the worker's death and
+// the next alarm/startup (up to ~a minute, or until
+// Chrome next wakes the worker), a tab can sit inside
+// a thread with its marker cleared — the recovery is
+// bounded, not instant; (2) if the tab itself is
+// closed while the worker is dead, the owed restore
+// is impossible and is traced as such (tab_gone);
+// (3) chrome.storage.session survives worker
+// suspension and browser-session restarts of the
+// worker, but NOT a full browser restart — after one,
+// no state remains and no tab is driven anywhere
+// (the run simply never happened, and its last
+// persisted report rows are the record).
+//
+// Standing rules, preserved exactly: the pilot gate
+// (lucaCaptureEnabled392) is checked before a run
+// starts and handleCaptureChat re-checks it per
+// filing; branch B — a candidate known UNREAD is
+// never opened from a surface where restore is
+// unavailable (the run's start surface is not a
+// /messages list), and is not recorded either; a
+// restore that cannot be verified STOPS the walk and
+// nothing further is visited; every visit ends with
+// exactly one outcome trace (the flag is persisted
+// BEFORE the trace is emitted, so a crash can lose a
+// trace but never duplicate one); the walk is
+// button-triggered only — the button now just asks
+// the worker to start a run on its tab. One rule is
+// TIGHTENED versus the old tail: a seen verdict
+// (deleted/skip) on a thread this run actually OPENED
+// now owes the restore too — the old tail exempted
+// route-seen visits even when the route had opened
+// the thread to reach the verdict, which could leave
+// an unread marker cleared behind a "seen" row.
+const ALWALK218_SESSION_KEY = "al_walk218_run";
+const ALWALK218_REG_KEY = "luca_walk361_registry";   // the page registry's key (WALK357_REG_KEY) — one registry, two writers, same shape
+const ALWALK218_REPORT_KEY = "luca_walk361_report";  // the old report's key (WALK361_REPORT_KEY)
+const ALWALK218_ALARM = "autolaunch-walk218-watchdog";
+const ALWALK218_LIST_URL = "https://www.facebook.com/messages";
+const ALWALK218_STALE_MS = 120000; // a drive that has not persisted a transition in this long is dead, whatever it thinks
+const ALWALK218_MS = {
+  collect: 20000, navReply: 6000, announce: 30000, openRow: 30000,
+  scrape: 45000, back: 25000, backAnnounce: 20000, read: 12000,
+  restore: 30000, label: 6000, gap: 2000
+};
+const alWalk218Mem = { driving: false, recovering: false, lastAnnounce: new Map(), waiters: [] };
+
+function alWalk218Store() {
+  try { if (chrome.storage && chrome.storage.session) return chrome.storage.session; } catch (e) { /* fall through */ }
+  return chrome.storage.local;
+}
+function alWalk218Trace(step, detail, threadRef) {
+  return alTraceNow217({ stage: "walk_diag", step: step, detail: detail || {}, threadRef: threadRef || null });
+}
+async function alWalk218Load() {
+  try {
+    const got = await alWalk218Store().get([ALWALK218_SESSION_KEY]);
+    const run = got && got[ALWALK218_SESSION_KEY];
+    return (run && typeof run === "object" && run.phase !== "done") ? run : null;
+  } catch (e) { return null; }
+}
+async function alWalk218Save(run) {
+  try { run.updatedAt = Date.now(); await alWalk218Store().set({ [ALWALK218_SESSION_KEY]: run }); } catch (e) { /* persistence is best-effort; the in-memory drive continues */ }
+  return run;
+}
+async function alWalk218Clear() {
+  try { await alWalk218Store().remove([ALWALK218_SESSION_KEY]); } catch (e) { /* ignore */ }
+  try { await chrome.alarms.clear(ALWALK218_ALARM); } catch (e) { /* ignore */ }
+}
+function alWalk218ThreadKeyOf(ref) {
+  const m = String(ref || "").match(/\/t\/(\d+)/);
+  return m ? m[1] : "";
+}
+function alWalk218SurfaceOf(url) {
+  const u = String(url || "");
+  if (/\/t\/\d+/.test(u)) return "thread";
+  if (/facebook\.com\/messages/.test(u)) return "msg_list";
+  if (/facebook\.com\/marketplace\/inbox/.test(u)) return "inbox";
+  return "other";
+}
+// The registry mirror: same storage key, same entry
+// shape ({ at, state }), same prune discipline as the
+// page's walk357Prune — the harness pins the two
+// prunes to identical output.
+function alWalk218RegPrune(reg) {
+  const out = {};
+  if (!reg || typeof reg !== "object") return out;
+  let keys = Object.keys(reg);
+  if (keys.length > 400) {
+    keys.sort((a, b) => ((reg[a] && reg[a].at) || 0) - ((reg[b] && reg[b].at) || 0));
+    keys = keys.slice(keys.length - 400);
+  }
+  for (const k of keys) out[k] = reg[k];
+  return out;
+}
+async function alWalk218RegRecord(entries) {
+  try {
+    const got = await chrome.storage.local.get([ALWALK218_REG_KEY]);
+    const reg = (got && got[ALWALK218_REG_KEY] && typeof got[ALWALK218_REG_KEY] === "object") ? got[ALWALK218_REG_KEY] : {};
+    for (const e of (entries || [])) { if (e && e.key) reg[e.key] = { at: Date.now(), state: e.state }; }
+    await chrome.storage.local.set({ [ALWALK218_REG_KEY]: alWalk218RegPrune(reg) });
+  } catch (e) { /* bookkeeping only — never break a visit */ }
+}
+// What a handleCaptureChat result means — the mirror
+// of the page's walk357Outcome for the handler's RAW
+// return (the capture route's { ok: true } wrapper is
+// not present on a direct call). The harness pins this
+// mirror against the real walk357Outcome across the
+// full result-shape table.
+function alWalk218Outcome(result) {
+  if (!result || typeof result !== "object") return "failed";
+  if (result.skipped) {
+    if (result.skipped === "deleted_by_user") return "deleted";
+    if (result.skipped === "self_thread") return "skip";
+    return "failed";
+  }
+  if (typeof result.prospectName === "string" && result.prospectName) return "captured";
+  return "failed";
+}
+function alWalk218OutcomeReason(result) {
+  return (result && typeof result.skipped === "string" && result.skipped) ? result.skipped : "";
+}
+// Announce plumbing: the executor announces every
+// load and URL change; waiters resolve on the first
+// announce that matches, or on a fresh (<=3s) stored
+// announce that already matches (one can race in
+// just before the wait is registered).
+function alWalk218NoteAnnounce(tabId, ann) {
+  if (tabId == null || !ann) return;
+  const rec = {
+    surface: String(ann.surface || "other"), threadKey: String(ann.threadKey || ""),
+    url: String(ann.url || ""), docId: String(ann.docId || ""), at: Date.now()
+  };
+  alWalk218Mem.lastAnnounce.set(tabId, rec);
+  for (const w of alWalk218Mem.waiters.slice()) {
+    if (w.tabId !== tabId) continue;
+    let hit = false;
+    try { hit = !!w.pred(rec); } catch (e) { hit = false; }
+    if (!hit) continue;
+    const i = alWalk218Mem.waiters.indexOf(w);
+    if (i >= 0) alWalk218Mem.waiters.splice(i, 1);
+    clearTimeout(w.timer);
+    w.resolve(rec);
+  }
+}
+function alWalk218WaitAnnounce(tabId, pred, ms) {
+  return new Promise(resolve => {
+    const last = alWalk218Mem.lastAnnounce.get(tabId);
+    if (last && (Date.now() - last.at) < 3000) {
+      let hit = false;
+      try { hit = !!pred(last); } catch (e) { hit = false; }
+      if (hit) { resolve(last); return; }
+    }
+    const w = { tabId: tabId, pred: pred, resolve: resolve, timer: null };
+    w.timer = setTimeout(() => {
+      const i = alWalk218Mem.waiters.indexOf(w);
+      if (i >= 0) alWalk218Mem.waiters.splice(i, 1);
+      resolve(null);
+    }, ms);
+    alWalk218Mem.waiters.push(w);
+  });
+}
+// One command round-trip. A null reply means the
+// step timed out or the page is gone — the caller
+// reads it as that step's timeout, never a hang.
+function alWalk218Cmd(tabId, cmd, payload, ms) {
+  return new Promise(resolve => {
+    let done = false;
+    const timer = setTimeout(() => { if (!done) { done = true; resolve(null); } }, ms);
+    try {
+      chrome.tabs.sendMessage(tabId, Object.assign({ type: "AUTOLAUNCH_WALK_CMD", cmd: cmd }, payload || {}), resp => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(chrome.runtime.lastError ? null : (resp || null));
+      });
+    } catch (e) {
+      if (!done) { done = true; clearTimeout(timer); resolve(null); }
+    }
+  });
+}
+async function alWalk218TabUrl(tabId) {
+  try {
+    const t = await chrome.tabs.get(tabId);
+    return (t && t.url) || "";
+  } catch (e) { return null; } // null = the tab is gone
+}
+
+// Start: gate first (fail closed), one run at a time,
+// state persisted before the first step, watchdog
+// alarm armed. The drive proceeds detached — the
+// button's reply only reports that the run started.
+async function alWalk218Start(tabId, tabUrl) {
+  const st = await chrome.storage.local.get(["autolaunch_user_id"]);
+  const userId = st && st.autolaunch_user_id;
+  if (!userId || !(await lucaCaptureEnabled392(userId))) return { ok: false, reason: "gate_off" };
+  if (alWalk218Mem.driving || alWalk218Mem.recovering) return { ok: false, reason: "walk_busy" };
+  const existing = await alWalk218Load();
+  if (existing) return { ok: false, reason: "walk_busy" };
+  const run = {
+    v: 218,
+    runId: "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    tabId: tabId, userId: userId,
+    startedAt: Date.now(), updatedAt: Date.now(),
+    phase: "driving",
+    startSurface: alWalk218SurfaceOf(tabUrl),
+    collected: false, queue: [], idx: 0,
+    counts: { captured: 0, skippedOld: 0, failed: 0 },
+    rows: [], cur: null, stop: false, stopText: ""
+  };
+  await alWalk218Save(run);
+  try { await chrome.alarms.create(ALWALK218_ALARM, { periodInMinutes: 1 }); } catch (e) { /* the poll-tick recovery still backstops */ }
+  await alWalk218Trace("run_start", { runId: run.runId, surface: run.startSurface }, null);
+  alWalk218Drive().catch(() => { /* the drive fail-safes itself; recovery is the backstop */ });
+  return { ok: true, runId: run.runId };
+}
+
+async function alWalk218Drive() {
+  if (alWalk218Mem.driving) return;
+  alWalk218Mem.driving = true;
+  try {
+    let run = await alWalk218Load();
+    if (!run || run.phase !== "driving") return;
+    if (!run.collected) {
+      await alWalk218Trace("step_issued", { step: "collect" }, null);
+      const col = await alWalk218Cmd(run.tabId, "COLLECT", {}, ALWALK218_MS.collect);
+      if (!col || !col.ok || !Array.isArray(col.todo)) {
+        await alWalk218Trace("step_timeout", { step: "collect" }, null);
+        run.stop = true;
+        run.stopText = "Walk stopped — the list did not answer";
+        await alWalk218Finish(run, "collect_failed");
+        return;
+      }
+      await alWalk218Trace("step_answered", { step: "collect", todo: col.todo.length }, null);
+      run.queue = col.todo;
+      run.counts.skippedOld = col.skippedOld || 0;
+      run.collected = true;
+      await alWalk218Save(run);
+    }
+    while (run.idx < run.queue.length && !run.stop) {
+      const fresh = await alWalk218Load();
+      if (!fresh || fresh.phase !== "driving") return; // recovery took the run — it owns the finish
+      run = fresh;
+      await alWalk218Visit(run);
+      run.idx++;
+      run.cur = null;
+      await alWalk218Save(run);
+      if (!run.stop && run.idx < run.queue.length) {
+        await new Promise(r => setTimeout(r, ALWALK218_MS.gap));
+      }
+    }
+    await alWalk218Finish(run, run.stop ? "stopped" : "complete");
+  } catch (e) {
+    try {
+      const run2 = await alWalk218Load();
+      if (run2 && run2.phase === "driving") {
+        run2.stop = true;
+        if (!run2.stopText) run2.stopText = "Walk stopped — the walk hit an error";
+        await alWalk218Finish(run2, "error");
+      }
+    } catch (e2) { /* recovery is the backstop */ }
+  } finally {
+    alWalk218Mem.driving = false;
+  }
+}
+
+// One candidate, end to end. Every awaited step is a
+// single executor round-trip or an announce wait —
+// all bounded worker-side — and the tail runs on
+// every path out of this function.
+async function alWalk218Visit(run) {
+  const cand = run.queue[run.idx] || {};
+  const ref = cand.threadRef || "";
+  const row = {
+    key: cand.key || "", buyer: cand.buyerName || "", threadRef: ref,
+    anchor: false, claimed: false, name: "", msgs: 0, cards: 0, verdict: "",
+    outcome: "failed", reason: "", close: "", labelBanner: 0, idn: "", mv: "", unread: ""
+  };
+  run.rows.push(row);
+  const cur = run.cur = {
+    candKey: cand.key || "", threadKey: alWalk218ThreadKeyOf(ref), step: "start",
+    rowIdx: run.rows.length - 1,
+    opened: false, wasUnread: cand.unread === true,
+    accounted: false, outcomeTraced: false
+  };
+  await alWalk218Save(run);
+  await alWalk218Trace("visit_start", {
+    key: cand.key || "", buyer: cand.buyerName || "",
+    unread_owed: cur.wasUnread, snippet: String(cand.snippet || "").slice(0, 80), worker: true
+  }, ref || null);
+
+  // Branch B: on a surface with no mark-as-unread
+  // restore (anything that is not a /messages list),
+  // a candidate known UNREAD is never opened — and
+  // never recorded, so a later /messages walk can
+  // still take it.
+  if (cur.wasUnread && run.startSurface !== "msg_list") {
+    row.outcome = "failed";
+    row.reason = "unread_restore_unavailable";
+    run.counts.failed++;
+    cur.accounted = true;
+    await alWalk218Save(run);
+    await alWalk218Tail(run, row, cand, "branch_b");
+    return;
+  }
+
+  try {
+    // --- NAV: issue the navigation, then confirm the
+    // landing from the page's announce. The executor
+    // replies before it navigates; if its document is
+    // replaced anyway, the NEW page's announce (a
+    // different docId) is the resumption — page death
+    // is a non-event by construction.
+    cur.step = "nav";
+    await alWalk218Save(run);
+    await alWalk218Trace("step_issued", { step: "nav", key: cur.threadKey || "" }, ref || null);
+    await alWalk218Trace("nav_issued", { method: "worker_cmd", from: run.startSurface }, ref || null);
+    const navDoc = (alWalk218Mem.lastAnnounce.get(run.tabId) || {}).docId || "";
+    const navReply = await alWalk218Cmd(run.tabId, "NAV", { cand: cand }, ALWALK218_MS.navReply);
+    if (navReply && navReply.ok) {
+      await alWalk218Trace("step_answered", { step: "nav", mode: navReply.mode || "" }, ref || null);
+    }
+    let landedKey = cur.threadKey;
+    if (!landedKey) {
+      // Id-less candidate: NAV took the tab to the
+      // /messages list; the list page's executor opens
+      // the row. The open may itself replace the
+      // document, so the landing is confirmed by
+      // announce, with the reply as a second witness.
+      const listAnn = await alWalk218WaitAnnounce(run.tabId, a => a.surface === "msg_list", ALWALK218_MS.announce);
+      if (!listAnn) throw { walk218: "nav_timeout" };
+      cur.step = "open_row";
+      await alWalk218Save(run);
+      await alWalk218Trace("step_issued", { step: "open_row" }, ref || null);
+      const openReplyP = alWalk218Cmd(run.tabId, "OPEN_ROW", { cand: cand }, ALWALK218_MS.openRow);
+      const annP = alWalk218WaitAnnounce(run.tabId, a => a.surface === "thread" && !!a.threadKey, ALWALK218_MS.announce);
+      // The landing (announce) and an honest "no row"
+      // reply race: a click that navigates kills the
+      // reply, so the announce usually wins; a row
+      // that cannot be opened answers fast and must
+      // not wait out the announce deadline.
+      const raced = await Promise.race([
+        annP.then(ann => ({ ann: ann })),
+        openReplyP.then(r => (r && r.ok && r.opened === false)
+          ? { fail: r }
+          : new Promise(() => { /* a non-failure reply settles nothing — the announce decides */ }))
+      ]);
+      if (raced.fail) {
+        row.outcome = "failed";
+        row.reason = raced.fail.reason || "no_row";
+        run.counts.failed++;
+        cur.accounted = true;
+        await alWalk218Save(run);
+        await alWalk218Tail(run, row, cand, "open_failed");
+        return;
+      }
+      const ann = raced.ann;
+      if (!ann) throw { walk218: "nav_timeout" };
+      landedKey = ann.threadKey;
+      cur.threadKey = landedKey;
+      if (ann.docId && navDoc && ann.docId !== navDoc) {
+        await alWalk218Trace("page_replaced_resumed", { key: landedKey }, ref || null);
+      }
+    } else {
+      const ann = await alWalk218WaitAnnounce(run.tabId,
+        a => a.surface === "thread" && a.threadKey === landedKey, ALWALK218_MS.announce);
+      if (!ann) throw { walk218: "nav_timeout" };
+      if (ann.docId && navDoc && ann.docId !== navDoc) {
+        await alWalk218Trace("page_replaced_resumed", { key: landedKey }, ref || null);
+      }
+    }
+    cur.opened = true;
+    await alWalk218Save(run);
+    await alWalk218Trace("thread_surface_ready", { via: "worker_walk", key: landedKey }, ref || null);
+
+    // --- SCRAPE: the landed page's executor runs the
+    // settle-aware verify poll + the landed judge and
+    // answers with a plain verdict.
+    cur.step = "scrape";
+    await alWalk218Save(run);
+    await alWalk218Trace("step_issued", { step: "scrape", key: landedKey }, ref || null);
+    const sc = await alWalk218Cmd(run.tabId, "SCRAPE", { cand: cand, key: landedKey }, ALWALK218_MS.scrape);
+    if (!sc || !sc.ok) {
+      await alWalk218Trace("step_timeout", { step: "scrape", key: landedKey }, ref || null);
+      row.outcome = "failed";
+      row.reason = "scrape_timeout";
+      run.counts.failed++;
+      cur.accounted = true;
+      await alWalk218Save(run);
+      await alWalk218Tail(run, row, cand, "step_timeout");
+      return;
+    }
+    await alWalk218Trace("step_answered", { step: "scrape", kind: sc.kind || "" }, ref || null);
+    if (sc.kind === "seen") {
+      row.outcome = sc.seenOutcome;
+      row.threadRef = sc.mintedRef || row.threadRef;
+      run.counts.skippedOld++;
+      cur.accounted = true;
+      const entries = [{ key: cand.key, state: sc.seenOutcome }];
+      const mk = alWalk218ThreadKeyOf(sc.mintedRef || "");
+      if (mk && mk !== cand.key) entries.push({ key: mk, state: sc.seenOutcome });
+      await alWalk218RegRecord(entries);
+      await alWalk218Save(run);
+      await alWalk218Tail(run, row, cand, "completed");
+      return;
+    }
+    if (sc.kind !== "capture" || !sc.capture) {
+      row.outcome = "failed";
+      row.reason = sc.kind === "fail" ? (sc.failReason || "empty") : (sc.kind || "empty");
+      run.counts.failed++;
+      cur.accounted = true;
+      await alWalk218Save(run);
+      await alWalk218Tail(run, row, cand, "completed");
+      return;
+    }
+
+    // --- FILE: in-process. The capture crosses no
+    // message channel to be filed — this worker calls
+    // its own handler — so no page can wait on a
+    // callback that never comes (RC-1's shape).
+    row.name = sc.name || "";
+    row.msgs = sc.msgs || 0;
+    row.threadRef = sc.mintedRef || row.threadRef;
+    cur.step = "file";
+    await alWalk218Save(run);
+    await alWalk218Trace("harvest_start", { msgs: (sc.capture.messages || []).length }, row.threadRef || null);
+    let result = null;
+    try {
+      result = await handleCaptureChat(
+        Object.assign({}, sc.capture, { auto: true, walkDiag217: true }),
+        { fromHubTab: false });
+    } catch (e) { result = null; }
+    const outcome = alWalk218Outcome(result);
+    row.outcome = outcome;
+    if (outcome === "captured") run.counts.captured++;
+    else if (outcome === "deleted" || outcome === "skip") run.counts.skippedOld++;
+    else { run.counts.failed++; row.reason = alWalk218OutcomeReason(result) || "send_failed"; }
+    cur.accounted = true;
+    await alWalk218Trace("harvest_done", {
+      outcome: outcome,
+      added: result && typeof result.added === "number" ? result.added : null,
+      skipped: (result && result.skipped) || ""
+    }, row.threadRef || null);
+    if (outcome !== "failed") await alWalk218RegRecord([{ key: cand.key, state: outcome }]);
+    await alWalk218Save(run);
+    await alWalk218Tail(run, row, cand, "completed");
+  } catch (e) {
+    const reason = (e && e.walk218) || "visit_error";
+    if (!cur.accounted) {
+      row.outcome = "failed";
+      row.reason = reason;
+      run.counts.failed++;
+      cur.accounted = true;
+    }
+    if (reason === "nav_timeout") {
+      await alWalk218Trace("step_timeout", { step: cur.step }, ref || null);
+    }
+    await alWalk218Save(run);
+    await alWalk218Tail(run, row, cand, reason === "nav_timeout" ? "step_timeout" : "exception");
+  }
+}
+
+// The visit TAIL, worker-driven — runs exactly once
+// per candidate on every path out of a visit:
+//  1. back to a list surface (the page's own back
+//     step first; the worker's tabs.update if the
+//     page cannot answer or cannot get back);
+//  2. the owed restore, when this visit opened a
+//     thread that was unread at collection —
+//     restored and VERIFIED by an independent row
+//     read; a restore that does not verify (or a
+//     marker that positively reads back READ) fails
+//     the candidate and stops the walk;
+//  3. exactly one outcome trace.
+async function alWalk218Tail(run, row, cand, reason) {
+  const cur = run.cur || {};
+  const ref = row.threadRef || cand.threadRef || null;
+  cur.step = "tail";
+  await alWalk218Save(run);
+  await alWalk218Trace("tail_entered", { reason: reason || "completed", worker: true }, ref);
+
+  let backOk = false, backMethod = "";
+  await alWalk218Trace("back_attempt", { method: "goto_list" }, ref);
+  const url0 = await alWalk218TabUrl(run.tabId);
+  if (url0 === null) {
+    backMethod = "tab_gone";
+  } else if (!alWalk218ThreadKeyOf(url0)) {
+    backOk = true;
+    backMethod = "already_list";
+  } else {
+    const gl = await alWalk218Cmd(run.tabId, "GOTO_LIST", {}, ALWALK218_MS.back);
+    if (gl && gl.ok && gl.back) { backOk = true; backMethod = "cmd"; }
+    if (!backOk) {
+      // The worker recovers the tab itself — this
+      // never depends on a page surviving.
+      await alWalk218Trace("recover_home", { method: "tabs_update" }, ref);
+      backMethod = "tabs_update";
+      try {
+        await chrome.tabs.update(run.tabId, { url: ALWALK218_LIST_URL });
+        backOk = true;
+      } catch (e) { backOk = false; backMethod = "tabs_update_failed"; }
+      if (backOk) {
+        await alWalk218WaitAnnounce(run.tabId,
+          a => a.surface === "msg_list" || a.surface === "inbox", ALWALK218_MS.backAnnounce);
+      }
+    }
+  }
+  row.close = backMethod;
+  await alWalk218Trace("back_result", { method: backMethod, ok: backOk }, ref);
+  if (!backOk && backMethod !== "tab_gone") {
+    if (!row.reason) row.reason = "return_failed";
+    run.stop = true;
+    run.stopText = "Walk stopped — couldn't get back to the inbox";
+  }
+
+  if (cur.wasUnread && cur.opened) {
+    await alWalk218Trace("restore_attempt", { key: cand.key || "" }, ref);
+    const rs = await alWalk218Cmd(run.tabId, "RESTORE", { cand: cand }, ALWALK218_MS.restore);
+    const restored = !!(rs && rs.ok && rs.restored);
+    let marker = null;
+    const ru = await alWalk218Cmd(run.tabId, "ROW_UNREAD",
+      { key: cur.threadKey || alWalk218ThreadKeyOf(cand.threadRef || "") }, ALWALK218_MS.read);
+    if (ru && ru.ok && ru.found) marker = !!ru.unread;
+    await alWalk218Trace("restore_verify", { restored: restored, marker: marker }, ref);
+    await alWalk218Trace("restore_result", { restored: restored, marker: marker }, ref);
+    if (restored && marker !== false) {
+      row.unread = "restored";
+    } else {
+      row.unread = "restore_failed";
+      if (row.outcome === "captured") run.counts.captured--;
+      else if (row.outcome === "deleted" || row.outcome === "skip") run.counts.skippedOld--;
+      if (row.outcome !== "failed") run.counts.failed++;
+      row.outcome = "failed";
+      row.reason = "unread_restore_failed";
+      run.stop = true;
+      run.stopText = "Walk stopped — an opened chat could not be marked unread again";
+    }
+  }
+
+  // Exactly one outcome trace per visit: the flag is
+  // persisted BEFORE the trace is emitted, so a
+  // worker death in between loses the trace but can
+  // never duplicate it (the saved report row still
+  // carries the outcome).
+  cur.outcomeTraced = true;
+  await alWalk218Save(run);
+  try {
+    alTrace("cc_walk366_visit", ref, {
+      buyer: row.buyer || "", outcome: row.outcome || "", reason: row.reason || "",
+      msgs: row.msgs || 0, unread: row.unread || "", close: row.close || "", mv: row.mv || ""
+    });
+  } catch (e) { /* the walk_diag outcome below is the guarantee; this row is continuity */ }
+  await alWalk218Trace("visit_outcome", {
+    outcome: row.outcome || "", reason: row.reason || "",
+    unread: row.unread || "", close: row.close || ""
+  }, ref);
+  await alWalk218Trace("tail_exit", { stop: !!run.stop, outcome: row.outcome || "", reason: row.reason || "" }, ref);
+}
+
+// Run end: the report lands where it always has
+// (chrome.storage.local "luca_walk361_report" + the
+// walk361 candidate/summary trace rows, same shapes
+// as the retired alWalk360SaveReport wrote), the
+// run_end trace fires, the pill gets its label, and
+// the persisted state + watchdog alarm are cleared.
+async function alWalk218Finish(run, reason) {
+  run.phase = "done";
+  await alWalk218Save(run);
+  const report = { v: 161, at: Date.now(), counts: run.counts, stopped: !!run.stop, rows: run.rows };
+  try { await chrome.storage.local.set({ [ALWALK218_REPORT_KEY]: report }); } catch (e) { /* the traces still carry the run */ }
+  try {
+    for (const r of run.rows) {
+      alTrace("cc_walk361_candidate", r.threadRef || null, {
+        buyer: r.buyer || "", anchor: 0, claimed: 0, name: r.name || "", msgs: r.msgs || 0,
+        verdict: r.verdict || "", outcome: r.outcome || "", reason: r.reason || "",
+        close: r.close || "", cards: 0, label_banner: 0, polls: "", names: "", rejects: 0,
+        fn: "", idn: "", mv: r.mv || ""
+      });
+    }
+    alTrace("cc_walk361_summary", null, {
+      v: 161, new: run.counts.captured, seen: run.counts.skippedOld,
+      failed: run.counts.failed, stopped: run.stop ? 1 : 0
+    });
+  } catch (e) { /* traces are best-effort */ }
+  await alWalk218Trace("run_end", {
+    reason: reason || "", captured: run.counts.captured, seen: run.counts.skippedOld,
+    failed: run.counts.failed, stopped: !!run.stop
+  }, null);
+  const label = run.stopText ||
+    ("Walk ✓ " + run.counts.captured + " new · " + run.counts.skippedOld + " seen · " + run.counts.failed + " failed");
+  const okFlag = run.stop ? false : (run.counts.captured > 0 ? true : (run.counts.failed > 0 ? false : true));
+  await alWalk218Cmd(run.tabId, "SET_LABEL", { text: label, okFlag: okFlag }, ALWALK218_MS.label);
+  await alWalk218Clear();
+}
+
+// Recovery: a persisted run with no live drive is an
+// orphan (the worker was suspended/killed mid-run).
+// Close it out safely — drive the tab home, attempt
+// the owed restore, give the interrupted candidate
+// its one outcome trace, end the run — and NEVER
+// resume the queue on a stale snapshot.
+async function alWalk218Recover(why) {
+  if (alWalk218Mem.recovering) return;
+  const run = await alWalk218Load();
+  if (!run) {
+    try { await chrome.alarms.clear(ALWALK218_ALARM); } catch (e) { /* ignore */ }
+    return;
+  }
+  if (alWalk218Mem.driving && (Date.now() - (run.updatedAt || 0)) < ALWALK218_STALE_MS) {
+    return; // a live drive owns this run; the watchdog is only a backstop
+  }
+  alWalk218Mem.recovering = true;
+  try {
+    run.phase = "recovering";
+    await alWalk218Save(run);
+    await alWalk218Trace("recover_home", { why: why || "", runId: run.runId, method: "close_out" }, null);
+    const cur = run.cur;
+    const url = await alWalk218TabUrl(run.tabId);
+    if (url === null) {
+      // The tab is gone: no restore is possible and
+      // nothing can be driven. Say so in the traces
+      // and close the run.
+      if (cur && !cur.outcomeTraced) {
+        const row = run.rows[cur.rowIdx] || { buyer: "", outcome: "failed", reason: "", msgs: 0, unread: "", close: "", threadRef: "" };
+        if (!cur.accounted) { row.outcome = "failed"; run.counts.failed++; cur.accounted = true; }
+        row.reason = row.reason || "tab_gone";
+        row.close = "tab_gone";
+        await alWalk218Trace("restore_result", { restored: false, marker: null, impossible: "tab_gone" },
+          row.threadRef || null);
+        cur.outcomeTraced = true;
+        await alWalk218Save(run);
+        await alWalk218Trace("visit_outcome", { outcome: row.outcome || "", reason: row.reason, recovered: true }, row.threadRef || null);
+      }
+      run.stop = true;
+      run.stopText = "Walk stopped — the walk tab was closed";
+      await alWalk218Finish(run, "tab_gone");
+      return;
+    }
+    // Drive the tab home first — before any restore
+    // attempt and before anything else touches it.
+    if (alWalk218ThreadKeyOf(url) || cur) {
+      try { await chrome.tabs.update(run.tabId, { url: ALWALK218_LIST_URL }); } catch (e) { /* the restore cmd will fail honestly if the page is wrong */ }
+      await alWalk218WaitAnnounce(run.tabId,
+        a => a.surface === "msg_list" || a.surface === "inbox", ALWALK218_MS.backAnnounce);
+    }
+    if (cur && !cur.outcomeTraced) {
+      const row = run.rows[cur.rowIdx] || { buyer: "", outcome: "failed", reason: "", msgs: 0, unread: "", close: "", threadRef: "" };
+      if (cur.wasUnread && cur.opened) {
+        const cand = (run.queue && run.queue[run.idx]) || {};
+        const rs = await alWalk218Cmd(run.tabId, "RESTORE", { cand: cand }, ALWALK218_MS.restore);
+        const restored = !!(rs && rs.ok && rs.restored);
+        let marker = null;
+        const ru = await alWalk218Cmd(run.tabId, "ROW_UNREAD",
+          { key: cur.threadKey || alWalk218ThreadKeyOf(cand.threadRef || "") }, ALWALK218_MS.read);
+        if (ru && ru.ok && ru.found) marker = !!ru.unread;
+        await alWalk218Trace("restore_result", { restored: restored, marker: marker, recovered: true }, row.threadRef || null);
+        if (restored && marker !== false) {
+          row.unread = "restored";
+        } else {
+          row.unread = "restore_failed";
+          if (row.outcome === "captured") run.counts.captured--;
+          else if (row.outcome === "deleted" || row.outcome === "skip") run.counts.skippedOld--;
+          if (row.outcome !== "failed") run.counts.failed++;
+          row.outcome = "failed";
+          if (!row.reason) row.reason = "unread_restore_failed";
+        }
+      }
+      if (!cur.accounted) {
+        row.outcome = "failed";
+        if (!row.reason) row.reason = "worker_restart";
+        run.counts.failed++;
+        cur.accounted = true;
+      }
+      if (!row.close) row.close = "recovered_home";
+      cur.outcomeTraced = true;
+      run.cur = cur;
+      await alWalk218Save(run);
+      try {
+        alTrace("cc_walk366_visit", row.threadRef || null, {
+          buyer: row.buyer || "", outcome: row.outcome || "", reason: row.reason || "",
+          msgs: row.msgs || 0, unread: row.unread || "", close: row.close || "", mv: row.mv || ""
+        });
+      } catch (e) { /* continuity only */ }
+      await alWalk218Trace("visit_outcome", { outcome: row.outcome || "", reason: row.reason || "", recovered: true }, row.threadRef || null);
+    }
+    run.stop = true;
+    if (!run.stopText) run.stopText = "Walk stopped — the helper restarted mid-walk";
+    run.cur = null;
+    await alWalk218Finish(run, "worker_restart");
+  } catch (e) {
+    // A failed recovery leaves the persisted state in
+    // place; the next alarm tick or startup retries.
+  } finally {
+    alWalk218Mem.recovering = false;
+  }
+}
+// [CAPTURE-WALKWORKER-218-END]
 
 // [CAPTURE-HEARTBEAT-215 / D3] LIST HEARTBEAT.
 // Rig fact, 2027-01-01: a background Facebook tab's list
@@ -3181,14 +3978,21 @@ async function lucaHeartbeat215() {
     if (!(await lucaCaptureEnabled392(userId))) return; // gate off — the heartbeat does not exist
     const store = await chrome.storage.local.get(["luca_pending_delivery"]);
     const deliveryBusy215 = !!store.luca_pending_delivery;
+    // [CAPTURE-WALKWORKER-218] A tab a worker walk run is
+    // driving is walk-busy BY DEFINITION — the walk lives
+    // in this worker now, so the page's own probe (which
+    // reads the retired in-page walk state) can no longer
+    // see it. The persisted run names its tab.
+    const walkRun218 = await alWalk218Load();
     const tabs = await chrome.tabs.query({ url: ["https://www.facebook.com/*"] });
     for (const tab of tabs) {
       const surface = alListSurface215(tab && tab.url);
+      const tabWalk218 = !!(walkRun218 && tab && tab.id != null && walkRun218.tabId === tab.id);
       const decision = alHeartbeatDecision215({
         gateOn: true,
         surface: surface,
         active: !!(tab && tab.active),
-        walkBusy: false,
+        walkBusy: tabWalk218,
         deliveryBusy: deliveryBusy215
       });
       if (!decision.reload) continue;
@@ -3212,7 +4016,7 @@ async function lucaHeartbeat215() {
         gateOn: true,
         surface: surface,
         active: !!(tab && tab.active),
-        walkBusy: !(probe && probe.ok === true) || !!probe.walk,
+        walkBusy: tabWalk218 || !(probe && probe.ok === true) || !!probe.walk,
         deliveryBusy: deliveryBusy215 || !!(probe && probe.delivering)
       });
       if (!probed.reload) continue;
@@ -15105,9 +15909,11 @@ chrome.runtime.onStartup.addListener(() => {
   alHubSelfRefreshOnVersionChange();
   checkQueue();
   checkDwsSyncSafe();
+  alWalk218Recover("startup"); // [CAPTURE-WALKWORKER-218] close out a walk run orphaned by a worker/browser restart before anything else touches its tab
 });
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === POLL_ALARM) { checkQueue(); checkOutboundReplies(); checkDwsSyncSafe(); lucaAutoReplyProcessPending(); lucaAutoReplyProcessCandidates(); lucaAutoReply2ProcessPending(); lucaHeartbeat215(); /*LUCA2*/ } // [CAPTURE-REVIVE-213] processors restored; each self-gates on lucaCaptureEnabled392(). [CAPTURE-HEARTBEAT-215 / D3] the list heartbeat rides this same ~60s alarm (see lucaHeartbeat215) and self-gates identically.
+  if (alarm.name === POLL_ALARM) { checkQueue(); checkOutboundReplies(); checkDwsSyncSafe(); lucaAutoReplyProcessPending(); lucaAutoReplyProcessCandidates(); lucaAutoReply2ProcessPending(); lucaHeartbeat215(); alWalk218Recover("poll"); /*LUCA2*/ } // [CAPTURE-REVIVE-213] processors restored; each self-gates on lucaCaptureEnabled392(). [CAPTURE-HEARTBEAT-215 / D3] the list heartbeat rides this same ~60s alarm (see lucaHeartbeat215) and self-gates identically. [CAPTURE-WALKWORKER-218] the poll tick also backstops walk recovery (a no-op unless an orphaned run is persisted).
+  if (alarm.name === ALWALK218_ALARM) { alWalk218Recover("alarm"); } // [CAPTURE-WALKWORKER-218] the walk watchdog: an orphaned run is closed out (tab home, owed restore attempted, outcome traced), never silently abandoned
 });
 
 // The app is served from two first-party origins: the custom domain
@@ -15303,6 +16109,31 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
       const ok = await alTraceNow217(message);
       try { sendResponse({ ok: ok }); } catch (e) { /* page moved on */ }
+    })();
+    return true;
+  }
+  // [CAPTURE-WALKWORKER-218] The walk executor's announce:
+  // every capture page load / URL change reports its surface
+  // + thread key + document id. The worker's walk driver
+  // matches announces against the step it is waiting on —
+  // a replaced page resuming the walk is this message.
+  // Fire-and-forget: no response is owed.
+  if (message.type === "AUTOLAUNCH_WALK_ANNOUNCE") {
+    if (!(sender && sender.tab && sender.tab.id != null && /^https:\/\/www\.facebook\.com\//.test(sender.tab.url || ""))) return false;
+    alWalk218NoteAnnounce(sender.tab.id, message);
+    return false;
+  }
+  // [CAPTURE-WALKWORKER-218] The Capture button now only
+  // ASKS the worker to start a walk run on its tab — the
+  // run itself lives in the worker ([CAPTURE-WALKWORKER-218]
+  // driver region). The reply reports whether the run
+  // started; the button shows the refusal reason if not.
+  if (message.type === "AUTOLAUNCH_WALK_START") {
+    if (!(sender && sender.tab && sender.tab.id != null && /^https:\/\/www\.facebook\.com\//.test(sender.tab.url || ""))) return false;
+    (async () => {
+      let resp = { ok: false, reason: "start_failed" };
+      try { resp = await alWalk218Start(sender.tab.id, sender.tab.url || ""); } catch (e) { /* resp stands */ }
+      try { sendResponse(resp); } catch (e) { /* page moved on */ }
     })();
     return true;
   }
