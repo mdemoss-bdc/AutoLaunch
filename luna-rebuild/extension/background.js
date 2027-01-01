@@ -3015,7 +3015,7 @@ async function handleCaptureChat(capture, opts) {
 // Any other account, any older helper, any absent/NULL/failed read
 // stays OFF, exactly as the retirement left it.
 const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
-const CAPTURE_REVIVE_MIN_VERSION = "2.1.215"; // [CAPTURE-HEARTBEAT-215] floor bumped with the build, per the release pattern (an older helper can never run the list-harvest/heartbeat/verify-reload lanes)
+const CAPTURE_REVIVE_MIN_VERSION = "2.1.216"; // [CAPTURE-WALK-216] floor bumped with the build, per the release pattern (an older helper can never run the bounded visit lifecycle)
 function alVersionCmp213(a, b) {
   const pa = String(a || "").split(".").map(x => parseInt(x, 10) || 0);
   const pb = String(b || "").split(".").map(x => parseInt(x, 10) || 0);
@@ -4513,7 +4513,7 @@ let outboundBusy = false;
 async function checkOutboundReplies() {
   // [CAPTURE-REVIVE-213] The Item 4 early return is removed; the
   // claim engine runs again, behind lucaCaptureEnabled392() (pilot
-  // owner + helper >= 2.1.215 + stored flag) at its head below.
+  // owner + helper >= 2.1.216 + stored flag) at its head below.
   if (outboundBusy) return;
   outboundBusy = true;
   try {

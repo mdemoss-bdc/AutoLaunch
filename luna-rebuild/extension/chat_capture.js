@@ -2685,13 +2685,33 @@
     }
     try {
       collectThreadStubs().forEach(function (c) {
+        var key216 = threadKeyOf(c.threadUrl || "");
+        // [CAPTURE-WALK-216 / RC-2] The anchor lane used to
+        // hardcode unread: null, so the walk never knew an
+        // anchor candidate was UNREAD at collection: branch B
+        // never applied to it and the end-of-visit restore was
+        // skipped by construction — the 2027-01-01 rig visit
+        // (folder view, anchor lane) left its thread's marker
+        // cleared with no restore ever owed. Read the marker
+        // and the row's snippet off the row element NOW, while
+        // the list is in front of us: the marker decides the
+        // restore, the snippet is the visit's completeness
+        // check (RC-3). Unknown stays null — never a guess.
+        var el216 = null;
+        try {
+          var links216 = document.querySelectorAll('a[href*="/messages/t/"]');
+          for (var li216 = 0; li216 < links216.length; li216++) {
+            if (threadKeyOf(links216[li216].href || "") === key216) { el216 = links216[li216]; break; }
+          }
+        } catch (e) { el216 = null; }
         push({
           kind: "anchor",
-          threadKey: threadKeyOf(c.threadUrl || ""),
+          threadKey: key216,
           threadRef: c.threadUrl || "",
           buyerName: c.buyerName || "",
           vehicleLabel: c.vehicleText || "",
-          unread: null
+          snippet: el216 ? (walk365ParseRowText(textOf(el216)).snippet || "") : "",
+          unread: el216 ? (alWalkRowUnread213(el216) ? true : null) : null
         });
       });
     } catch (e) { /* one lane failing never blocks the other */ }
@@ -3800,16 +3820,48 @@
   // out. Returns the last verify; its
   // capture may still be null when the
   // page never became readable.
+  // [CAPTURE-WALK-216 / RC-3] Completeness of a landed
+  // thread's capture: when the candidate carries a list
+  // snippet — the thread's latest line as the list showed
+  // it — the capture is complete only when its own last
+  // message agrees with that snippet. No snippet, no check
+  // (the settle rule below still applies).
+  function alWalk366CaptureComplete(cand, cap) {
+    if (!cap || !cap.messages || !cap.messages.length) return false;
+    var snip = (cand && cand.snippet) || "";
+    if (!snip) return true;
+    var last = cap.messages[cap.messages.length - 1];
+    return walk365SnippetAgree(snip, (last && last.body) || "");
+  }
   async function alWalk365VerifyPoll(cand, ms) {
     var end = Date.now() + ms;
-    var ver = null;
+    var ver = null, best = null, prevCount = -1, stablePolls = 0;
     while (Date.now() < end) {
       await walk357WaitMs(400);
       ver = alWalk364Verify(cand);
       var cap = ver && ver.capture;
-      if (cap && cap.isolated356 && (ver.name || (cap.messages && cap.messages.length) || cap.vehicleText)) return ver;
+      if (!cap || !cap.isolated356 || !(ver.name || (cap.messages && cap.messages.length) || cap.vehicleText)) {
+        prevCount = -1; stablePolls = 0;
+        continue;
+      }
+      // [CAPTURE-WALK-216 / RC-3] The old poll returned this
+      // FIRST readable scrape. Facebook paints a thread in
+      // beats, so that scrape can be a mid-render subset —
+      // on the 2027-01-01 rig visit it carried exactly one
+      // of the thread's two messages and the follow-up was
+      // never filed. Now the poll returns only when the
+      // render SETTLES: the message count holds across two
+      // consecutive polls AND the capture is complete
+      // against the candidate's snippet. The richest scrape
+      // seen is kept, so a budget expiry still returns more
+      // than the old first read ever did.
+      var n216 = (cap.messages || []).length;
+      if (!best || n216 > ((best.capture.messages || []).length)) best = ver;
+      if (n216 === prevCount) stablePolls++; else stablePolls = 0;
+      prevCount = n216;
+      if (stablePolls >= 1 && alWalk366CaptureComplete(cand, cap)) return ver;
     }
-    return ver;
+    return best || ver;
   }
   // The thread's listing state against the
   // candidate's label, for walk365Judge:
@@ -4191,6 +4243,305 @@
       return false;
     } catch (e) { return false; }
   }
+  // [CAPTURE-WALK-216] Visit lifecycle — root cause and fix.
+  // RC-1 (the silent death): the visit's filing step was
+  // `await sendCaptureTracked(cap)`. sendCapture resolves
+  // ONLY from the worker's sendMessage callback; the worker
+  // answers only after handleCaptureChat settles; and that
+  // handler awaits sbFetch — a bare fetch with NO timeout
+  // (background.js sbFetch; the file's one AbortController
+  // serves an unrelated call). On the 2027-01-01 rig visit
+  // the worker got partway (the insert landed, the phase-1
+  // decision row was written — both awaited INSIDE the
+  // handler) and a later await in that chain never settled:
+  // sendResponse never fired, the send promise never
+  // resolved, and the walk's per-candidate loop never
+  // advanced again. The walk's only outcome traces live in
+  // alWalk360SaveReport, AFTER the loop — so a mid-loop hang
+  // produced exactly the rig's evidence: no walk rows, the
+  // pill stuck on "Walking inbox…", walk357Running stuck
+  // true, and the tab abandoned on the thread (the route's
+  // own return had already failed, and nothing later in the
+  // visit ever navigates). Every wait inside the route
+  // itself is deadline-bounded in code; the send was the one
+  // unbounded await in the visit path. (The walk360 card
+  // machinery is NOT implicated in that visit: the candidate
+  // carried a real /t/ ref, so the route was
+  // alWalk365Direct — thread-page navigation + scrape; the
+  // dock/card flow never ran.)
+  var WALK366_SEND_TIMEOUT_MS = 20000;
+  // The deadline is a backstop, not a budget: every wait
+  // inside a healthy visit is already bounded (route nav
+  // 6s + verify 6s + return ~15s; the ViaList probe path's
+  // worst sum is ~91s; the filing send is bounded at 20s
+  // above), so 120s sits above every legitimate visit and
+  // fires only when something unbounded appears.
+  var WALK366_VISIT_TIMEOUT_MS = 120000;
+
+  // The walk's filing send, bounded. On timeout the visit
+  // reads the send as failed with reason send_timeout
+  // (walk357Outcome maps the unknown skipped code to
+  // "failed"; walk361OutcomeReason surfaces the code). A
+  // late worker answer is dropped HERE — sendCaptureTracked's
+  // own registry learning still runs whenever it lands,
+  // which is truthful bookkeeping, and it can never start
+  // another visit: the loop has moved on or stopped.
+  function alWalk366SendCapture(cap) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        resolve({ ok: false, skipped: "send_timeout" });
+      }, WALK366_SEND_TIMEOUT_MS);
+      function settle(resp) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(resp || null);
+      }
+      try {
+        var p = sendCaptureTracked(cap);
+        if (p && p.then) p.then(settle, function () { settle(null); });
+        else settle(p);
+      } catch (e) { settle(null); }
+    });
+  }
+
+  // One candidate's visit BODY: branch B, the route/dock,
+  // identity resolution, the (now bounded) filing send, and
+  // the outcome accounting — everything the walk did per
+  // candidate before .216, MINUS the return and the restore:
+  // the tail (alWalk366VisitTail) owns both, on every exit
+  // path, so no path can strand the tab in a thread or skip
+  // the marker. The body reports through `visit`:
+  // opened (a thread was actually entered), routeSeen (the
+  // route resolved it as already-seen; nothing was opened
+  // by the filing path), wasUnread, accounted (a terminal
+  // count was taken), closeCards / anchorCard / header (the
+  // return's luggage), stopWalk / stopText (its stop wish).
+  async function alWalk366VisitBody(cand, row360, counts, visit) {
+    // [CAPTURE-REVIVE-213 / S2] Branch B: on a surface
+    // with no mark-as-unread restore (anything that is
+    // not facebook.com/messages), the walk never opens a
+    // thread it knows is UNREAD — opening it would clear
+    // the rep's attention marker with no way back. The
+    // candidate is not recorded in the registry either:
+    // a later /messages walk can still take it.
+    var wasUnread213 = cand.unread === true;
+    visit.wasUnread = wasUnread213;
+    if (wasUnread213 && !/^\/messages(\/|$)/.test(window.location.pathname || "")) {
+      row360.outcome = "failed";
+      row360.reason = "unread_restore_unavailable";
+      counts.failed++;
+      visit.accounted = true;
+      return;
+    }
+    var fb364 = null; // [WALK364] this candidate's fallback result
+    // [WALK365] the Messages route runs FIRST (see [GLUE365]):
+    // on the real surface its result is the candidate's
+    // outcome; on a surface where it cannot navigate it fails
+    // soft (null) and the dock flow below decides, exactly as
+    // before .165 — the .164 ladder inside that flow stays a
+    // gated last resort, reachable only behind a route that
+    // produced nothing. A route capture flows into the if
+    // (cap) block untouched: its threadUrl already carries
+    // the minted real ref, so the identity resolution below
+    // resolves it and the fallback never triggers. A route
+    // seen outcome is accounted here, keyed to the REAL
+    // thread key the route proved on the thread page.
+    var mv365 = await alWalk365Route(cand, row360);
+    if (mv365) visit.opened = true;
+    var opened360 = null, cap = null, routeSeen365 = false;
+    if (mv365 && mv365.seenOutcome) {
+      row360.outcome = mv365.seenOutcome;
+      row360.threadRef = mv365.mintedRef || row360.threadRef;
+      counts.skippedOld++;
+      visit.accounted = true;
+      var seenKey365 = threadKeyOf(mv365.mintedRef || "") || cand.key;
+      var seenState365 = mv365.seenOutcome;
+      // [CAPTURE-REVIVE-213 / S7] Record the outcome under
+      // the candidate's OWN key first — that is the key the
+      // planner looks up. The old write recorded ONLY the
+      // minted numeric key, so an inbox-row candidate (whose
+      // cand.key is the "bl:" form) was re-walked on every
+      // run. The numeric key is still recorded alongside,
+      // for ref-carrying lookups.
+      await alWalk357UpdateRegistry(function (r) {
+        r[cand.key] = { at: Date.now(), state: seenState365 };
+        if (seenKey365 && seenKey365 !== cand.key) r[seenKey365] = { at: Date.now(), state: seenState365 };
+      });
+      routeSeen365 = true;
+    } else if (mv365 && mv365.ref) {
+      cap = mv365.capture;
+    } else {
+      opened360 = await alWalk357Open(cand, row360);
+      if (opened360) visit.opened = true;
+      cap = opened360 ? opened360.capture : null;
+    }
+    visit.routeSeen = routeSeen365;
+    visit.closeCards = opened360 ? opened360.closeCards : [];
+    visit.anchorCard = opened360 ? opened360.anchorCard : null;
+    visit.header = opened360 ? opened360.header : null;
+    if (routeSeen365) {
+      // [WALK365] resolved by the route as already-seen:
+      // nothing to send, nothing to harvest — only the
+      // return/restore/trace tail runs for this candidate.
+    } else if (cap) {
+      // v2.1.161: the capture's thread
+      // identity is resolved from REAL refs
+      // only — its own URL (the thread-page
+      // lane), the candidate's verified ref,
+      // the matched card's own thread
+      // anchor. With no real /t/<id>
+      // anywhere, the worker's merge guard
+      // would (rightly) drop the capture —
+      // so the walk does not send a doomed
+      // capture: the candidate fails here,
+      // honestly, as no_thread_id, and stays
+      // unrecorded (a later run may find
+      // the identity). A sent capture that
+      // the worker refuses reports the
+      // refusal's own code as its reason.
+      var ref361Run = walk361ResolveThreadRef(cap.threadUrl || "", cand.threadRef || "",
+                                              (opened360 && opened360.threadRef) || "");
+      // v2.1.164: no real identity anywhere
+      // is no longer the end of the road —
+      // the thread-page fallback ([GLUE364])
+      // opens the candidate's own thread
+      // page from its card, mints the id from
+      // the address bar and proves the page
+      // before the ref is trusted. A registry
+      // hit on the minted key skips the
+      // candidate as seen/deleted, no filing.
+      if (!ref361Run && opened360 && opened360.anchorCard) {
+        fb364 = await alWalk364IdentityFallback(cand, cap, opened360, row360);
+        if (fb364.capture) cap = fb364.capture;
+        if (fb364.ref) ref361Run = fb364.ref;
+      }
+      if (fb364 && fb364.seenOutcome) {
+        row360.outcome = fb364.seenOutcome;
+        row360.threadRef = fb364.mintedRef || row360.threadRef;
+        counts.skippedOld++;
+        visit.accounted = true;
+        var seenKey364 = cand.key;
+        var seenState364 = fb364.seenOutcome;
+        await alWalk357UpdateRegistry(function (r) { r[seenKey364] = { at: Date.now(), state: seenState364 }; });
+      } else if (!ref361Run) {
+        row360.outcome = "failed";
+        row360.reason = "no_thread_id";
+        counts.failed++;
+        visit.accounted = true;
+      } else {
+        if (ref361Run !== (cap.threadUrl || "")) {
+          cap = Object.assign({}, cap, { threadUrl: ref361Run });
+        }
+        row360.threadRef = ref361Run;
+        var resp = await alWalk366SendCapture(cap); // [CAPTURE-WALK-216 / RC-1] bounded: the raw sendCaptureTracked await was the rig hang
+        var outcome = walk357Outcome(resp);
+        row360.outcome = outcome;
+        if (outcome === "captured") counts.captured++;
+        else if (outcome === "deleted" || outcome === "skip") counts.skippedOld++;
+        else { counts.failed++; row360.reason = walk361OutcomeReason(resp) || "send_failed"; }
+        visit.accounted = true;
+        if (outcome !== "failed") {
+          var key = cand.key;
+          var state = outcome;
+          await alWalk357UpdateRegistry(function (r) { r[key] = { at: Date.now(), state: state }; });
+        }
+      }
+    } else {
+      counts.failed++;
+      visit.accounted = true;
+      if (!row360.reason) row360.reason = "empty";
+    }
+    // [WALK365] a route-diagnosed failure names the candidate
+    // when the dock flow's own accounting would otherwise
+    // blame the dock (no identity / empty harvest / the row
+    // itself gone): the route only sets failReason after
+    // actually landing somewhere, so an undiagnosed route
+    // (null) never triggers this, and a dock-decided failure
+    // keeps its own name.
+    if (!routeSeen365 && row360.outcome === "failed" && mv365 && mv365.failReason &&
+        (row360.reason === "no_thread_id" || row360.reason === "empty" || row360.reason === "row_not_found")) {
+      row360.reason = mv365.failReason;
+    }
+    if (fb364 && fb364.stopWalk) {
+      visit.stopWalk = true;
+      if (fb364.stopText) visit.stopText = fb364.stopText;
+    }
+    if (mv365 && mv365.stopWalk) {
+      visit.stopWalk = true;
+      if (mv365.stopText) visit.stopText = mv365.stopText;
+    }
+  }
+
+  // One candidate's visit TAIL — runs exactly once per
+  // candidate, on EVERY exit path (body finished, body
+  // threw, visit deadline hit):
+  //   1. finish the return — dock cards closed, and if the
+  //      tab is still sitting in a thread, back to the list
+  //      surface (a visit never leaves the tab in a thread);
+  //   2. if the candidate was unread at collection AND this
+  //      visit actually opened its thread, restore the
+  //      marker and VERIFY it (alWalkRestoreUnread213's own
+  //      final step); a restore that does not verify fails
+  //      the candidate and stops the walk — it never walks
+  //      on leaving markers cleared behind it;
+  //   3. trace the visit's ONE outcome row (walk366_visit).
+  // The end-of-walk alWalk360SaveReport still runs after
+  // the loop, as before; this trace is the per-visit
+  // guarantee that a visit can no longer pass in silence.
+  // Returns true when the walk must stop after this
+  // candidate; a stop text rides back on visit.stopText.
+  async function alWalk366VisitTail(cand, row360, counts, visit) {
+    var stop = !!visit.stopWalk;
+    var ret = await alWalk357Return(visit.closeCards || [],
+                                    visit.anchorCard || null,
+                                    visit.header || null);
+    row360.close = ret.strategy;
+    if (!ret.ok) {
+      row360.close = "FAILED";
+      if (!row360.reason) row360.reason = "close_failed";
+      stop = true;
+    }
+    if (threadKeyOf(window.location.href)) {
+      var back216 = await alWalk365BackToList();
+      row360.close = (row360.close || "") + (back216 ? "+list" : "+list_failed");
+      if (!back216) {
+        if (!row360.reason) row360.reason = "return_failed";
+        stop = true;
+      }
+    }
+    // [CAPTURE-REVIVE-213 / S2] A thread this run opened
+    // that was UNREAD when collected gets its marker
+    // restored and the restore VERIFIED. (The route-seen
+    // path opened nothing, so it owes no restore.)
+    if (visit.wasUnread && visit.opened && !visit.routeSeen) {
+      var restored216 = await alWalkRestoreUnread213(cand);
+      if (restored216) {
+        row360.unread = "restored";
+      } else {
+        row360.unread = "restore_failed";
+        if (row360.outcome === "captured") counts.captured--;
+        else if (row360.outcome === "deleted" || row360.outcome === "skip") counts.skippedOld--;
+        if (row360.outcome !== "failed") counts.failed++;
+        row360.outcome = "failed";
+        row360.reason = "unread_restore_failed";
+        stop = true;
+        visit.stopText = "Walk stopped — an opened chat could not be marked unread again";
+      }
+    }
+    try {
+      ccDlv("walk366_visit", {
+        buyer: row360.buyer || "", outcome: row360.outcome || "", reason: row360.reason || "",
+        msgs: row360.msgs || 0, unread: row360.unread || "", close: row360.close || "",
+        mv: row360.mv || ""
+      }, row360.threadRef || null);
+    } catch (e) { /* tracing is best-effort; the saved report still carries the row */ }
+    return stop;
+  }
+
   async function alWalk357Run(btn) {
     if (walk357Running) return;
     walk357Running = true;
@@ -4210,178 +4561,40 @@
                        anchor: false, claimed: false, name: "", msgs: 0, cards: 0, verdict: "",
                        outcome: "failed", reason: "", close: "", labelBanner: 0, idn: "", mv: "" };
         rows360.push(row360);
-        // [CAPTURE-REVIVE-213 / S2] Branch B: on a surface
-        // with no mark-as-unread restore (anything that is
-        // not facebook.com/messages), the walk never opens a
-        // thread it knows is UNREAD — opening it would clear
-        // the rep's attention marker with no way back. The
-        // candidate is not recorded in the registry either:
-        // a later /messages walk can still take it.
-        var wasUnread213 = cand.unread === true;
-        if (wasUnread213 && !/^\/messages(\/|$)/.test(window.location.pathname || "")) {
+        var visit = { opened: false, routeSeen: false, wasUnread: cand.unread === true, accounted: false,
+                      closeCards: [], anchorCard: null, header: null, stopWalk: false, stopText: "" };
+        // [CAPTURE-WALK-216] The body runs against a hard
+        // deadline. Any single await inside it that never
+        // settles — RC-1's unbounded send was the proven
+        // one — can no longer hold the walk hostage: the
+        // tail still runs exactly once, and a timed-out
+        // visit stops the walk rather than walking on from
+        // an unknown tab state. A body that resolves late
+        // keeps only its registry bookkeeping (inside
+        // sendCaptureTracked); it cannot start another
+        // visit, because the loop has already stopped.
+        var bodySettled216 = alWalk366VisitBody(cand, row360, counts, visit)
+          .then(function () { return true; }, function () { return true; });
+        var inTime216 = await Promise.race([
+          bodySettled216,
+          walk357WaitMs(WALK366_VISIT_TIMEOUT_MS).then(function () { return false; })
+        ]);
+        if (!visit.accounted) {
+          // The body died mid-visit (threw) or never
+          // finished: take the terminal count exactly once,
+          // here, so the row and the counts cannot disagree.
           row360.outcome = "failed";
-          row360.reason = "unread_restore_unavailable";
+          if (!row360.reason) row360.reason = inTime216 ? "visit_error" : "visit_timeout";
           counts.failed++;
-          continue;
+          visit.accounted = true;
         }
-        var fb364 = null; // [WALK364] this candidate's fallback result
-        // [WALK365] the Messages route runs FIRST (see [GLUE365]):
-        // on the real surface its result is the candidate's
-        // outcome; on a surface where it cannot navigate it fails
-        // soft (null) and the dock flow below decides, exactly as
-        // before .165 — the .164 ladder inside that flow stays a
-        // gated last resort, reachable only behind a route that
-        // produced nothing. A route capture flows into the if
-        // (cap) block untouched: its threadUrl already carries
-        // the minted real ref, so the identity resolution below
-        // resolves it and the fallback never triggers. A route
-        // seen outcome is accounted here, keyed to the REAL
-        // thread key the route proved on the thread page.
-        var mv365 = await alWalk365Route(cand, row360);
-        var opened360 = null, cap = null, routeSeen365 = false;
-        if (mv365 && mv365.seenOutcome) {
-          row360.outcome = mv365.seenOutcome;
-          row360.threadRef = mv365.mintedRef || row360.threadRef;
-          counts.skippedOld++;
-          var seenKey365 = threadKeyOf(mv365.mintedRef || "") || cand.key;
-          var seenState365 = mv365.seenOutcome;
-          // [CAPTURE-REVIVE-213 / S7] Record the outcome under
-          // the candidate's OWN key first — that is the key the
-          // planner looks up. The old write recorded ONLY the
-          // minted numeric key, so an inbox-row candidate (whose
-          // cand.key is the "bl:" form) was re-walked on every
-          // run. The numeric key is still recorded alongside,
-          // for ref-carrying lookups.
-          await alWalk357UpdateRegistry(function (r) {
-            r[cand.key] = { at: Date.now(), state: seenState365 };
-            if (seenKey365 && seenKey365 !== cand.key) r[seenKey365] = { at: Date.now(), state: seenState365 };
-          });
-          routeSeen365 = true;
-        } else if (mv365 && mv365.ref) {
-          cap = mv365.capture;
-        } else {
-          opened360 = await alWalk357Open(cand, row360);
-          cap = opened360 ? opened360.capture : null;
+        if (!inTime216) {
+          visit.stopWalk = true;
+          if (!visit.stopText) visit.stopText = "Walk stopped — a chat visit did not finish in time";
         }
-        if (routeSeen365) {
-          // [WALK365] resolved by the route as already-seen:
-          // nothing to send, nothing to harvest — only the
-          // return/stop tail below runs for this candidate.
-        } else if (cap) {
-          // v2.1.161: the capture's thread
-          // identity is resolved from REAL refs
-          // only — its own URL (the thread-page
-          // lane), the candidate's verified ref,
-          // the matched card's own thread
-          // anchor. With no real /t/<id>
-          // anywhere, the worker's merge guard
-          // would (rightly) drop the capture —
-          // so the walk does not send a doomed
-          // capture: the candidate fails here,
-          // honestly, as no_thread_id, and stays
-          // unrecorded (a later run may find
-          // the identity). A sent capture that
-          // the worker refuses reports the
-          // refusal's own code as its reason.
-          var ref361Run = walk361ResolveThreadRef(cap.threadUrl || "", cand.threadRef || "",
-                                                  (opened360 && opened360.threadRef) || "");
-          // v2.1.164: no real identity anywhere
-          // is no longer the end of the road —
-          // the thread-page fallback ([GLUE364])
-          // opens the candidate's own thread
-          // page from its card, mints the id from
-          // the address bar and proves the page
-          // before the ref is trusted. A registry
-          // hit on the minted key skips the
-          // candidate as seen/deleted, no filing.
-          if (!ref361Run && opened360 && opened360.anchorCard) {
-            fb364 = await alWalk364IdentityFallback(cand, cap, opened360, row360);
-            if (fb364.capture) cap = fb364.capture;
-            if (fb364.ref) ref361Run = fb364.ref;
-          }
-          if (fb364 && fb364.seenOutcome) {
-            row360.outcome = fb364.seenOutcome;
-            row360.threadRef = fb364.mintedRef || row360.threadRef;
-            counts.skippedOld++;
-            var seenKey364 = cand.key;
-            var seenState364 = fb364.seenOutcome;
-            await alWalk357UpdateRegistry(function (r) { r[seenKey364] = { at: Date.now(), state: seenState364 }; });
-          } else if (!ref361Run) {
-            row360.outcome = "failed";
-            row360.reason = "no_thread_id";
-            counts.failed++;
-          } else {
-            if (ref361Run !== (cap.threadUrl || "")) {
-              cap = Object.assign({}, cap, { threadUrl: ref361Run });
-            }
-            row360.threadRef = ref361Run;
-            var resp = await sendCaptureTracked(cap);
-            var outcome = walk357Outcome(resp);
-            row360.outcome = outcome;
-            if (outcome === "captured") counts.captured++;
-            else if (outcome === "deleted" || outcome === "skip") counts.skippedOld++;
-            else { counts.failed++; row360.reason = walk361OutcomeReason(resp) || "send_failed"; }
-            if (outcome !== "failed") {
-              var key = cand.key;
-              var state = outcome;
-              await alWalk357UpdateRegistry(function (r) { r[key] = { at: Date.now(), state: state }; });
-            }
-          }
-        } else {
-          counts.failed++;
-          if (!row360.reason) row360.reason = "empty";
-        }
-        // [WALK365] a route-diagnosed failure names the candidate
-        // when the dock flow's own accounting would otherwise
-        // blame the dock (no identity / empty harvest / the row
-        // itself gone): the route only sets failReason after
-        // actually landing somewhere, so an undiagnosed route
-        // (null) never triggers this, and a dock-decided failure
-        // keeps its own name.
-        if (!routeSeen365 && row360.outcome === "failed" && mv365 && mv365.failReason &&
-            (row360.reason === "no_thread_id" || row360.reason === "empty" || row360.reason === "row_not_found")) {
-          row360.reason = mv365.failReason;
-        }
-        var ret360 = await alWalk357Return(opened360 ? opened360.closeCards : [],
-                                            opened360 ? opened360.anchorCard : null,
-                                            opened360 ? opened360.header : null);
-        row360.close = ret360.strategy;
-        if (!ret360.ok) {
-          row360.close = "FAILED";
-          if (!row360.reason) row360.reason = "close_failed";
-          stopped360 = true;
-        }
-        // [CAPTURE-REVIVE-213 / S2] A thread this run opened
-        // that was UNREAD when collected gets its marker
-        // restored and the restore VERIFIED. A restore that
-        // does not verify counts the candidate as failed and
-        // stops the walk — it never walks on leaving markers
-        // cleared behind it. (The route-seen path opened
-        // nothing, so it owes no restore.)
-        if (wasUnread213 && !routeSeen365) {
-          var restored213 = await alWalkRestoreUnread213(cand);
-          if (restored213) {
-            row360.unread = "restored";
-          } else {
-            row360.unread = "restore_failed";
-            if (row360.outcome === "captured") counts.captured--;
-            else if (row360.outcome === "deleted" || row360.outcome === "skip") counts.skippedOld--;
-            if (row360.outcome !== "failed") counts.failed++;
-            row360.outcome = "failed";
-            row360.reason = "unread_restore_failed";
-            stopped360 = true;
-            stopText364 = "Walk stopped — an opened chat could not be marked unread again";
-          }
-        }
-        if (fb364 && fb364.stopWalk) {
-          stopped360 = true;
-          if (fb364.stopText) stopText364 = fb364.stopText;
-        }
-        if (mv365 && mv365.stopWalk) {
-          stopped360 = true;
-          if (mv365.stopText) stopText364 = mv365.stopText;
-        }
-        if (stopped360) break;
+        var stop216 = await alWalk366VisitTail(cand, row360, counts, visit);
+        if (visit.stopText) stopText364 = visit.stopText;
+        if (stop216) { stopped360 = true; break; }
       }
       alWalk360SaveReport({ v: 161, at: Date.now(), counts: counts, stopped: stopped360, rows: rows360 });
       if (btn) {
@@ -4398,6 +4611,7 @@
       walk357Running = false;
     }
   }
+
   // [WALK360-END]
  // [WALK357-END]
   // App-driven sync (v2.1.38): the AutoLaunch page asks (through the
