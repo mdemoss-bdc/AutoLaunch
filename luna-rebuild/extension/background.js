@@ -3165,7 +3165,7 @@ async function handleCaptureChat(capture, opts) {
 // Any other account, any older helper, any absent/NULL/failed read
 // stays OFF, exactly as the retirement left it.
 const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
-const CAPTURE_REVIVE_MIN_VERSION = "2.1.219"; // [CAPTURE-AUTOPULL-219] floor bumped with the build, per the release pattern (an older helper has no worker-driven walk and must never run capture) // [CAPTURE-WALKWORKER-218] was 2.1.218
+const CAPTURE_REVIVE_MIN_VERSION = "2.1.220"; // [CAPTURE-DIRECTVISIT-220] floor bumped with the build, per the release pattern (an older helper has no direct-visit walk and must never run capture) // [CAPTURE-AUTOPULL-219] was 2.1.219 // [CAPTURE-WALKWORKER-218] was 2.1.218
 function alVersionCmp213(a, b) {
   const pa = String(a || "").split(".").map(x => parseInt(x, 10) || 0);
   const pb = String(b || "").split(".").map(x => parseInt(x, 10) || 0);
@@ -3305,6 +3305,31 @@ async function lucaCaptureEnabled392(userId) {
 // an auto run is exactly "the messages filed", and
 // every auto visit still ends with exactly one
 // outcome trace.
+// [CAPTURE-DIRECTVISIT-220] Rider on the .219 design:
+// the .219 auto run still planned its visits by
+// RE-COLLECTING from the list — and on the main
+// /messages surface every Marketplace conversation
+// lives inside the collapsed grouped "Marketplace"
+// row, so the collector rendered ZERO candidates for
+// a thread the trigger had already named exactly
+// (live, 2027-01-01: auto_trigger for
+// t/2738404843286937 at 17:51:22Z, run_start at
+// 17:51:25Z, step_answered todo:0, run_end
+// captured:0). A plan that re-derives its work from
+// a surface that hides the work is the bug. Now the
+// fired keys ARE the plan: an auto run carries them
+// into the run (run.direct) and visits each by
+// DIRECT NAVIGATION to /messages/t/<key> — no
+// dependence on list-row visibility. A manual run
+// keeps its list scan but MERGES the same direct
+// candidates from the watch state, so a button run
+// cannot end "complete, captured 0" while a known
+// new-unread thread sits unvisited. And every start
+// refusal — gate, busy, surface — is traced with its
+// reason: the same morning's manual press on the
+// bare /messages surface went nowhere and left no
+// walk_diag row at all (the button never rendered
+// there; see onChatSurface in chat_capture.js).
 const ALWALK218_SESSION_KEY = "al_walk218_run";
 const ALWALK218_REG_KEY = "luca_walk361_registry";   // the page registry's key (WALK357_REG_KEY) — one registry, two writers, same shape
 const ALWALK218_REPORT_KEY = "luca_walk361_report";  // the old report's key (WALK361_REPORT_KEY)
@@ -3466,12 +3491,27 @@ async function alWalk218TabUrl(tabId) {
 async function alWalk218Start(tabId, tabUrl, opts219) {
   const st = await chrome.storage.local.get(["autolaunch_user_id"]);
   const userId = st && st.autolaunch_user_id;
-  if (!userId || !(await lucaCaptureEnabled392(userId))) return { ok: false, reason: "gate_off" };
-  if (alWalk218Mem.driving || alWalk218Mem.recovering) return { ok: false, reason: "walk_busy" };
+  // [CAPTURE-DIRECTVISIT-220] Every refusal is traced
+  // with its reason. Before this build a refused start
+  // existed only as a transient button label — or, on
+  // a surface where the button never rendered, as
+  // nothing at all: the 2027-01-01 manual press that
+  // went nowhere left no walk_diag row behind it. A
+  // refusal is a walk event like any other; it lands
+  // in helper_trace whichever lane asked.
+  const refuse220 = async (reason) => {
+    await alWalk218Trace("start_refused", {
+      reason: reason, auto: !!(opts219 && opts219.auto),
+      surface: alWalk218SurfaceOf(tabUrl)
+    }, null);
+    return { ok: false, reason: reason };
+  };
+  if (!userId || !(await lucaCaptureEnabled392(userId))) return refuse220("gate_off");
+  if (alWalk218Mem.driving || alWalk218Mem.recovering) return refuse220("walk_busy");
   const existing = await alWalk218Load();
-  if (existing) return { ok: false, reason: "walk_busy" };
+  if (existing) return refuse220("walk_busy");
   const run = {
-    v: 219,
+    v: 220,
     // [CAPTURE-AUTOPULL-219] auto === true marks a run
     // the list watch started by itself (no button). An
     // auto run owes NO unread restore and never stops
@@ -3481,6 +3521,13 @@ async function alWalk218Start(tabId, tabUrl, opts219) {
     // (button) run keeps the .218 restore discipline
     // exactly.
     auto: !!(opts219 && opts219.auto),
+    // [CAPTURE-DIRECTVISIT-220] An auto run started by
+    // the list watch carries the fired keys themselves
+    // ({key, text} entries): the drive plans its visits
+    // from them directly (alWalk220PlanDirect) instead
+    // of re-collecting from a list that may not render
+    // the threads. Empty on every other start.
+    direct: (opts219 && Array.isArray(opts219.direct)) ? opts219.direct.slice(0, 50) : [],
     runId: "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
     tabId: tabId, userId: userId,
     startedAt: Date.now(), updatedAt: Date.now(),
@@ -3504,21 +3551,63 @@ async function alWalk218Drive() {
     let run = await alWalk218Load();
     if (!run || run.phase !== "driving") return;
     if (!run.collected) {
-      await alWalk218Trace("step_issued", { step: "collect" }, null);
-      const col = await alWalk218Cmd(run.tabId, "COLLECT", {}, ALWALK218_MS.collect);
-      if (!col || !col.ok || !Array.isArray(col.todo)) {
-        await alWalk218Trace("step_timeout", { step: "collect" }, null);
-        run.stop = true;
-        run.stopText = "Walk stopped — the list did not answer";
-        await alWalk218Finish(run, "collect_failed");
-        return;
+      // [CAPTURE-DIRECTVISIT-220] An AUTO run that
+      // carries fired keys plans from THEM — no list
+      // round-trip at all. The .219 drive re-collected
+      // here and, on the main /messages surface (where
+      // Marketplace threads live inside the collapsed
+      // grouped row), collected zero rows for a thread
+      // the trigger had already named exactly.
+      if (run.auto && Array.isArray(run.direct) && run.direct.length) {
+        await alWalk218Trace("step_issued", { step: "collect", via: "direct" }, null);
+        const regD = await alWalk220RegLoad();
+        const planD = alWalk220PlanDirect(run.direct, regD, ALWALK220_DIRECT_CAP);
+        run.queue = planD.queue;
+        run.counts.skippedOld = planD.skipped.length;
+        run.collected = true;
+        await alWalk218Save(run);
+        await alWalk218Trace("step_answered", {
+          step: "collect", via: "direct", todo: planD.queue.length,
+          skippedRecorded: planD.skipped.length, deferred: planD.deferred.length
+        }, null);
+        for (const sk of planD.skipped) await alWalk220TraceDirectSkip(run, sk);
+        if (planD.deferred.length) await alWalk220RearmDeferred(planD.deferred);
+      } else {
+        await alWalk218Trace("step_issued", { step: "collect" }, null);
+        const col = await alWalk218Cmd(run.tabId, "COLLECT", {}, ALWALK218_MS.collect);
+        if (!col || !col.ok || !Array.isArray(col.todo)) {
+          await alWalk218Trace("step_timeout", { step: "collect" }, null);
+          run.stop = true;
+          run.stopText = "Walk stopped — the list did not answer";
+          await alWalk218Finish(run, "collect_failed");
+          return;
+        }
+        await alWalk218Trace("step_answered", { step: "collect", todo: col.todo.length }, null);
+        run.queue = col.todo;
+        run.counts.skippedOld = col.skippedOld || 0;
+        run.collected = true;
+        await alWalk218Save(run);
+        // [CAPTURE-DIRECTVISIT-220] MANUAL merge: the
+        // watch state can hold a genuinely new unread
+        // thread the list scan did not surface (the
+        // same collapsed-group blindness, on the
+        // button path). Those keys join the queue as
+        // direct visits under the same per-run cap —
+        // a manual run never ends "complete, captured
+        // 0" while such a key sits unvisited.
+        if (!run.auto) {
+          const mg = await alWalk220MergeWatch(run);
+          if (mg.added || mg.deferred.length || mg.skippedRecorded) {
+            await alWalk218Trace("direct_merge", {
+              added: mg.added, deferred: mg.deferred.length, skippedRecorded: mg.skippedRecorded
+            }, null);
+            if (mg.deferred.length) await alWalk220RearmDeferred(mg.deferred);
+            await alWalk218Save(run);
+          }
+        }
       }
-      await alWalk218Trace("step_answered", { step: "collect", todo: col.todo.length }, null);
-      run.queue = col.todo;
-      run.counts.skippedOld = col.skippedOld || 0;
-      run.collected = true;
-      await alWalk218Save(run);
     }
+    const queueWasEmpty220 = run.queue.length === 0;
     while (run.idx < run.queue.length && !run.stop) {
       const fresh = await alWalk218Load();
       if (!fresh || fresh.phase !== "driving") return; // recovery took the run — it owns the finish
@@ -3530,6 +3619,13 @@ async function alWalk218Drive() {
       if (!run.stop && run.idx < run.queue.length) {
         await new Promise(r => setTimeout(r, ALWALK218_MS.gap));
       }
+    }
+    // [CAPTURE-DIRECTVISIT-220] An empty plan is a
+    // traced fact, not a silent "complete": the .219
+    // live run ended captured:0 with nothing in the
+    // trace saying the queue had simply been empty.
+    if (queueWasEmpty220) {
+      await alWalk218Trace("queue_empty", { auto: !!run.auto, direct: (run.direct || []).length }, null);
     }
     await alWalk218Finish(run, run.stop ? "stopped" : "complete");
   } catch (e) {
@@ -3571,6 +3667,11 @@ async function alWalk218Visit(run) {
     // [CAPTURE-AUTOPULL-219] an auto run owes no
     // restore, so nothing is "owed" on its visits.
     unread_owed: cur.wasUnread && !run.auto, auto: !!run.auto,
+    // [CAPTURE-DIRECTVISIT-220] how this candidate was
+    // nominated: "list" (the collector saw its row) or
+    // "direct" (a fired/watch key, visited by direct
+    // navigation) — the traces keep the paths distinct.
+    via: cand.via || "list",
     snippet: String(cand.snippet || "").slice(0, 80), worker: true
   }, ref || null);
 
@@ -3844,7 +3945,8 @@ async function alWalk218Tail(run, row, cand, reason) {
   } catch (e) { /* the walk_diag outcome below is the guarantee; this row is continuity */ }
   await alWalk218Trace("visit_outcome", {
     outcome: row.outcome || "", reason: row.reason || "",
-    unread: row.unread || "", close: row.close || ""
+    unread: row.unread || "", close: row.close || "",
+    via: (cand && cand.via) || "list" // [CAPTURE-DIRECTVISIT-220] path marker, as on visit_start
   }, ref);
   await alWalk218Trace("tail_exit", { stop: !!run.stop, outcome: row.outcome || "", reason: row.reason || "" }, ref);
 }
@@ -3986,6 +4088,188 @@ async function alWalk218Recover(why) {
     alWalk218Mem.recovering = false;
   }
 }
+
+// [CAPTURE-DIRECTVISIT-220] — DIRECT-VISIT PLANNING.
+//
+// The helpers below plan visits from KEYS instead of
+// list rows. They share the page planner's rules
+// exactly (the harness pins the agreement): the
+// registry is consulted under the same storage key
+// and ANY recorded state skips the key (walk357Plan's
+// rule — "captured" was filed before, "deleted" is a
+// tombstone, "skip" is terminal), and a per-run cap
+// bounds new attempts (WALK357_CAP's value, mirrored
+// here because the constant lives in the page).
+const ALWALK220_WATCH_KEY = "al_autopull_watch_219"; // the list watch's storage key — owned by [CAPTURE-AUTOPULL-219], named here so the walk can read it
+const ALWALK220_DIRECT_CAP = 5; // mirrors WALK357_CAP (chat_capture.js): new-thread attempts per run
+
+// The registry, worker-side: same key, same shape
+// ({ at, state }) the page's alWalk357LoadRegistry
+// reads and alWalk218RegRecord writes.
+async function alWalk220RegLoad() {
+  try {
+    const got = await chrome.storage.local.get([ALWALK218_REG_KEY]);
+    const reg = got && got[ALWALK218_REG_KEY];
+    return (reg && typeof reg === "object") ? reg : {};
+  } catch (e) { return {}; }
+}
+
+// One direct candidate from a {key, text} entry. A
+// numeric key is a thread id: the candidate carries
+// its canonical ref and the visit navigates straight
+// to it. A "bl:" key has no id: the candidate carries
+// the buyer/listing identity parsed back out of the
+// key, and the visit takes the executor's id-less
+// path (list + OPEN_ROW) — which answers honestly
+// (no_row) when the row is not rendered, with the
+// outcome traced either way. The identity the page
+// planner would compute for the returned candidate
+// (walk357Identity) is the entry's key in both cases.
+function alWalk220DirectCand(entry) {
+  const key = String((entry && entry.key) || "");
+  if (!key) return null;
+  const text = String((entry && entry.text) || "");
+  if (/^\d+$/.test(key)) {
+    return {
+      kind: "direct", key: key, threadKey: key,
+      threadRef: "https://www.facebook.com/messages/t/" + key,
+      buyerName: "", vehicleLabel: "", snippet: text,
+      unread: true, via: "direct"
+    };
+  }
+  if (key.indexOf("bl:") === 0) {
+    const rest = key.slice(3);
+    const cut = rest.indexOf("|");
+    return {
+      kind: "direct", key: key, threadKey: "", threadRef: "",
+      buyerName: cut === -1 ? rest : rest.slice(0, cut),
+      vehicleLabel: cut === -1 ? "" : rest.slice(cut + 1),
+      snippet: text, unread: true, via: "direct"
+    };
+  }
+  return null;
+}
+
+// The direct plan (pure): registry members skip (any
+// state — walk357Plan's rule), duplicates collapse,
+// and the cap bounds the visit queue; the overflow
+// is returned as deferred so the caller can re-arm
+// it. Mirrors walk357Plan over the same inputs; the
+// harness pins the agreement.
+function alWalk220PlanDirect(entries, reg, cap) {
+  const queue = [], skipped = [], deferred = [];
+  const seen = {};
+  const n = (typeof cap === "number" && cap >= 0) ? Math.floor(cap) : 0;
+  for (const e of (Array.isArray(entries) ? entries : [])) {
+    const cand = alWalk220DirectCand(e);
+    if (!cand || seen[cand.key]) continue;
+    seen[cand.key] = 1;
+    if (reg && reg[cand.key]) { skipped.push({ cand: cand, state: String(reg[cand.key].state || "") }); continue; }
+    if (queue.length >= n) { deferred.push(cand); continue; }
+    queue.push(cand);
+  }
+  return { queue: queue, skipped: skipped, deferred: deferred };
+}
+
+// A fired key the registry already accounts for is
+// never navigated to: it gets its report row and its
+// ONE outcome trace here, in the plan phase, and is
+// not queued — so no second outcome can ever land
+// for it. The outcome vocabulary mirrors the landed
+// judge's seen verdicts (walk365Judge: a tombstone
+// reads "deleted", any other recorded state reads
+// "skip"); the raw state rides in the trace.
+async function alWalk220TraceDirectSkip(run, sk) {
+  const cand = sk.cand || {};
+  const state = String(sk.state || "");
+  const outcome = state === "deleted" ? "deleted" : "skip";
+  run.rows.push({
+    key: cand.key || "", buyer: cand.buyerName || "", threadRef: cand.threadRef || "",
+    anchor: false, claimed: false, name: "", msgs: 0, cards: 0, verdict: "",
+    outcome: outcome, reason: "already_recorded", close: "", labelBanner: 0, idn: "", mv: "", unread: ""
+  });
+  await alWalk218Save(run);
+  await alWalk218Trace("visit_outcome", {
+    outcome: outcome, reason: "already_recorded", recorded_state: state,
+    unread: "", close: "", via: "direct", skipped: true
+  }, cand.threadRef || null);
+}
+
+// Deferred direct keys are re-armed: their watch
+// entries are removed, so the next snippet batch
+// sees their lines as new again and re-fires them
+// (subject to the auto-start cooldown). Without the
+// re-arm a capped-out key would sit in the stored
+// state forever, its line never "changing" again.
+async function alWalk220RearmDeferred(deferred) {
+  const keys = (deferred || []).map(c => (c && c.key) || "").filter(Boolean);
+  if (!keys.length) return;
+  await alWalk218Trace("direct_deferred", { keys: keys.slice(0, 5), count: keys.length }, null);
+  try {
+    const got = await chrome.storage.local.get([ALWALK220_WATCH_KEY]);
+    const watch = (got && got[ALWALK220_WATCH_KEY] && typeof got[ALWALK220_WATCH_KEY] === "object") ? got[ALWALK220_WATCH_KEY] : {};
+    let changed = false;
+    for (const k of keys) { if (watch[k]) { delete watch[k]; changed = true; } }
+    if (changed) await chrome.storage.local.set({ [ALWALK220_WATCH_KEY]: watch });
+  } catch (e) { /* the trace above is the record; a lost re-arm costs a later pass, never a message */ }
+}
+
+// The watch state's mergeable entries: keys whose
+// stored line is a known-UNREAD, inbound, buyer-words
+// line — the same content guards the trigger diff
+// fires on (alAutoPull219Diff), read back from the
+// flags the diff now stores (u/o). Entries written
+// before 2.1.220 carry neither flag and read as
+// not-unread: they never merge.
+async function alWalk220WatchEntries() {
+  try {
+    const got = await chrome.storage.local.get([ALWALK220_WATCH_KEY]);
+    const watch = got && got[ALWALK220_WATCH_KEY];
+    if (!watch || typeof watch !== "object") return [];
+    const out = [];
+    for (const k of Object.keys(watch)) {
+      const e = watch[k];
+      if (!e || typeof e.text !== "string") continue;
+      if (e.u !== 1 || e.o === 1) continue;
+      const text = e.text;
+      if (text.trim().length < 2) continue;
+      if (lucaAutoReplyIsSystemLine(lucaAutoReplySnippetText(text))) continue;
+      if (alFurniture214(text)) continue;
+      if (alBareDomain217(text)) continue;
+      if (/^[.·]?\s*\d{1,3}\s*[mhdw]$/i.test(text)) continue;
+      out.push({ key: k, text: text });
+    }
+    return out;
+  } catch (e) { return []; }
+}
+
+// The MANUAL merge: watch keys the collected queue
+// does not already carry become direct candidates
+// under the run's remaining cap room. Registry
+// members among them are counted as skippedOld and
+// never queued — the page planner's exact treatment
+// of registry members among list candidates (they
+// get no per-candidate trace on this lane; the auto
+// lane's fired keys, an explicit work order, do —
+// see alWalk220TraceDirectSkip).
+async function alWalk220MergeWatch(run) {
+  const out = { added: 0, deferred: [], skippedRecorded: 0 };
+  const entries = await alWalk220WatchEntries();
+  if (!entries.length) return out;
+  const have = {};
+  for (const c of (run.queue || [])) { if (c && c.key) have[c.key] = 1; }
+  const fresh = entries.filter(e => !have[e.key]);
+  if (!fresh.length) return out;
+  const reg = await alWalk220RegLoad();
+  const room = Math.max(0, ALWALK220_DIRECT_CAP - (run.queue || []).length);
+  const plan = alWalk220PlanDirect(fresh, reg, room);
+  run.counts.skippedOld += plan.skipped.length;
+  out.skippedRecorded = plan.skipped.length;
+  out.added = plan.queue.length;
+  out.deferred = plan.deferred;
+  if (plan.queue.length) run.queue = (run.queue || []).concat(plan.queue);
+  return out;
+}
 // [CAPTURE-WALKWORKER-218-END]
 
 // [CAPTURE-AUTOPULL-219-BEGIN] — PULL-ONLY AUTOMATIC CAPTURE.
@@ -4025,9 +4309,13 @@ async function alWalk218Recover(why) {
 //     exists), at most one start attempt per snippet
 //     batch, and an auto-start cooldown keeps a
 //     churning inbox from starting back-to-back runs.
-//     The walk itself decides what to visit (the
-//     planner + registry, unchanged); the trigger only
-//     says "something new is out there".
+//     [CAPTURE-DIRECTVISIT-220] The fired keys ride
+//     into the run as its candidate set and are
+//     visited by direct navigation (see the walk
+//     region's .220 rider); before this build the
+//     trigger only said "something new is out there"
+//     and the walk re-planned from the list, which is
+//     what lost a fired thread the list never rendered.
 //
 //  3. NO RESTORE, NO AUTO-REPLY on this path. An auto
 //     run's visits owe no unread restore (see the
@@ -4089,7 +4377,15 @@ function alAutoPull219Diff(snippets, watch) {
     if (text.length < 2) continue;
     const prev = next[key];
     const changed = !prev || prev.text !== text;
-    next[key] = { text: text, at: Date.now() };
+    // [CAPTURE-DIRECTVISIT-220] The entry also records
+    // the two facts a later reader needs to know the
+    // line COULD fire (unread / outbound): the manual
+    // walk's direct merge (alWalk220WatchEntries) reads
+    // them back to find new-unread inbound threads the
+    // list scan never surfaced. Entries written before
+    // this build carry neither flag and read as
+    // not-unread — they simply never merge.
+    next[key] = { text: text, at: Date.now(), u: sn.unread === true ? 1 : 0, o: sn.direction === "out" ? 1 : 0 };
     if (!changed) continue;
     if (sn.unread !== true) continue;
     if (sn.direction === "out") continue;
@@ -4118,7 +4414,15 @@ async function alAutoPull219Watch(userId, snippets) {
   await chrome.storage.local.set({ [ALAUTOPULL219_WATCH_KEY]: d.next });
   if (!d.fire.length) return { fired: 0, started: null };
   await alWalk218Trace("auto_trigger", { keys: d.fire.slice(0, 5), count: d.fire.length }, null);
-  const started = await alAutoPull219MaybeStart(userId);
+  // [CAPTURE-DIRECTVISIT-220] The fired keys THEMSELVES
+  // ride into the run ({key, text} out of the state
+  // just stored): they are the run's candidate set,
+  // visited by direct navigation. The .219 trigger
+  // only said "something new is out there" and let
+  // the walk re-derive its work from the list — the
+  // re-derivation is what lost the Passport thread.
+  const started = await alAutoPull219MaybeStart(userId,
+    d.fire.map(k => ({ key: k, text: (d.next[k] && d.next[k].text) || "" })));
   return { fired: d.fire.length, started: started };
 }
 
@@ -4167,16 +4471,30 @@ async function alCaptureTab219Ensure(why) {
 // no run in flight (manual or auto — the .218 start
 // re-checks), the auto-start cooldown respected, and
 // the capture tab standing on a list surface.
-async function alAutoPull219MaybeStart(userId) {
-  if (!userId || !(await lucaCaptureEnabled392(userId))) return { started: false, reason: "gate_off" };
-  if (alWalk218Mem.driving || alWalk218Mem.recovering) return { started: false, reason: "walk_busy" };
+// [CAPTURE-DIRECTVISIT-220] The run is started WITH
+// the fired keys (fireEntries): they are its whole
+// candidate set (see the rider on alAutoPull219Watch).
+async function alAutoPull219MaybeStart(userId, fireEntries) {
+  // [CAPTURE-DIRECTVISIT-220] The trigger lane's own
+  // refusals are traced too (auto_start_refused): a
+  // fired trigger that never became a run was as
+  // silent as a refused button press before this
+  // build. Refusals INSIDE alWalk218Start trace
+  // themselves (start_refused) and are not doubled
+  // here — refuse219 wraps only these pre-checks.
+  const refuse219 = async (reason) => {
+    await alWalk218Trace("auto_start_refused", { reason: reason }, null);
+    return { started: false, reason: reason };
+  };
+  if (!userId || !(await lucaCaptureEnabled392(userId))) return refuse219("gate_off");
+  if (alWalk218Mem.driving || alWalk218Mem.recovering) return refuse219("walk_busy");
   const existing = await alWalk218Load();
-  if (existing) return { started: false, reason: "walk_busy" };
+  if (existing) return refuse219("walk_busy");
   const lastGot = await chrome.storage.local.get([ALAUTOPULL219_LAST_KEY]);
   const last = (lastGot && lastGot[ALAUTOPULL219_LAST_KEY]) || 0;
-  if (Date.now() - last < ALAUTOPULL219_COOLDOWN_MS) return { started: false, reason: "cooldown" };
+  if (Date.now() - last < ALAUTOPULL219_COOLDOWN_MS) return refuse219("cooldown");
   const tabId = await alCaptureTab219Ensure("trigger");
-  if (tabId == null) return { started: false, reason: "no_tab" };
+  if (tabId == null) return refuse219("no_tab");
   // A just-created tab needs a beat to land on the
   // list; an existing one answers immediately. Poll
   // the tab's URL (never its page) for a list surface.
@@ -4184,14 +4502,14 @@ async function alAutoPull219MaybeStart(userId) {
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline) {
     const u = await alWalk218TabUrl(tabId);
-    if (u === null) return { started: false, reason: "tab_gone" };
+    if (u === null) return refuse219("tab_gone");
     url = u;
     if (alListSurface215(url)) break;
     await new Promise(r => setTimeout(r, 500));
   }
-  if (!alListSurface215(url)) return { started: false, reason: "no_list_surface" };
+  if (!alListSurface215(url)) return refuse219("no_list_surface");
   await chrome.storage.local.set({ [ALAUTOPULL219_LAST_KEY]: Date.now() });
-  const resp = await alWalk218Start(tabId, url, { auto: true });
+  const resp = await alWalk218Start(tabId, url, { auto: true, direct: Array.isArray(fireEntries) ? fireEntries : [] });
   return { started: !!(resp && resp.ok), reason: (resp && resp.reason) || "" };
 }
 // [CAPTURE-AUTOPULL-219-END]

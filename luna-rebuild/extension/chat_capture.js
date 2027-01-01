@@ -448,7 +448,20 @@
 
   function onChatSurface() {
     var p = window.location.pathname || "";
-    return p.indexOf("/messages/") === 0 || p.indexOf("/marketplace/inbox") === 0 || !!findChatPopup();
+    // [CAPTURE-DIRECTVISIT-220] The bare "/messages"
+    // pathname counts. Facebook serves the list at
+    // both spellings, and the walk's own list URL
+    // (ALWALK218_LIST_URL in the worker) is the bare
+    // one. The old test required the "/messages/"
+    // prefix, so on the bare surface injectButton
+    // returned early and the Capture button NEVER
+    // RENDERED there — the 2027-01-01 manual press on
+    // /messages had no button to press and left no
+    // trace anywhere. Every other surface test in
+    // this file (onInboxListSurface, alWalk365OnMsgList,
+    // the worker's alListSurface215) already accepts
+    // the bare path; this was the one holdout.
+    return p === "/messages" || p.indexOf("/messages/") === 0 || p.indexOf("/marketplace/inbox") === 0 || !!findChatPopup();
   }
 
   function textOf(el) {
