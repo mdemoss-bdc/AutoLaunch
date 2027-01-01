@@ -2932,11 +2932,13 @@ async function handleCaptureChat(capture, opts) {
 // on. The app's paste-in flow is the only message
 // intake while capture is parked.
 async function lucaCaptureEnabled392(userId) {
-  if (!userId) return false;
-  try {
-    const rows = await sbGet(`user_settings?user_id=eq.${userId}&select=luca_capture_enabled`);
-    return !!(rows && rows[0] && rows[0].luca_capture_enabled === true);
-  } catch (e) { return false; }
+  // RETIRED 2026-12-31 (Item 4, Matthew's decision): chat capture
+  // is retired. This gate — the single check every capture,
+  // snippet-sync and auto-reply path in this worker consults —
+  // now returns false unconditionally and never reads the stored
+  // luca_capture_enabled value. Capture cannot be revived by a
+  // settings row; it would take a new helper build.
+  return false;
 }
 
 // Snippet sync (v2.1.33): the inbox LIST only shows each conversation's
@@ -4074,6 +4076,13 @@ async function lucaAutoReplyProcessCandidates() {
 // a half-sent state must never resend itself.
 let outboundBusy = false;
 async function checkOutboundReplies() {
+  // RETIRED 2026-12-31 (Item 4, Matthew's decision): outbound reply
+  // delivery is retired. This claim engine never runs: it does not
+  // read closer_messages, never claims a queued row, and never
+  // hands anything to a Facebook tab. Rows already in the table
+  // are left exactly as they are. The early return below is the
+  // retirement; the body under it is unreachable.
+  return;
   if (outboundBusy) return;
   outboundBusy = true;
   try {
@@ -14501,7 +14510,7 @@ chrome.runtime.onStartup.addListener(() => {
   checkDwsSyncSafe();
 });
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === POLL_ALARM) { checkQueue(); checkOutboundReplies(); checkDwsSyncSafe(); lucaAutoReplyProcessPending(); lucaAutoReplyProcessCandidates(); lucaAutoReply2ProcessPending(); /*LUCA2*/ }
+  if (alarm.name === POLL_ALARM) { checkQueue(); checkDwsSyncSafe(); } // Item 4 retirement 2026-12-31: outbound-claim and Luca auto-reply processors no longer run on the poll alarm.
 });
 
 // The app is served from two first-party origins: the custom domain
@@ -14648,63 +14657,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === "AUTOLAUNCH_CAPTURE_CHAT" && message.capture) {
-    // Only the capture script on facebook.com may hand us a chat —
-    // same sender discipline as the ping above.
-    const fromFb = (sender.tab && sender.tab.url || "").startsWith("https://www.facebook.com/");
-    if (!fromFb) return;
-    (async () => {
-      try {
-        // Hub containment (v2.1.103, note 56): a capture that
-        // arrives from the worker's OWN inbox hub tab is list
-        // surface by definition — handleCaptureChat drops its
-        // full captures (its stub captures still flow).
-        let fromHubTab = false;
-        try {
-          const hubStore = await chrome.storage.local.get(["luca_auto_reply_hub"]);
-          fromHubTab = !!(sender.tab && sender.tab.id != null && hubStore.luca_auto_reply_hub
-            && hubStore.luca_auto_reply_hub.tabId === sender.tab.id);
-        } catch (e) { /* containment is best-effort; the id guard still applies */ }
-        const result = await handleCaptureChat(message.capture, { fromHubTab });
-        sendResponse(Object.assign({ ok: true }, result));
-      } catch (err) {
-        console.warn("[AutoLaunch] chat capture failed:", err && err.message ? err.message : err);
-        sendResponse({ ok: false, error: (err && err.code) || "save_failed" });
-      }
-    })();
-    return true;
-  }
-
-  // [DLVTRACE315-ROUTE-BEGIN] delivery trace (v2.1.115, note 66)
-  if (message.type === "AUTOLAUNCH_TRACE") {
-    if (!(sender && sender.tab && /^https:\/\/www\.facebook\.com\//.test(sender.tab.url || ""))) return false;
-    if (typeof alTraceIngest === "function") alTraceIngest(message);
-    return false;
-  }
-  // [DLVTRACE315-ROUTE-END]
-  if (message.type === "AUTOLAUNCH_CHAT_SNIPPETS" && Array.isArray(message.snippets)) {
-    const fromFbSnip = (sender.tab && sender.tab.url || "").startsWith("https://www.facebook.com/");
-    if (!fromFbSnip) return;
-    (async () => {
-      try { await handleChatSnippets(message.snippets); } catch (e) { /* next pass retries */ }
-      sendResponse({ ok: true });
-    })();
-    return true;
-  }
-
-  if (message.type === "AUTOLAUNCH_REPLY_RESULT" && message.messageId) {
-    // Only a Facebook tab may report a delivery (same discipline as
-    // the job-finish messages). The result flips the queued reply's
-    // status in the database — that status is the rep's receipt.
-    const senderUrl = (sender && sender.tab && sender.tab.url) || "";
-    if (!senderUrl.startsWith("https://www.facebook.com/")) return;
-    (async () => {
-      await finishOutboundReply(message.messageId, !!message.ok, message.error || null);
-      sendResponse({ ok: true });
-    })();
-    return true;
-  }
-
+  // RETIRED 2026-12-31 (Item 4): the AUTOLAUNCH_CAPTURE_CHAT,
+  // AUTOLAUNCH_TRACE, AUTOLAUNCH_CHAT_SNIPPETS and
+  // AUTOLAUNCH_REPLY_RESULT routes are removed. The worker
+  // accepts no captured chat, no chat snippets and no delivery
+  // results from any tab. (AUTOLAUNCH_TRACE's only sender was
+  // the capture script, which the manifest no longer loads.)
   if (message.type === "AUTOLAUNCH_SET_USER_ID" && message.userId) {
     const fromApp = isAppUrl(sender.tab && sender.tab.url);
     if (!fromApp) return;
@@ -14734,76 +14692,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === "AUTOLAUNCH_CAPTURE_STATE") {
-    // [CAPTURE-GATE-392] The capture script asks
-    // whether capture is on before rendering its
-    // button or running a sync pass (v2.1.192,
-    // header note 101). Same sender discipline as
-    // the capture route: Facebook tabs only.
-    const fromFbCap = (sender.tab && sender.tab.url || "").startsWith("https://www.facebook.com/");
-    if (!fromFbCap) return;
-    (async () => {
-      const { autolaunch_user_id: capUserId } = await chrome.storage.local.get(["autolaunch_user_id"]);
-      sendResponse({ enabled: await lucaCaptureEnabled392(capUserId) });
-    })();
-    return true;
-  }
-  if (message.type === "AUTOLAUNCH_SYNC_REQUEST") {
-    // App-driven inbound sync (v2.1.38): the Prospects screen asks for
-    // a capture pass NOW because the Facebook tab's own timers are
-    // throttled while it sits in the background. Only the bridge on
-    // the AutoLaunch origin may ask. We drive the best Facebook tab's
-    // capture script and answer only when it confirms the writes.
-    const fromApp = isAppUrl(sender.tab && sender.tab.url);
-    if (!fromApp) return;
-    (async () => {
-      // [CAPTURE-GATE-392] Capture parked (v2.1.192,
-      // header note 101): answer not-captured and
-      // never wake the Facebook tabs — no capture
-      // pass runs at all while the switch is off.
-      const { autolaunch_user_id: syncUserId } = await chrome.storage.local.get(["autolaunch_user_id"]);
-      if (!(await lucaCaptureEnabled392(syncUserId))) { sendResponse({ ok: false, skipped: "capture_off" }); return; }
-      let synced = false;
-      try {
-        const tabs = await chrome.tabs.query({ url: ["https://www.facebook.com/*"] });
-        // Ask EVERY Facebook tab (v2.1.39): each one captures what
-        // IT can see — a list tab contributes snippets, the thread's
-        // own tab the full conversation. The first version stopped at
-        // the first tab that answered, which starved the thread tab
-        // whenever another tab replied first.
-        const attempts = tabs.slice(0, 3).map(t => new Promise(resolve => {
-          let done = false;
-          const timer = setTimeout(() => { if (!done) { done = true; resolve(false); } }, 8000);
-          try {
-            chrome.tabs.sendMessage(t.id, { type: "AUTOLAUNCH_SYNC_NOW" }, resp => {
-              if (done) return;
-              done = true;
-              clearTimeout(timer);
-              resolve(!chrome.runtime.lastError && !!(resp && resp.ok));
-            });
-          } catch (e) {
-            if (!done) { done = true; clearTimeout(timer); resolve(false); }
-          }
-        }));
-        const results = await Promise.all(attempts);
-        synced = results.some(Boolean);
-      } catch (e) { /* answer what we have */ }
-      sendResponse({ ok: synced });
-    })();
-    return true;
-  }
-
-  if (message.type === "AUTOLAUNCH_NUDGE_OUTBOUND") {
-    // Only the bridge on the AutoLaunch origin may nudge (same sender
-    // discipline as the login handoff). Runs the outbound claim
-    // immediately — the 1-minute alarm stays as the safety net.
-    const fromApp = isAppUrl(sender.tab && sender.tab.url);
-    if (!fromApp) return;
-    checkOutboundReplies();
-    sendResponse({ ok: true });
-    return true;
-  }
-
+  // RETIRED 2026-12-31 (Item 4): the AUTOLAUNCH_CAPTURE_STATE,
+  // AUTOLAUNCH_SYNC_REQUEST and AUTOLAUNCH_NUDGE_OUTBOUND routes
+  // are removed. Nothing can ask this worker whether capture is
+  // on, wake a capture pass, or nudge an outbound claim.
   if (message.type === "AUTOLAUNCH_FETCH_PHOTO") {
     // Only the Facebook content script may use the relay (it is the one
     // CORS-blocked from dealer photo servers), and only real URLs — the

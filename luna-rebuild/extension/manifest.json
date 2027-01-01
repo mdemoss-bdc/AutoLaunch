@@ -49,17 +49,6 @@
         "https://www.facebook.com/marketplace/item/*"
       ],
       "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://www.facebook.com/messages/*",
-        "https://www.facebook.com/marketplace/inbox*",
-        "https://www.facebook.com/marketplace/*"
-      ],
-      "js": [
-        "chat_capture.js"
-      ],
-      "run_at": "document_idle"
     }
   ],
   "description": "Automated Facebook Marketplace helper for AutoLaunch users.",
@@ -87,5 +76,5 @@
     "power",
     "idle"
   ],
-  "version": "2.1.211"
+  "version": "2.1.212"
 }
