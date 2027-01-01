@@ -1879,6 +1879,18 @@ function lucaAutoReplyIsCanned(text) {
   return LUCA_AUTOREPLY_CANNED.has(lucaAutoReplyNormalize(text));
 }
 function lucaAutoReplyFirstName(name) {
+  // [CAPTURE-DIAG-217 / C] A group/thread LABEL is not a
+  // person: the Prelude rig run (2027-01-01) greeted the
+  // buyer "Hi Group, ..." because the prospect's stored
+  // name is the folder-harvest shell label "Group chat:
+  // Matthew" and the first token read as a name. When the
+  // stored name IS a group label, there is no person name
+  // to greet with — return null and the render greets with
+  // a plain "Hi" (no name). A real person name anywhere
+  // else in the label is NOT mined out of it: a label is a
+  // label, and guessing a name from one is how "Group"
+  // happened.
+  if (/^group(\s+chat)?\b/i.test(String(name || "").trim())) return null;
   const first = String(name || "").trim().split(/\s+/)[0] || "";
   if (first.length < 2 || first.length > 20) return null;
   if (!/^[A-Za-z][A-Za-z'’-]*$/.test(first)) return null;
@@ -1891,7 +1903,7 @@ function lucaAutoReplyMoney(n) {
   return "$" + Math.round(v).toLocaleString("en-US");
 }
 function lucaAutoReplyRenderAvailable(f) {
-  const greet = f.name ? `Hi ${f.name}, yes` : "Yes";
+  const greet = f.name ? `Hi ${f.name}, yes` : "Hi"; // [CAPTURE-DIAG-217 / C] no person name -> a plain "Hi", never a label word in the greeting slot
   return `${greet} — it's still available! ${f.year} ${f.make} ${f.model}, ${lucaAutoReplyMoney(f.price)}. You can see it here: ${f.link}. Are you okay with that price? And when would you want to come look at it, test drive it, and possibly take it home?`;
 }
 function lucaAutoReplyRenderUnavailable(f) {
@@ -2390,6 +2402,57 @@ function alNameOnly215(body, names) {
     if (n && n === b) return true;
   }
   return false;
+}
+
+// [CAPTURE-DIAG-217 / A] A body that is ONLY a bare domain
+// ("www.mosescars.com", "mosescars.com") is the domain line
+// of a link-preview card, never a message — the Prelude rig
+// run (2027-01-01) filed the delivered reply's preview card
+// as two fake OUT messages, this line and the card's title
+// line; the title line is fenced at the scrape (the card's
+// shared anchor is visible only there), this predicate is
+// the worker-side net for the domain line on every lane.
+// Whole-body only: a sentence containing a domain is kept.
+function alBareDomain217(body) {
+  const t = String(body || "").trim().toLowerCase();
+  if (!t || /\s/.test(t)) return false;
+  return /^(www\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/.test(t);
+}
+
+// [CAPTURE-DIAG-217 / B] Name FORM expansion for the
+// alNameOnly215 belts. The .216 Corvette filing (below,
+// at handleCaptureChat) proved the belt's raw name list
+// can miss the leaked caption even when every lane runs:
+// the names a lane holds are labels — the capture's
+// resolved first name ("Matthew"), a shell's group label
+// ("Group chat: Matthew") — while the leaked node carries
+// the FULL display name. The forms of a label are part of
+// the same identity: the label with a leading "Group
+// chat:" / "Group:" prefix stripped, and the segment
+// before a " · " title separator. Whole-body equality in
+// alNameOnly215 still decides; this only widens WHICH
+// strings count as the thread's names. (The full display
+// name itself reaches the belt via capture.participantNames
+// — the scrape mines it from the thread's buyer card and
+// attaches the set; see chat_capture.js [CAPTURE-DIAG-217].)
+function alNameForms217(names) {
+  const out = [];
+  const push = (s) => {
+    const v = String(s || "").trim();
+    if (v && !out.includes(v)) out.push(v);
+  };
+  for (const raw of (names || [])) {
+    const n = String(raw || "").trim();
+    if (!n) continue;
+    push(n);
+    const stripped = n.replace(/^group(\s+chat)?\s*:\s*/i, "");
+    if (stripped !== n) push(stripped);
+    const seg = n.split("·")[0].trim();
+    if (seg !== n) push(seg);
+    const seg2 = stripped.split("·")[0].trim();
+    if (seg2 !== stripped) push(seg2);
+  }
+  return out;
 }
 
 // Facebook's first-contact system line (v2.1.106, note
@@ -2915,16 +2978,25 @@ async function handleCaptureChat(capture, opts) {
   // follows it in the batch. A name written anywhere else,
   // or as the only buyer message, is kept.
   const captureMessages311 = (capture.messages || []).filter(m =>
-    !(m && typeof m.body === "string" && (/^.+ is waiting for your response\.?$/.test(m.body.trim()) || alFurniture214(m.body)))); // [CAPTURE-SPEED-214 / C] furniture belt: the worker drops what the scrape cuts, on every capture path
+    !(m && typeof m.body === "string" && (/^.+ is waiting for your response\.?$/.test(m.body.trim()) || alFurniture214(m.body) || alBareDomain217(m.body)))); // [CAPTURE-SPEED-214 / C] furniture belt: the worker drops what the scrape cuts, on every capture path // [CAPTURE-DIAG-217 / A] + a bare-domain body (a link-preview card's domain line) files nothing
   // [CAPTURE-HEARTBEAT-215 / G] The note-62 first-buyer-only
   // name rule above is SUPERSEDED: a whole-body name match
   // is cut at ANY position, either direction — the rig's
   // leaked name bubble (2027-01-01) sat mid-batch, past the
   // first-only rule. Whole-body equality only; a name
   // inside a sentence survives (alNameOnly215).
+  // [CAPTURE-DIAG-217 / B] The belt's name list, widened:
+  // the FORMS of the labels this lane holds (alNameForms217)
+  // plus the participant set the scrape mined from the
+  // thread itself (capture.participantNames — the only
+  // source that carries the FULL display name in the rig
+  // thread shape; the .216 Corvette batch proved the raw
+  // pair [name, prospect.name] misses it).
+  const beltNames217 = alNameForms217([name, prospect.name || ""])
+    .concat(Array.isArray(capture.participantNames) ? capture.participantNames : []);
   for (let gi215 = captureMessages311.length - 1; gi215 >= 0; gi215--) {
     const gm215 = captureMessages311[gi215];
-    if (gm215 && alNameOnly215(gm215.body, [name, prospect.name || ""])) {
+    if (gm215 && alNameOnly215(gm215.body, beltNames217)) {
       captureMessages311.splice(gi215, 1);
     }
   }
@@ -2981,8 +3053,27 @@ async function handleCaptureChat(capture, opts) {
       try { await sbDelete(`closer_messages?id=in.(${partialIds.join(",")})`); } catch (e) { /* cosmetic */ }
     }
   }
-  if (fresh.length) { try { await lucaAutoReplyEvaluate(userId, prospect); } catch (e) { /* auto-reply is fail-open */ } }
+  let evalDecision217 = null;
+  if (fresh.length) { try { evalDecision217 = await lucaAutoReplyEvaluate(userId, prospect); } catch (e) { /* auto-reply is fail-open */ } }
   if (fresh.length) { try { await lucaAutoReply2Evaluate(userId, prospect); } catch (e) { /* auto-reply 2 is fail-open */ } } /*LUCA2*/
+  // [CAPTURE-DIAG-217] For a walk visit's capture (tagged
+  // walkDiag217 by alWalk366SendCapture), record the
+  // evaluation step on the immediate trace path: what the
+  // phase-1 evaluation decided, or that it returned no
+  // decision (dormant toggle / already decided / gate off
+  // — the evaluate's early returns are indistinguishable
+  // from here by design, and the trace says exactly that).
+  if (capture.walkDiag217) {
+    await alTraceNow217({
+      stage: "walk_diag", step: "evaluation_filed", threadRef: threadRef,
+      detail: {
+        action: evalDecision217 ? String(evalDecision217.action || "") : "none",
+        reason: evalDecision217 ? String(evalDecision217.reason || "") : "no_decision_returned",
+        branch: evalDecision217 ? String(evalDecision217.branch || "") : "",
+        added: fresh.length
+      }
+    });
+  }
   alCapOutcome213("chat", threadRef, { added: fresh.length, prospectId: prospect.id || null });
   return { prospectName: prospect.name || name, added: fresh.length };
 }
@@ -3015,7 +3106,7 @@ async function handleCaptureChat(capture, opts) {
 // Any other account, any older helper, any absent/NULL/failed read
 // stays OFF, exactly as the retirement left it.
 const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
-const CAPTURE_REVIVE_MIN_VERSION = "2.1.216"; // [CAPTURE-WALK-216] floor bumped with the build, per the release pattern (an older helper can never run the bounded visit lifecycle)
+const CAPTURE_REVIVE_MIN_VERSION = "2.1.217"; // [CAPTURE-DIAG-217] floor bumped with the build, per the release pattern (an older helper can never run the instrumented visit lifecycle)
 function alVersionCmp213(a, b) {
   const pa = String(a || "").split(".").map(x => parseInt(x, 10) || 0);
   const pb = String(b || "").split(".").map(x => parseInt(x, 10) || 0);
@@ -3308,7 +3399,8 @@ async function handleChatSnippets(snippets) {
     if (lucaAutoReplyIsSystemLine(lucaAutoReplySnippetText(body))) continue;
     if (isButton214 && lucaAutoReplyIsWaitingNudge(body)) continue; // FB's awaiting-reply nudge is chrome, not buyer words
     if (alFurniture214(body)) continue; // [CAPTURE-SPEED-214 / C] worker-side furniture guard — no lane stores Facebook's own words (similar-items family, fused quick-response card, E2EE)
-    if (alNameOnly215(body, [prospect.name || ""])) continue; // [CAPTURE-HEARTBEAT-215 / G] a snippet whose whole body is the buyer's name is the row's name segment, never a message
+    if (alBareDomain217(body)) continue; // [CAPTURE-DIAG-217 / A] a snippet that is only a bare domain is a link-preview card's domain line, never a message
+    if (alNameOnly215(body, alNameForms217([prospect.name || "", sn.buyerName || ""]))) continue; // [CAPTURE-HEARTBEAT-215 / G] a snippet whose whole body is the buyer's name is the row's name segment, never a message // [CAPTURE-DIAG-217 / B] name list widened to the labels' forms (group-label prefixes stripped)
     // v2.1.134 (note 84): a snippet that is ONLY a relative time
     // label (".5m", "5m", "2h") is the row's timestamp segment,
     // never a message — the segment filter upstream misses the
@@ -3479,6 +3571,57 @@ function alTraceIngest(message) {
 }
 // [DLVTRACE315-END]
 
+// [CAPTURE-DIAG-217] IMMEDIATE TRACE PATH (walk_diag).
+// Why this exists — the buffering diagnosis, from the
+// 2.1.216 Prelude rig run (2027-01-01): the buffered sink
+// above (alTrace) flushes a non-important stage only when
+// alTraceFlushTick runs, and the tick runs ONLY from inside
+// alTrace itself — i.e. only when a NEW trace arrives — and
+// even then only if 20s have passed since the last flush or
+// 25 rows are buffered. There is no timer. So during the
+// Prelude delivery the dlv_type / dlv_submit rows sat in the
+// worker's in-memory buffer from ~15:58Z until 16:01:06Z
+// (~2 minutes), landing only when later traffic tripped the
+// 25-row threshold; and had the worker gone quiet (or the
+// MV3 service worker been terminated, taking the buffer
+// with it), the rows would have landed later still, or
+// never. A diagnostic trace that can arrive minutes late —
+// or be lost with the worker — cannot reconstruct a visit.
+// walk_diag therefore bypasses the buffer entirely: each
+// row is posted to helper_trace on its own, awaited, raced
+// against a 2.5s timeout so a dead sink can never hang the
+// caller, and serialized through a promise queue so rows
+// land in arrival order. Same sanitize + row-size
+// discipline as the buffered sink. Fail-silent throughout:
+// a failed diag write returns false and changes nothing.
+let alTraceNowQueue217 = Promise.resolve();
+function alTraceNow217(message) {
+  const run = async () => {
+    try {
+      if (!message || typeof message !== "object") return false;
+      const stage = String(message.stage || "walk_diag");
+      const rawDetail = (message.detail && typeof message.detail === "object" && !Array.isArray(message.detail)) ? message.detail : {};
+      let d = alTraceSanitize(rawDetail, 0) || {};
+      if (typeof d !== "object" || Array.isArray(d)) d = { value: d };
+      d.seq = ++alTraceSeq;
+      if (message.step) d.step = String(message.step);
+      const row = { stage: stage, thread_key: alTraceThreadKey(message.threadRef || null), detail: d };
+      if (JSON.stringify(row).length > 1400) row.detail = { note: "detail_truncated", seq: d.seq, step: d.step || "" };
+      const st = await chrome.storage.local.get(["autolaunch_user_id"]);
+      const userId = st && st.autolaunch_user_id;
+      if (!userId) return false;
+      const posted = await Promise.race([
+        sbPost("helper_trace", [{ user_id: userId, stage: row.stage, thread_key: row.thread_key, detail: row.detail }]),
+        new Promise((res) => setTimeout(() => res(null), 2500))
+      ]);
+      return !!posted;
+    } catch (e) { return false; }
+  };
+  const p = alTraceNowQueue217.then(run, run);
+  alTraceNowQueue217 = p.then(() => {}, () => {});
+  return p;
+}
+
 // --- Luca availability-only auto-reply (v2.1.101, header note 54) --------
 // Runtime half of the [PURE-AUTOREPLY] decision block. Evaluated
 // when a capture lands new messages on a Marketplace prospect.
@@ -3610,7 +3753,7 @@ async function lucaAutoReplyEvaluate(userId, prospect) {
   });
   const trigger = await lucaAutoReplyTriggerFor(prospect.id, prospect.thread_ref);
   await lucaAutoReplyWriteDecision(userId, prospect, decision, car ? car.vin : null, trigger);
-  if (decision.action !== "send") return;
+  if (decision.action !== "send") return decision; // [CAPTURE-DIAG-217] the decision is returned for the walk_diag evaluation_filed trace; every existing caller ignores the value
   const store = await chrome.storage.local.get(["luca_auto_reply_pending"]);
   const list = Array.isArray(store.luca_auto_reply_pending) ? store.luca_auto_reply_pending : [];
   list.push({
@@ -3621,6 +3764,7 @@ async function lucaAutoReplyEvaluate(userId, prospect) {
     dueAt: Date.now() + LUCA_AUTOREPLY_DELAY_MIN_MS + Math.floor(Math.random() * LUCA_AUTOREPLY_DELAY_SPAN_MS)
   });
   await chrome.storage.local.set({ luca_auto_reply_pending: list });
+  return decision; // [CAPTURE-DIAG-217] see the non-send return above
 }
 
 async function lucaAutoReplyEvaluateThreads(userId, snippets) {
@@ -4513,7 +4657,7 @@ let outboundBusy = false;
 async function checkOutboundReplies() {
   // [CAPTURE-REVIVE-213] The Item 4 early return is removed; the
   // claim engine runs again, behind lucaCaptureEnabled392() (pilot
-  // owner + helper >= 2.1.216 + stored flag) at its head below.
+  // owner + helper >= 2.1.217 + stored flag) at its head below.
   if (outboundBusy) return;
   outboundBusy = true;
   try {
@@ -15148,6 +15292,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
   // [DLVTRACE315-ROUTE-END]
+  // [CAPTURE-DIAG-217] Immediate diagnostic trace: the row
+  // is posted to helper_trace NOW (alTraceNow217, timeout-
+  // raced, queued in arrival order) and the answer reports
+  // whether it landed — the buffered sink above can hold a
+  // row for minutes, which is exactly what a visit
+  // reconstruction cannot tolerate.
+  if (message.type === "AUTOLAUNCH_TRACE_NOW") {
+    if (!(sender && sender.tab && /^https:\/\/www\.facebook\.com\//.test(sender.tab.url || ""))) return false;
+    (async () => {
+      const ok = await alTraceNow217(message);
+      try { sendResponse({ ok: ok }); } catch (e) { /* page moved on */ }
+    })();
+    return true;
+  }
   if (message.type === "AUTOLAUNCH_CHAT_SNIPPETS" && Array.isArray(message.snippets)) {
     const fromFbSnip = (sender.tab && sender.tab.url || "").startsWith("https://www.facebook.com/");
     if (!fromFbSnip) return;

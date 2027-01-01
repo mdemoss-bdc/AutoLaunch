@@ -1680,6 +1680,79 @@
     WALK359_REASON_TEXT.return_failed = "couldn't get back";
   }
   // [PURE-WALK365-END]
+  // [CAPTURE-DIAG-217 / A] Link-preview card fence. When a
+  // message carries a link (the auto-reply carries the
+  // dealer detail URL), Facebook unfurls it into a preview
+  // card UNDER the bubble: a title line and a bare domain
+  // line as separate dir="auto" nodes inside ONE external
+  // anchor. The Prelude rig run (2027-01-01) filed both as
+  // OUT messages ("2027 Honda Prelude Hybrid St. Albans WV
+  // | Teays Valley ..." + "www.mosescars.com", 16:01:02Z).
+  // Two deterministic cuts, shared by findMessages and the
+  // walk harvester: (1) a whole body that is only a bare
+  // domain is a card's domain line, never a message;
+  // (2) two or more text nodes sharing one non-Facebook
+  // anchor ancestor are one card, not bubbles — a real
+  // bubble is never inside an anchor. The worker carries
+  // the bare-domain cut as its own net (alBareDomain217 in
+  // background.js); the pair rule can only live here, where
+  // the DOM is.
+  function alBareDomain217(text) {
+    var t = String(text || "").trim().toLowerCase();
+    if (!t || /\s/.test(t)) return false;
+    return /^(www\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/.test(t);
+  }
+  function alLinkCardSkip217(nodes) {
+    var groups = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var a = null;
+      try { a = nodes[i].closest ? nodes[i].closest("a") : null; } catch (e) { a = null; }
+      if (!a) continue;
+      var href = "";
+      try { href = (a.getAttribute && a.getAttribute("href")) || ""; } catch (e) { href = ""; }
+      if (!/^https?:\/\//i.test(href)) continue;
+      if (/facebook\.com\/(marketplace\/item|messages)/i.test(href)) continue; // listing/thread anchors keep their own rules
+      var g = null;
+      for (var j = 0; j < groups.length; j++) if (groups[j].el === a) { g = groups[j]; break; }
+      if (!g) { g = { el: a, idxs: [] }; groups.push(g); }
+      g.idxs.push(i);
+    }
+    var skip = {};
+    for (var k = 0; k < groups.length; k++) {
+      if (groups[k].idxs.length >= 2) {
+        for (var m = 0; m < groups[k].idxs.length; m++) skip[groups[k].idxs[m]] = 1;
+      }
+    }
+    return skip;
+  }
+  // [CAPTURE-DIAG-217 / B] The buyer card's FULL name. In
+  // the Marketplace group-thread shape, every name source
+  // the .215 fold reads resolves a FIRST name or a fused
+  // label — the titled label ("Matthew · 2027 Chevrolet
+  // Corvette"), findBuyerName, the group system lines
+  // ("Matthew named the group ...") — while the sender
+  // caption that leaks as a "message" carries the FULL
+  // display name ("Matthew DeMoss"). The one node in the
+  // thread that prints the full name is the buyer card
+  // ("Matthew DeMoss — Highly rated and 1 more badge on
+  // Marketplace — 368 mutual friends including ...", the
+  // Dec 31 rig anatomy): mine its leading segment into the
+  // participant set so the whole-text cut can see it.
+  function alCardFullNames217(texts) {
+    var out = {};
+    for (var i = 0; i < (texts || []).length; i++) {
+      var t = String(texts[i] || "");
+      if (!/badge on Marketplace|mutual friends/.test(t)) continue;
+      var seg = t.split(/\s+(?:—|–|-)\s+/)[0].trim();
+      if (seg && seg.length >= 2 && seg.length <= 60 && !/\d/.test(seg) && !isJunkName(seg) && !/marketplace|facebook/i.test(seg)) out[seg] = 1;
+    }
+    return out;
+  }
+  // The participant set of the most recent findMessages
+  // call, for scrape() to attach to the capture — the
+  // worker's name belt checks it (background.js
+  // [CAPTURE-DIAG-217 / B]).
+  var ccParticipantNames217 = [];
   function findMessages(scopeNode356) {
     // Popup first: when the chat is the floating mini-window, scope to
     // it — its own midpoint is what separates buyer (left) from rep
@@ -1745,10 +1818,26 @@
         }
       }
     } catch (e) { /* heuristic only */ }
+    // [CAPTURE-DIAG-217 / B] Fold the buyer card's FULL
+    // display name into the participant set (the .216
+    // Corvette leak: the caption node "Matthew DeMoss"
+    // matched NO collected name — every source above had
+    // resolved "Matthew" or a label), and publish the set
+    // for scrape() to attach to the capture.
+    try {
+      var allTexts217 = [];
+      for (var an217 = 0; an217 < nodes.length; an217++) allTexts217.push(textOf(nodes[an217]));
+      var mined217 = alCardFullNames217(allTexts217);
+      for (var mk217 in mined217) participantNames[mk217] = 1;
+    } catch (e) { /* heuristic only */ }
+    try { ccParticipantNames217 = Object.keys(participantNames); } catch (e) { /* best-effort */ }
+    var linkSkip217 = alLinkCardSkip217(nodes); // [CAPTURE-DIAG-217 / A]
     var cands = [];
     for (var i = 0; i < nodes.length; i++) {
       var t = textOf(nodes[i]);
       if (!t || t.length < 1 || t.length > 2000) continue; // [CAPTURE-REVIVE-213 / S4] cap raised to the 2,000-char storage limit (was 1,000: long buyer messages silently vanished)
+      if (linkSkip217[i]) continue; // [CAPTURE-DIAG-217 / A] a node inside a shared link-preview card is card furniture, never a bubble
+      if (alBareDomain217(t)) continue; // [CAPTURE-DIAG-217 / A] a whole body that is only a bare domain is a preview card's domain line
       // Skip UI chrome that also uses dir="auto". The second pattern
       // set is Matthew's live thread (2026-10-25): header card labels,
       // group-system lines, and pane furniture that are NOT messages.
@@ -1969,7 +2058,7 @@
     var mode356 = captureScope356(!!popup356, threadKeyOf(window.location.href));
     var listing = findListing(popup356);
     var selfId = findSelfFbId();
-    return {
+    var capObj217 = {
       buyerName: mode356 === "popup" ? popupBuyerName358(popup356) : findBuyerName(),
       vehicleText: listing.vehicleText,
       itemUrl: listing.itemUrl,
@@ -1981,6 +2070,13 @@
       messages: mode356 === "blocked" ? [] : findMessages(mode356 === "popup" ? popup356 : null),
       isolated356: mode356 !== "blocked"
     };
+    // [CAPTURE-DIAG-217 / B] The participant set the
+    // message parse just built (findMessages publishes
+    // it) rides along: the worker's name belt checks the
+    // batch against it, and it is the only channel that
+    // carries the FULL display name the buyer card mined.
+    try { capObj217.participantNames = (ccParticipantNames217 || []).slice(0, 24); } catch (e) { /* best-effort */ }
+    return capObj217;
   }
 
   // Capture failure reasons (v2.1.47): a bare "Capture failed" told
@@ -2884,10 +2980,21 @@
         if (htW215 && htW215.length >= 2 && htW215.length <= 60 && !isJunkName(htW215) && !/messenger|marketplace|chats|inbox/i.test(htW215)) { participantNames[htW215] = 1; break; }
       }
     } catch (e) { /* heuristic only */ }
+    // [CAPTURE-DIAG-217 / B] Same buyer-card full-name fold
+    // as findMessages, anchor-scoped.
+    try {
+      var allTextsW217 = [];
+      for (var anW217 = 0; anW217 < nodes.length; anW217++) allTextsW217.push(textOf(nodes[anW217]));
+      var minedW217 = alCardFullNames217(allTextsW217);
+      for (var mkW217 in minedW217) participantNames[mkW217] = 1;
+    } catch (e) { /* heuristic only */ }
+    var linkSkipW217 = alLinkCardSkip217(nodes); // [CAPTURE-DIAG-217 / A]
     var cands = [];
     for (var i = 0; i < nodes.length; i++) {
       var t = textOf(nodes[i]);
       if (!t || t.length < 1 || t.length > 2000) continue; // [CAPTURE-REVIVE-213 / S4] cap raised to the 2,000-char storage limit (was 1,000: long buyer messages silently vanished)
+      if (linkSkipW217[i]) continue; // [CAPTURE-DIAG-217 / A] link-preview card furniture, never a bubble
+      if (alBareDomain217(t)) continue; // [CAPTURE-DIAG-217 / A] a preview card's bare domain line
       if (/^(Seen|Delivered|Sent|Type a message|Aa|Search|Active now|You're friends on Facebook|You're both on Facebook)/.test(t)) continue;
       if (/^\d{1,2}:\d{2}\s?(AM|PM)$/i.test(t)) continue;
       if (/^[.·]?\s*\d{1,3}\s*[mhdw]$/i.test(t)) continue;
@@ -4301,7 +4408,10 @@
         resolve(resp || null);
       }
       try {
-        var p = sendCaptureTracked(cap);
+        // [CAPTURE-DIAG-217] Tag the walk's capture so the
+        // worker records the evaluation step (evaluation_filed)
+        // on the walk_diag path for this visit.
+        var p = sendCaptureTracked(Object.assign({}, cap, { walkDiag217: true }));
         if (p && p.then) p.then(settle, function () { settle(null); });
         else settle(p);
       } catch (e) { settle(null); }
@@ -4350,6 +4460,7 @@
     // resolves it and the fallback never triggers. A route
     // seen outcome is accounted here, keyed to the REAL
     // thread key the route proved on the thread page.
+    await ccWalkDiag217("nav_issued", { method: "route", from: String(window.location.pathname || "") }, cand.threadRef || null); // [CAPTURE-DIAG-217]
     var mv365 = await alWalk365Route(cand, row360);
     if (mv365) visit.opened = true;
     var opened360 = null, cap = null, routeSeen365 = false;
@@ -4383,6 +4494,10 @@
     visit.closeCards = opened360 ? opened360.closeCards : [];
     visit.anchorCard = opened360 ? opened360.anchorCard : null;
     visit.header = opened360 ? opened360.header : null;
+    await ccWalkDiag217("thread_surface_ready", { // [CAPTURE-DIAG-217]
+      pathname: String(window.location.pathname || ""),
+      via: routeSeen365 ? "route_seen" : (cap ? "route" : (opened360 ? "dock" : "none"))
+    }, cand.threadRef || null);
     if (routeSeen365) {
       // [WALK365] resolved by the route as already-seen:
       // nothing to send, nothing to harvest — only the
@@ -4437,7 +4552,9 @@
           cap = Object.assign({}, cap, { threadUrl: ref361Run });
         }
         row360.threadRef = ref361Run;
+        await ccWalkDiag217("harvest_start", { msgs: (cap.messages || []).length }, ref361Run); // [CAPTURE-DIAG-217]
         var resp = await alWalk366SendCapture(cap); // [CAPTURE-WALK-216 / RC-1] bounded: the raw sendCaptureTracked await was the rig hang
+        await ccWalkDiag217("harvest_done", { outcome: walk357Outcome(resp), added: resp && typeof resp.added === "number" ? resp.added : null, skipped: (resp && resp.skipped) || "" }, ref361Run); // [CAPTURE-DIAG-217] the worker's evaluation_filed step lands between these two on the same trace
         var outcome = walk357Outcome(resp);
         row360.outcome = outcome;
         if (outcome === "captured") counts.captured++;
@@ -4496,6 +4613,9 @@
   // candidate; a stop text rides back on visit.stopText.
   async function alWalk366VisitTail(cand, row360, counts, visit) {
     var stop = !!visit.stopWalk;
+    var diagRef217 = row360.threadRef || cand.threadRef || null;
+    await ccWalkDiag217("tail_entered", { reason: visit.diagTailReason || "completed", error: visit.diagBodyError || "" }, diagRef217); // [CAPTURE-DIAG-217]
+    await ccWalkDiag217("back_attempt", { method: "return_cards", cards: (visit.closeCards || []).length }, diagRef217); // [CAPTURE-DIAG-217]
     var ret = await alWalk357Return(visit.closeCards || [],
                                     visit.anchorCard || null,
                                     visit.header || null);
@@ -4505,20 +4625,42 @@
       if (!row360.reason) row360.reason = "close_failed";
       stop = true;
     }
+    await ccWalkDiag217("back_result", { method: "return_cards", ok: !!ret.ok, strategy: ret.strategy || "", pathname: String(window.location.pathname || "") }, diagRef217); // [CAPTURE-DIAG-217]
     if (threadKeyOf(window.location.href)) {
+      await ccWalkDiag217("back_attempt", { method: "back_to_list" }, diagRef217); // [CAPTURE-DIAG-217]
       var back216 = await alWalk365BackToList();
       row360.close = (row360.close || "") + (back216 ? "+list" : "+list_failed");
       if (!back216) {
         if (!row360.reason) row360.reason = "return_failed";
         stop = true;
       }
+      await ccWalkDiag217("back_result", { method: "back_to_list", ok: !!back216, pathname: String(window.location.pathname || "") }, diagRef217); // [CAPTURE-DIAG-217]
     }
     // [CAPTURE-REVIVE-213 / S2] A thread this run opened
     // that was UNREAD when collected gets its marker
     // restored and the restore VERIFIED. (The route-seen
     // path opened nothing, so it owes no restore.)
     if (visit.wasUnread && visit.opened && !visit.routeSeen) {
+      await ccWalkDiag217("restore_attempt", { key: cand.key || "" }, diagRef217); // [CAPTURE-DIAG-217]
       var restored216 = await alWalkRestoreUnread213(cand);
+      // [CAPTURE-DIAG-217] The marker state read back off
+      // the list, independently of the restore's own
+      // verdict: true = the row reads unread, false = it
+      // reads read, null = the row could not be found to
+      // read. (The restore's internal final step verifies
+      // the same marker; this readback is the trace's
+      // separate witness.)
+      var marker217 = null;
+      try {
+        if (typeof alWalk365ListRows === "function" && typeof alWalkRowUnread213 === "function") {
+          var key217 = threadKeyOf(cand.threadRef || "") || cand.key || "";
+          var rows217 = alWalk365ListRows();
+          for (var ri217 = 0; ri217 < rows217.length; ri217++) {
+            if (rows217[ri217].key === key217) { marker217 = !!alWalkRowUnread213(rows217[ri217].el); break; }
+          }
+        }
+      } catch (e) { marker217 = null; }
+      await ccWalkDiag217("restore_verify", { restored: !!restored216, marker: marker217 }, diagRef217); // [CAPTURE-DIAG-217]
       if (restored216) {
         row360.unread = "restored";
       } else {
@@ -4539,6 +4681,7 @@
         mv: row360.mv || ""
       }, row360.threadRef || null);
     } catch (e) { /* tracing is best-effort; the saved report still carries the row */ }
+    await ccWalkDiag217("tail_exit", { stop: stop, outcome: row360.outcome || "", reason: row360.reason || "", unread: row360.unread || "", close: row360.close || "" }, diagRef217); // [CAPTURE-DIAG-217]
     return stop;
   }
 
@@ -4573,12 +4716,25 @@
         // keeps only its registry bookkeeping (inside
         // sendCaptureTracked); it cannot start another
         // visit, because the loop has already stopped.
+        await ccWalkDiag217("visit_start", { // [CAPTURE-DIAG-217]
+          key: cand.key || "", buyer: cand.buyerName || "",
+          unread_owed: cand.unread === true,
+          snippet: String(cand.snippet || "").slice(0, 80)
+        }, cand.threadRef || null);
         var bodySettled216 = alWalk366VisitBody(cand, row360, counts, visit)
-          .then(function () { return true; }, function () { return true; });
+          .then(function () { return true; }, function (e217) {
+            // [CAPTURE-DIAG-217] The rejection is RECORDED
+            // for the tail's tail_entered step; the accounting
+            // below is unchanged (a rejected body still reads
+            // settled here, exactly as before).
+            visit.diagBodyError = String((e217 && e217.message) || e217 || "error").slice(0, 160);
+            return true;
+          });
         var inTime216 = await Promise.race([
           bodySettled216,
           walk357WaitMs(WALK366_VISIT_TIMEOUT_MS).then(function () { return false; })
         ]);
+        visit.diagTailReason = visit.diagBodyError ? "exception" : (inTime216 ? "completed" : "visit_timeout"); // [CAPTURE-DIAG-217]
         if (!visit.accounted) {
           // The body died mid-visit (threw) or never
           // finished: take the terminal count exactly once,
@@ -4871,6 +5027,112 @@
   // in the thread's message list, and the last three
   // bubbles with direction), dlv_error (every swallowed
   // exception on the path). Fail-silent everywhere.
+  // [CAPTURE-DIAG-217] DIAGNOSTIC TRACE — walk_diag.
+  // The buffered ccDlv channel above can hold a row in the
+  // worker's in-memory buffer for minutes (the flush tick
+  // runs only when a new trace arrives and 20s have passed
+  // or 25 rows queued — see the worker's alTraceNow217
+  // header for the full diagnosis), so a visit that dies
+  // mid-step can leave NO usable trace, which is exactly
+  // what happened on the .213/.215/.216 rig runs. This
+  // channel is the opposite shape: every step is written
+  // IMMEDIATELY through AUTOLAUNCH_TRACE_NOW (the worker
+  // posts the single row to helper_trace at once, queued
+  // in arrival order), the send is raced against a 1.5s
+  // timeout so tracing can NEVER hang the visit, and the
+  // same step log is kept page-side in window.__alDiagWalk
+  // for live readout from this script's world. dseq is a
+  // per-page monotonic counter: rows read back from
+  // helper_trace order by it even if two writes race.
+  // Fail-silent by construction — the promise resolves
+  // false on any failure and never rejects.
+  var ccDiagSeq217 = 0;
+  function ccWalkDiag217(step, detail, threadRef) {
+    var d = {};
+    try { d = Object.assign({}, detail || {}); } catch (e) { d = {}; }
+    d.dseq = ++ccDiagSeq217;
+    try {
+      if (!window.__alDiagWalk) window.__alDiagWalk = [];
+      window.__alDiagWalk.push({ step: String(step || ""), at: Date.now(), threadRef: threadRef || null, detail: d });
+      if (window.__alDiagWalk.length > 400) window.__alDiagWalk.splice(0, window.__alDiagWalk.length - 400);
+    } catch (e) { /* the page log is a convenience, never a dependency */ }
+    return new Promise(function (resolve) {
+      var done = false;
+      var timer = setTimeout(function () { if (!done) { done = true; resolve(false); } }, 1500);
+      function settle(ok) { if (!done) { done = true; clearTimeout(timer); resolve(!!ok); } }
+      try {
+        chrome.runtime.sendMessage(
+          { type: "AUTOLAUNCH_TRACE_NOW", stage: "walk_diag", step: String(step || ""), threadRef: threadRef || null, detail: d },
+          function (resp) { void chrome.runtime.lastError; settle(!!(resp && resp.ok)); });
+      } catch (e) { settle(false); }
+    });
+  }
+  // Compact SHA-1 (UTF-8) for the verify traces: the
+  // comparison's inputs are identified by length + hash +
+  // first/last 40 chars, so a mismatch is provable without
+  // storing whole bodies in helper_trace. The hex is
+  // carried split (ha/hb, 20 chars each) because the
+  // worker's trace sanitizer redacts any unbroken 40-char
+  // token run — a bare sha1 hex would arrive as
+  // "[redacted]".
+  function ccSha1Hex217(str) {
+    var s = unescape(encodeURIComponent(String(str == null ? "" : str)));
+    var l = s.length;
+    var totalWords = (((l + 8) >> 6) + 1) * 16;
+    var words = new Array(totalWords);
+    for (var i = 0; i < totalWords; i++) words[i] = 0;
+    for (var j = 0; j < l; j++) words[j >> 2] |= s.charCodeAt(j) << ((3 - (j % 4)) * 8);
+    words[l >> 2] |= 0x80 << ((3 - (l % 4)) * 8);
+    words[totalWords - 2] = Math.floor(l / 0x20000000);
+    words[totalWords - 1] = (l << 3) >>> 0;
+    var W = new Array(80);
+    var H0 = 0x67452301, H1 = 0xEFCDAB89, H2 = 0x98BADCFE, H3 = 0x10325476, H4 = 0xC3D2E1F0;
+    function rol(x, n) { return (x << n) | (x >>> (32 - n)); }
+    function add() { var r = 0; for (var j = 0; j < arguments.length; j++) r = (r + arguments[j]) | 0; return r; }
+    for (var chunk = 0; chunk < totalWords; chunk += 16) {
+      for (var t = 0; t < 16; t++) W[t] = words[chunk + t] | 0;
+      for (var t2 = 16; t2 < 80; t2++) W[t2] = rol(W[t2 - 3] ^ W[t2 - 8] ^ W[t2 - 14] ^ W[t2 - 16], 1);
+      var a = H0, b2 = H1, c = H2, d2 = H3, e = H4;
+      for (var t3 = 0; t3 < 80; t3++) {
+        var f, k;
+        if (t3 < 20) { f = (b2 & c) | (~b2 & d2); k = 0x5A827999; }
+        else if (t3 < 40) { f = b2 ^ c ^ d2; k = 0x6ED9EBA1; }
+        else if (t3 < 60) { f = (b2 & c) | (b2 & d2) | (c & d2); k = 0x8F1BBCDC; }
+        else { f = b2 ^ c ^ d2; k = 0xCA62C1D6; }
+        var tmp = add(rol(a, 5), f, e, k, W[t3]);
+        e = d2; d2 = c; c = rol(b2, 30); b2 = a; a = tmp;
+      }
+      H0 = add(H0, a); H1 = add(H1, b2); H2 = add(H2, c); H3 = add(H3, d2); H4 = add(H4, e);
+    }
+    function hex(x) { return ("00000000" + (x >>> 0).toString(16)).slice(-8); }
+    return hex(H0) + hex(H1) + hex(H2) + hex(H3) + hex(H4);
+  }
+  // One message's comparison fingerprint, in the exact
+  // normalized form the verify compares (normMsg output).
+  function ccMsgPrint217(normBody) {
+    var s = String(normBody == null ? "" : normBody);
+    var h = ccSha1Hex217(s);
+    return { len: s.length, ha: h.slice(0, 20), hb: h.slice(20), head: s.slice(0, 40), tail: s.slice(-40) };
+  }
+  // The verify-attempt detail: the expected body's print,
+  // the counts, and the prints of the last few bubbles the
+  // parser actually saw — full comparison inputs, no
+  // truncation of the fields the comparison turns on.
+  function ccVerifySnap217(wantNorm, msgs, v, baseCount) {
+    var list = msgs || [];
+    var cands = [];
+    for (var i = Math.max(0, list.length - 5); i < list.length; i++) {
+      var p = ccMsgPrint217(normMsg(list[i].body));
+      p.d = list[i].direction || "";
+      cands.push(p);
+    }
+    return {
+      exp: ccMsgPrint217(wantNorm),
+      base: baseCount, now: v ? v.nowCount : 0, seg: v ? v.seg : 0,
+      grew: !!(v && v.grew), countUp: !!(v && v.countUp), segUp: !!(v && v.segUp),
+      hit: !!(v && v.hit), seen: list.length, cands: cands
+    };
+  }
   var ccDlvAttempt315 = 0;
   var ccDlvBtnLabel315 = null;
   function ccDlv(stage, detail, threadRef) {
@@ -5420,6 +5682,7 @@
       // thread re-read must find our OUT bubble
       // matching the body; the composer-emptied rung
       // is deleted — an empty composer proves nothing.
+      var phase217 = "in_page_1"; // [CAPTURE-DIAG-217] the verify loop's current phase, stamped on every attempt trace
       var verifyPoll215 = function () {
         var msgs = findMessages();
         // [CAPTURE-REVIVE-213 / S3] The count of matching
@@ -5437,6 +5700,21 @@
         try {
           ccDlvAttempt315 += 1;
           ccDlv("dlv_verify", { attempt: ccDlvAttempt315, composerText: textOf(composer).slice(0, 120), threadHasBody: inThread, baseCount: baseCount213, matchCount: nowCount213, tailSeg: v214.seg, tailGrew: v214.grew, tailBubbles: msgs.slice(-3).map(function (mm) { return { dir: mm.direction, text: String(mm.body || "").slice(0, 80) }; }) }, p.threadRef);
+        } catch (e) { /* fail-silent */ }
+        // [CAPTURE-DIAG-217] The same attempt on the
+        // immediate path, with the FULL comparison inputs
+        // (expected + candidate prints: length, sha1,
+        // first/last 40 of the normalized text). Fired
+        // WITHOUT awaiting: waitForValue reads any truthy
+        // return as a hit, and this poll must stay
+        // synchronous — the diag call still pushes its
+        // page-side log entry and issues its send
+        // synchronously; only the worker's write is async.
+        try {
+          var snap217 = ccVerifySnap217(want, msgs, v214, baseCount213);
+          snap217.phase = phase217;
+          snap217.attempt = ccDlvAttempt315;
+          ccWalkDiag217("verify_attempt", snap217, p.threadRef);
         } catch (e) { /* fail-silent */ }
         if (inThread) return true;
         return null;
@@ -5464,12 +5742,17 @@
       // worker refuses, and phase 2 simply runs the rest
       // of the original 12s window in-page, honest failure
       // intact.
+      await ccWalkDiag217("verify_phase", { phase: "in_page_1" }, p.threadRef); // [CAPTURE-DIAG-217]
       var hit = await waitForValue(verifyPoll215, 3000, 600);
       if (!hit) {
+        await ccWalkDiag217("verify_phase", { phase: "reload_request" }, p.threadRef); // [CAPTURE-DIAG-217]
         var handed215 = await ccDlvRequestVerifyReload215(p, baseCount213, baseTail214, baseSeg214);
         if (handed215) { result.deferred215 = true; return result; }
+        phase217 = "in_page_2";
+        await ccWalkDiag217("verify_phase", { phase: "in_page_2", why: "reload_refused" }, p.threadRef); // [CAPTURE-DIAG-217]
         hit = await waitForValue(verifyPoll215, 9000, 600);
       }
+      await ccWalkDiag217("verify_phase", { phase: "done", hit: !!hit }, p.threadRef); // [CAPTURE-DIAG-217]
       result.ok = !!hit;
       if (!hit) result.error = "not_verified_in_thread" + (attachedOk ? "" : "_nocdp");
       return result;
@@ -5520,6 +5803,7 @@
       if (threadKeyOf(window.location.href) !== threadKeyOf(p.threadRef || "")) return;
       await chrome.storage.local.remove(["luca_delivery_verify_reload"]);
       var want = normMsg(p.body);
+      await ccWalkDiag217("verify_phase", { phase: "post_reload" }, p.threadRef); // [CAPTURE-DIAG-217]
       var hit = await waitForValue(function () {
         var msgs = findMessages();
         if (!msgs.length) return null;
@@ -5528,8 +5812,18 @@
           ccDlvAttempt315 += 1;
           ccDlv("dlv_verify", { attempt: ccDlvAttempt315, postReload: true, threadHasBody: v.hit, baseCount: mk.baseCount || 0, matchCount: v.nowCount, tailSeg: v.seg, tailGrew: v.grew, tailBubbles: msgs.slice(-3).map(function (mm) { return { dir: mm.direction, text: String(mm.body || "").slice(0, 80) }; }) }, p.threadRef);
         } catch (e) { /* fail-silent */ }
+        // [CAPTURE-DIAG-217] Full comparison inputs for
+        // this post-reload attempt, fired un-awaited (the
+        // poll must stay synchronous for waitForValue).
+        try {
+          var snapR217 = ccVerifySnap217(want, msgs, v, mk.baseCount || 0);
+          snapR217.phase = "post_reload";
+          snapR217.attempt = ccDlvAttempt315;
+          ccWalkDiag217("verify_attempt", snapR217, p.threadRef);
+        } catch (e) { /* fail-silent */ }
         return v.hit ? true : null;
       }, 10000, 600);
+      await ccWalkDiag217("verify_phase", { phase: "done", hit: !!hit, postReload: true }, p.threadRef); // [CAPTURE-DIAG-217]
       chrome.runtime.sendMessage(
         { type: "AUTOLAUNCH_REPLY_RESULT", messageId: p.messageId, ok: !!hit, error: hit ? null : "not_verified_in_thread_after_reload" },
         function () { void chrome.runtime.lastError; });
