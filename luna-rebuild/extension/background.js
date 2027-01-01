@@ -2364,6 +2364,34 @@ function alFurniture214(text) {
   return false;
 }
 
+// [CAPTURE-HEARTBEAT-215 / G] Name-only cut: a captured
+// "message" whose WHOLE normalized body equals a
+// participant's display name is the thread header's name
+// line, not a message. Rig evidence, 2027-01-01: during
+// the 09:40 delivery a cap_outcome (lane chat, added:1)
+// filed a bubble whose entire body was the other party's
+// display name, and it rendered in the app panel as an
+// inbound buyer message. Whole-body equality only — a
+// real message that merely contains the name inside a
+// sentence is kept. This is the worker-side belt; the
+// scrape-side cut lives in chat_capture.js
+// (participantNames in findMessages and the walk
+// harvester). Callers pass the thread's resolved names:
+// the capture's buyer name and the prospect's stored
+// name (the account holder's name reaches the belt
+// whenever the thread resolved it as the counterparty
+// label, e.g. a self-test thread).
+function alNameOnly215(body, names) {
+  const b = String(body || "").trim().toLowerCase();
+  if (!b) return false;
+  const list = names || [];
+  for (let i = 0; i < list.length; i++) {
+    const n = String(list[i] || "").trim().toLowerCase();
+    if (n && n === b) return true;
+  }
+  return false;
+}
+
 // Facebook's first-contact system line (v2.1.106, note
 // 59): the /marketplace/inbox preview of a first listing
 // inquiry is FB's own sentence, not the buyer's words —
@@ -2617,6 +2645,15 @@ function autoCreateGate(capture, ctx) {
   // row there still cannot create on surface alone.
   if (capture && capture.surface === "marketplace_inbox" && label) {
     return { create: true, signal: "marketplace_inbox" };
+  }
+  // [CAPTURE-HEARTBEAT-215 / D1] Signal 1b — the /messages
+  // Marketplace folder view: commerce-only by the same
+  // construction (every anchor row in it is a Marketplace
+  // conversation; the grouped folder row itself is cut
+  // content-side and never arrives as a stub), so it
+  // creates on the same terms as Signal 1.
+  if (capture && capture.surface === "marketplace_folder" && label) {
+    return { create: true, signal: "marketplace_folder" };
   }
   // Signal 2 — seller's thread: the open pane showed the seller's
   // own controls ("View buyer" renders only for the listing's
@@ -2879,13 +2916,16 @@ async function handleCaptureChat(capture, opts) {
   // or as the only buyer message, is kept.
   const captureMessages311 = (capture.messages || []).filter(m =>
     !(m && typeof m.body === "string" && (/^.+ is waiting for your response\.?$/.test(m.body.trim()) || alFurniture214(m.body)))); // [CAPTURE-SPEED-214 / C] furniture belt: the worker drops what the scrape cuts, on every capture path
-  const firstBuyer311 = captureMessages311.findIndex(m => m && m.direction !== "out");
-  if (firstBuyer311 >= 0) {
-    const buyerCount311 = captureMessages311.filter(m => m && m.direction !== "out").length;
-    const firstBody311 = norm(captureMessages311[firstBuyer311].body);
-    if (buyerCount311 >= 2 && firstBody311 &&
-        (firstBody311 === norm(name) || firstBody311 === norm(prospect.name || ""))) {
-      captureMessages311.splice(firstBuyer311, 1);
+  // [CAPTURE-HEARTBEAT-215 / G] The note-62 first-buyer-only
+  // name rule above is SUPERSEDED: a whole-body name match
+  // is cut at ANY position, either direction — the rig's
+  // leaked name bubble (2027-01-01) sat mid-batch, past the
+  // first-only rule. Whole-body equality only; a name
+  // inside a sentence survives (alNameOnly215).
+  for (let gi215 = captureMessages311.length - 1; gi215 >= 0; gi215--) {
+    const gm215 = captureMessages311[gi215];
+    if (gm215 && alNameOnly215(gm215.body, [name, prospect.name || ""])) {
+      captureMessages311.splice(gi215, 1);
     }
   }
   const fresh = (captureMessages311 || []).filter(m => {
@@ -2975,7 +3015,7 @@ async function handleCaptureChat(capture, opts) {
 // Any other account, any older helper, any absent/NULL/failed read
 // stays OFF, exactly as the retirement left it.
 const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
-const CAPTURE_REVIVE_MIN_VERSION = "2.1.214"; // [CAPTURE-SPEED-214] floor bumped with the build, per the release pattern (an older helper can never run the fast lane)
+const CAPTURE_REVIVE_MIN_VERSION = "2.1.215"; // [CAPTURE-HEARTBEAT-215] floor bumped with the build, per the release pattern (an older helper can never run the list-harvest/heartbeat/verify-reload lanes)
 function alVersionCmp213(a, b) {
   const pa = String(a || "").split(".").map(x => parseInt(x, 10) || 0);
   const pb = String(b || "").split(".").map(x => parseInt(x, 10) || 0);
@@ -2996,6 +3036,119 @@ async function lucaCaptureEnabled392(userId) {
     const rows = await sbGet(`user_settings?user_id=eq.${userId}&select=luca_capture_enabled`);
     return !!(rows && rows[0] && rows[0].luca_capture_enabled === true);
   } catch (e) { return false; }
+}
+
+// [CAPTURE-HEARTBEAT-215 / D3] LIST HEARTBEAT.
+// Rig fact, 2027-01-01: a background Facebook tab's list
+// goes STALE — Facebook does not repaint it (the Colorado
+// row held its 09:07 preview through a 09:32 message
+// until a manual reload at 09:34). No mutation-driven
+// lane can see a change the page never renders. The
+// heartbeat is the recovery: once per POLL_ALARM cycle
+// (~60s — the alarm this worker already runs on; a
+// dedicated alarm would duplicate the cadence, since
+// MV3's minimum alarm period makes a "~60s" alarm the
+// same ~1 minute, and one less alarm is one less thing
+// to migrate), reload a watched LIST tab so its on-load
+// harvest (D2) files what arrived while it sat stale.
+// The reload fires ONLY when every condition holds:
+// the pilot gate is ON for the signed-in user; the tab
+// is a list surface; the tab is NOT the active tab in
+// its window (never reload a tab the user is looking
+// at); the tab is NOT showing a thread (no /t/ in the
+// URL — never reload a conversation being read); and
+// the tab's own script reports no walk and no delivery
+// in progress (an unanswered probe reads as busy —
+// fail closed). Max one reload per tab per cycle falls
+// out of the shape: one decision pass per tab per tick.
+// Pure decision helpers first (harness-pinned); the
+// glue below them is the only part that touches Chrome.
+function alListSurface215(url) {
+  const u = String(url || "");
+  if (!/^https:\/\/www\.facebook\.com\//.test(u)) return null;
+  if (/\/t\/\d+/.test(u)) return null; // a thread is never a list
+  if (/facebook\.com\/marketplace\/inbox/.test(u)) return "marketplace_inbox";
+  if (/facebook\.com\/messages\/marketplace(\/|\?|#|$)/.test(u)) return "messages_folder";
+  if (/facebook\.com\/messages\/?(\?|#|$)/.test(u)) return "messages";
+  return null;
+}
+function alHeartbeatDecision215(input) {
+  const i = input || {};
+  if (!i.gateOn) return { reload: false, reason: "gate_off" };
+  if (!i.surface) return { reload: false, reason: "not_list" };
+  if (i.active) return { reload: false, reason: "active_tab" };
+  if (i.walkBusy) return { reload: false, reason: "walk_busy" };
+  if (i.deliveryBusy) return { reload: false, reason: "delivery_busy" };
+  return { reload: true, reason: "reload" };
+}
+let lucaHeartbeatBusy215 = false;
+async function lucaHeartbeat215() {
+  if (lucaHeartbeatBusy215) return;
+  lucaHeartbeatBusy215 = true;
+  try {
+    const { autolaunch_user_id: userId } = await chrome.storage.local.get(["autolaunch_user_id"]);
+    if (!(await lucaCaptureEnabled392(userId))) return; // gate off — the heartbeat does not exist
+    const store = await chrome.storage.local.get(["luca_pending_delivery"]);
+    const deliveryBusy215 = !!store.luca_pending_delivery;
+    const tabs = await chrome.tabs.query({ url: ["https://www.facebook.com/*"] });
+    for (const tab of tabs) {
+      const surface = alListSurface215(tab && tab.url);
+      const decision = alHeartbeatDecision215({
+        gateOn: true,
+        surface: surface,
+        active: !!(tab && tab.active),
+        walkBusy: false,
+        deliveryBusy: deliveryBusy215
+      });
+      if (!decision.reload) continue;
+      // The tab's own script has the last word on walk /
+      // delivery state; no answer within 2s reads as busy.
+      const probe = await new Promise(resolve => {
+        let done = false;
+        const timer = setTimeout(() => { if (!done) { done = true; resolve(null); } }, 2000);
+        try {
+          chrome.tabs.sendMessage(tab.id, { type: "AUTOLAUNCH_HEARTBEAT_PROBE" }, resp => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(chrome.runtime.lastError ? null : (resp || null));
+          });
+        } catch (e) {
+          if (!done) { done = true; clearTimeout(timer); resolve(null); }
+        }
+      });
+      const probed = alHeartbeatDecision215({
+        gateOn: true,
+        surface: surface,
+        active: !!(tab && tab.active),
+        walkBusy: !(probe && probe.ok === true) || !!probe.walk,
+        deliveryBusy: deliveryBusy215 || !!(probe && probe.delivering)
+      });
+      if (!probed.reload) continue;
+      try { await chrome.tabs.reload(tab.id); } catch (e) { continue; }
+      try {
+        if (typeof alTrace === "function") alTrace("cap_heartbeat", null, { action: "reload", surface: surface });
+      } catch (e) { /* fail-silent */ }
+    }
+  } catch (e) { /* next tick retries */ }
+  finally { lucaHeartbeatBusy215 = false; }
+}
+
+// [CAPTURE-HEARTBEAT-215 / F] Verify-reload decision
+// (pure, harness-pinned): a delivery tab may be reloaded
+// for a fresh verify parse ONLY when the worker owns the
+// tab (the auto-reply hub tab or the tab the worker
+// itself opened for a thread), the tab is not the active
+// tab in its window, and the open pending-delivery slot
+// is the very delivery asking. Any doubt refuses — a
+// user-owned or active tab keeps the in-page verify and
+// its honest failure.
+function alDlvReloadDecision215(input) {
+  const i = input || {};
+  if (!i.owned) return false;
+  if (i.active) return false;
+  if (!i.slotMatch) return false;
+  return true;
 }
 
 // Snippet sync (v2.1.33): the inbox LIST only shows each conversation's
@@ -3155,6 +3308,7 @@ async function handleChatSnippets(snippets) {
     if (lucaAutoReplyIsSystemLine(lucaAutoReplySnippetText(body))) continue;
     if (isButton214 && lucaAutoReplyIsWaitingNudge(body)) continue; // FB's awaiting-reply nudge is chrome, not buyer words
     if (alFurniture214(body)) continue; // [CAPTURE-SPEED-214 / C] worker-side furniture guard — no lane stores Facebook's own words (similar-items family, fused quick-response card, E2EE)
+    if (alNameOnly215(body, [prospect.name || ""])) continue; // [CAPTURE-HEARTBEAT-215 / G] a snippet whose whole body is the buyer's name is the row's name segment, never a message
     // v2.1.134 (note 84): a snippet that is ONLY a relative time
     // label (".5m", "5m", "2h") is the row's timestamp segment,
     // never a message — the segment filter upstream misses the
@@ -4359,7 +4513,7 @@ let outboundBusy = false;
 async function checkOutboundReplies() {
   // [CAPTURE-REVIVE-213] The Item 4 early return is removed; the
   // claim engine runs again, behind lucaCaptureEnabled392() (pilot
-  // owner + helper >= 2.1.214 + stored flag) at its head below.
+  // owner + helper >= 2.1.215 + stored flag) at its head below.
   if (outboundBusy) return;
   outboundBusy = true;
   try {
@@ -14809,7 +14963,7 @@ chrome.runtime.onStartup.addListener(() => {
   checkDwsSyncSafe();
 });
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === POLL_ALARM) { checkQueue(); checkOutboundReplies(); checkDwsSyncSafe(); lucaAutoReplyProcessPending(); lucaAutoReplyProcessCandidates(); lucaAutoReply2ProcessPending(); /*LUCA2*/ } // [CAPTURE-REVIVE-213] processors restored; each self-gates on lucaCaptureEnabled392().
+  if (alarm.name === POLL_ALARM) { checkQueue(); checkOutboundReplies(); checkDwsSyncSafe(); lucaAutoReplyProcessPending(); lucaAutoReplyProcessCandidates(); lucaAutoReply2ProcessPending(); lucaHeartbeat215(); /*LUCA2*/ } // [CAPTURE-REVIVE-213] processors restored; each self-gates on lucaCaptureEnabled392(). [CAPTURE-HEARTBEAT-215 / D3] the list heartbeat rides this same ~60s alarm (see lucaHeartbeat215) and self-gates identically.
 });
 
 // The app is served from two first-party origins: the custom domain
@@ -15059,6 +15213,51 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
       const { autolaunch_user_id: capUserId } = await chrome.storage.local.get(["autolaunch_user_id"]);
       sendResponse({ enabled: await lucaCaptureEnabled392(capUserId) });
+    })();
+    return true;
+  }
+  if (message.type === "AUTOLAUNCH_DELIVERY_VERIFY_RELOAD") {
+    // [CAPTURE-HEARTBEAT-215 / F] A delivery whose verify
+    // starved on a stale background render asks for ONE
+    // reload of its own tab so the verify can re-parse
+    // fresh. Granted only on a tab the worker owns (the
+    // auto-reply hub tab, or the tab the worker itself
+    // opened for a thread), never on the active tab,
+    // never for a slot other than the one asking — the
+    // pure decision is alDlvReloadDecision215. On grant
+    // the baselines are parked in a marker the fresh
+    // page's post-reload verify consumes; the asking page
+    // sends no result of its own. Same sender discipline
+    // as the capture routes: Facebook tabs only.
+    const fromFbDlv215 = (sender.tab && sender.tab.url || "").startsWith("https://www.facebook.com/");
+    if (!fromFbDlv215 || !sender.tab || sender.tab.id == null) return;
+    (async () => {
+      try {
+        const store = await chrome.storage.local.get(["luca_auto_reply_hub", "luca_auto_reply_open", "luca_pending_delivery"]);
+        const hub215 = store.luca_auto_reply_hub || {};
+        const open215 = store.luca_auto_reply_open || {};
+        const owned215 = (hub215.tabId != null && hub215.tabId === sender.tab.id) ||
+                         (open215.tabId != null && open215.tabId === sender.tab.id);
+        const slot215 = store.luca_pending_delivery || null;
+        const slotMatch215 = !!(slot215 && slot215.messageId === message.messageId && slot215.tabId === sender.tab.id);
+        const grant215 = alDlvReloadDecision215({ owned: owned215, active: !!sender.tab.active, slotMatch: slotMatch215 });
+        if (!grant215) {
+          sendResponse({ reloading: false, reason: !owned215 ? "not_owned" : (sender.tab.active ? "active_tab" : "slot_mismatch") });
+          return;
+        }
+        await chrome.storage.local.set({ luca_delivery_verify_reload: {
+          messageId: message.messageId,
+          threadRef: slot215.threadRef || "",
+          baseCount: message.baseCount || 0,
+          baseTail: String(message.baseTail || "").slice(0, 2000),
+          baseSeg: message.baseSeg || 0,
+          at: Date.now()
+        } });
+        await chrome.tabs.reload(sender.tab.id);
+        sendResponse({ reloading: true });
+      } catch (e) {
+        try { sendResponse({ reloading: false, reason: "error" }); } catch (e2) { /* channel gone */ }
+      }
     })();
     return true;
   }

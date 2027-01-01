@@ -1711,6 +1711,40 @@
       var am = at.match(/^(.{2,60}?)\s+(?:named the group|changed the group|created this group|added\s|left the group|joined the group|removed\s)/);
       if (am) participantNames[am[1].trim()] = 1;
     }
+    // [CAPTURE-HEARTBEAT-215 / G] The FULL-name forms join
+    // the set: the titled label and findBuyerName often
+    // resolve only a first name ("Matthew"), while the
+    // header heading renders the full name ("Matthew
+    // DeMoss") — and it is the full-name node that leaks.
+    // The note-62 pass below collected these same sources
+    // but applied them ONLY to the first scraped message;
+    // the 2027-01-01 rig filed a name-only bubble from
+    // mid-thread during a delivery (cap_outcome lane chat,
+    // added:1, body exactly the other party's display
+    // name), past both nets. Folded into participantNames,
+    // the candidate loop's whole-text cut now drops a
+    // name-only node at ANY position. Whole-text equality
+    // only — a real message that merely contains the name
+    // inside a sentence is untouched. The worker's belt
+    // (alNameOnly215 in handleCaptureChat) is the second
+    // net, on every capture path.
+    try {
+      var titledG215 = document.querySelector('[aria-label^="Conversation titled "]');
+      if (titledG215) {
+        var visG215 = textOf(titledG215).split("·")[0].trim();
+        if (visG215 && visG215.length >= 2 && visG215.length <= 60) participantNames[visG215] = 1;
+      }
+    } catch (e) { /* heuristic only */ }
+    try {
+      var headScopeG215 = findChatPopup() || document.querySelector('[role="main"]');
+      if (headScopeG215) {
+        var headsG215 = headScopeG215.querySelectorAll("h1, h2");
+        for (var hg215 = 0; hg215 < headsG215.length; hg215++) {
+          var htG215 = textOf(headsG215[hg215]);
+          if (htG215 && htG215.length >= 2 && htG215.length <= 60 && !isJunkName(htG215) && !/messenger|marketplace|chats|inbox/i.test(htG215)) { participantNames[htG215] = 1; break; }
+        }
+      }
+    } catch (e) { /* heuristic only */ }
     var cands = [];
     for (var i = 0; i < nodes.length; i++) {
       var t = textOf(nodes[i]);
@@ -2113,6 +2147,57 @@
     return m ? m[1] : "";
   }
 
+  // [CAPTURE-HEARTBEAT-215 / D1] The Marketplace GROUP row.
+  // The current /messages main list collapses every
+  // Marketplace conversation under ONE grouped row
+  // ("Marketplace · 1 new message · <latest preview>").
+  // That row is a folder link, not a thread — yet its text
+  // carries the newest thread's listing label, and if its
+  // href points at that thread the anchor collectors below
+  // would mint a stub for the thread out of aggregate text
+  // (and the snippet lane would file the aggregate line as
+  // that thread's newest message). A row whose first text
+  // segment is the folder's own name is the group row:
+  // never harvested, on any surface. Individual thread
+  // rows lead with the buyer's name, never the folder's.
+  function alGroupRow215(rowText) {
+    var t = String(rowText || "");
+    var first = t.split(" · ")[0].trim();
+    if (first === "Marketplace") return true;
+    return /^Marketplace\s*[·—–-]\s*\d+\s+new messages?\b/i.test(t);
+  }
+
+  // [CAPTURE-HEARTBEAT-215 / D1] Is the Marketplace FOLDER
+  // view the active list? The folder is where the
+  // individual Marketplace thread rows live in the current
+  // UI (behind the group row above). Two witnesses, either
+  // sufficient: the folder URL under /messages, or the
+  // list's selected filter/tab reading exactly
+  // "Marketplace" (the in-place filter form). Best-effort:
+  // a miss only loses the surface signal — rows still
+  // harvest on their listing-label evidence, as before.
+  function marketplaceFolderSurface215() {
+    var p = window.location.pathname || "";
+    if (/^\/messages\/marketplace(\/|$)/i.test(p)) return true;
+    try {
+      var sel = document.querySelectorAll('[aria-selected="true"]');
+      for (var i = 0; i < sel.length; i++) {
+        if (textOf(sel[i]) === "Marketplace") return true;
+      }
+    } catch (e) { /* the probe is best-effort */ }
+    return false;
+  }
+
+  // The surface tag the collectors stamp on every record:
+  // the worker's auto-create gate keys its commerce
+  // signals on it (Signal 1 / 1b in autoCreateGate).
+  function alListSurfaceTag215() {
+    var p = window.location.pathname || "";
+    if (p.indexOf("/marketplace/inbox") === 0) return "marketplace_inbox";
+    if (marketplaceFolderSurface215()) return "marketplace_folder";
+    return "";
+  }
+
   function collectThreadStubs() {
     var out = [];
     var seen = {};
@@ -2122,6 +2207,7 @@
       if (!key || seen[key]) continue;
       var rowText = textOf(links[i]);
       if (!rowText || rowText.length < 3) continue;
+      if (alGroupRow215(rowText)) continue; // [CAPTURE-HEARTBEAT-215 / D1] the Marketplace group row is a folder link, never a thread — and it must not claim the newest thread's key in `seen` either
       seen[key] = true;
       // Rows lead with the buyer name, then separators/snippets. The
       // worker self-heals names from later full captures, so a rough
@@ -2158,7 +2244,10 @@
         // v2.1.46: the worker's auto-create gate keys its surface
         // signal on this — a stub born on the Marketplace inbox is
         // commerce-surface evidence; a plain /messages row is not.
-        surface: onMarketplaceInbox ? "marketplace_inbox" : "",
+        // [CAPTURE-HEARTBEAT-215 / D1] the /messages Marketplace
+        // folder view is commerce-only by the same construction
+        // and now tags itself too.
+        surface: alListSurfaceTag215(),
         sellerContext: false,
         selfFbId: findSelfFbId(),
         buyerFbId: "",
@@ -2203,6 +2292,7 @@
       if (!key || seen[key]) continue;
       var rowText = textOf(links[i]);
       if (!rowText || rowText.length < 3) continue;
+      if (alGroupRow215(rowText)) continue; // [CAPTURE-HEARTBEAT-215 / D1] the group row's "snippet" is aggregate folder text, never a thread's message
       seen[key] = true;
       var segs = rowText.split(" · ").map(function (s) { return s.trim(); }).filter(Boolean);
       if (segs.length < 2) {
@@ -2250,7 +2340,7 @@
         direction: direction,
         buyerName: nm214,
         vehicleText: vm214 ? cleanListingLabel(vm214[0]) : "",
-        surface: (window.location.pathname || "").indexOf("/marketplace/inbox") === 0 ? "marketplace_inbox" : ""
+        surface: alListSurfaceTag215() // [CAPTURE-HEARTBEAT-215 / D1] was: marketplace_inbox-or-blank inline; the folder view tags itself now
       });
     }
     return out;
@@ -2755,6 +2845,25 @@
       var am = at.match(/^(.{2,60}?)\s+(?:named the group|changed the group|created this group|added\s|left the group|joined the group|removed\s)/);
       if (am) participantNames[am[1].trim()] = 1;
     }
+    // [CAPTURE-HEARTBEAT-215 / G] Same full-name fold as
+    // findMessages, anchor-scoped: the anchor's titled
+    // visible name and its first heading join the set, so
+    // the whole-text participant cut below drops a
+    // name-only node at any position in a walk harvest
+    // too — not only when it happens to be the anchorName
+    // the row parse resolved.
+    try {
+      var titledW215 = node.querySelector('[aria-label^="Conversation titled "]');
+      if (titledW215) {
+        var visW215 = textOf(titledW215).split("·")[0].trim();
+        if (visW215 && visW215.length >= 2 && visW215.length <= 60) participantNames[visW215] = 1;
+      }
+      var headsW215 = node.querySelectorAll("h1, h2");
+      for (var hw215 = 0; hw215 < headsW215.length; hw215++) {
+        var htW215 = textOf(headsW215[hw215]);
+        if (htW215 && htW215.length >= 2 && htW215.length <= 60 && !isJunkName(htW215) && !/messenger|marketplace|chats|inbox/i.test(htW215)) { participantNames[htW215] = 1; break; }
+      }
+    } catch (e) { /* heuristic only */ }
     var cands = [];
     for (var i = 0; i < nodes.length; i++) {
       var t = textOf(nodes[i]);
@@ -4333,6 +4442,50 @@
     await Promise.all(jobs);
   }
 
+  // [CAPTURE-HEARTBEAT-215 / D2] ON-LOAD HARVEST.
+  // Rig fact, 2027-01-01: a row already sitting in the list
+  // when the page loads is never filed — the fast lane
+  // harvests only rows that appear or change AFTER its
+  // baseline forms, the 45s pass files snippets only for
+  // threads the worker already knows, and the app poke
+  // produced nothing for the sitting Colorado row either.
+  // So every load of a gate-enabled list surface now runs
+  // ONE full collection over all visible rows: stubs first
+  // (awaited, so a new thread's prospect shell lands before
+  // its first message is judged — the ordering the speed
+  // build gave the sync path), then every snippet, anchor
+  // and button rows alike. This fires on the initial load
+  // AND on every heartbeat refresh (D3), because a refresh
+  // is a load — the reload + this harvest is the whole
+  // stale-tab recovery path. Filing exactly once is the
+  // WORKER's dedupe (thread-keyed prospect match, the
+  // snippet covered-check, capture dedupe): a re-harvest
+  // of an unchanged list lands as added:0 / stored:0
+  // outcomes, never duplicates. Like every lane here, it
+  // reads rendered rows only — it never clicks, navigates,
+  // or opens a thread, so it cannot clear an unread
+  // marker — and it parks on the same pilot gate.
+  async function autoPassLoad215() {
+    ccCaptureRefresh392();
+    if (ccCaptureOff392()) return { skipped: "capture_off" };
+    if (!onInboxListSurface()) return { skipped: "not_list" };
+    var stubJobs215 = [];
+    collectThreadStubs().forEach(function (c) { stubJobs215.push(sendCaptureTracked(c)); });
+    await Promise.all(stubJobs215);
+    var snippets215 = collectThreadSnippets().concat(collectInboxButtonRows());
+    if (snippets215.length) {
+      await new Promise(function (resolve) {
+        try {
+          chrome.runtime.sendMessage({ type: "AUTOLAUNCH_CHAT_SNIPPETS", snippets: snippets215 }, function () {
+            void chrome.runtime.lastError;
+            resolve(null);
+          });
+        } catch (e) { resolve(null); }
+      });
+    }
+    return { stubs: stubJobs215.length, snippets: snippets215.length };
+  }
+
   function autoPass() {
     try {
       // [CAPTURE-GATE-392] A known-off answer parks
@@ -4481,6 +4634,12 @@
   // Facebook is a SPA: the button must survive route changes.
   setInterval(injectButton, 1500);
   injectButton();
+  // [CAPTURE-HEARTBEAT-215 / D2] The on-load harvest: one
+  // full collection per page load, timed for the SPA to
+  // have painted its rows. A heartbeat reload re-runs the
+  // whole script, so this is also the post-refresh filing
+  // step — no separate wiring exists or is needed.
+  setTimeout(function () { autoPassLoad215(); }, 2500);
   setTimeout(autoPass, 3500);
   setInterval(autoPass, 45000);
 
@@ -4875,6 +5034,38 @@
     return { hit: !!(countUp || segUp || grew), nowCount: nowCount, tail: tail, seg: seg, countUp: countUp, segUp: segUp, grew: grew };
   }
 
+  // [CAPTURE-HEARTBEAT-215 / F] VERIFY-RELOAD REQUEST.
+  // Ask the worker to reload THIS tab so the delivery
+  // verify can re-parse a fresh render. The worker owns
+  // the decision — hub-tab ownership and the active-tab
+  // check live there (AUTOLAUNCH_DELIVERY_VERIFY_RELOAD)
+  // — and answers { reloading: true } only after it has
+  // recorded the verify marker (baselines included) and
+  // started the reload. Granted means THIS page is about
+  // to die: the caller hands the outcome to the
+  // post-reload verify (ccDlvVerifyAfterReload215) and
+  // sends no result of its own. Refused (user-owned tab,
+  // active tab, slot mismatch, dead channel) resolves
+  // false and the in-page verify simply continues.
+  function ccDlvRequestVerifyReload215(p, baseCount, baseTail, baseSeg) {
+    return new Promise(function (resolve) {
+      try {
+        chrome.runtime.sendMessage({
+          type: "AUTOLAUNCH_DELIVERY_VERIFY_RELOAD",
+          messageId: p.messageId,
+          baseCount: baseCount,
+          baseTail: String(baseTail || "").slice(0, 2000),
+          baseSeg: baseSeg
+        }, function (resp) {
+          void chrome.runtime.lastError;
+          var granted = !!(resp && resp.reloading);
+          try { ccDlv("dlv_verify_reload", { granted: granted, reason: (resp && resp.reason) || null }, p.threadRef); } catch (e) { /* fail-silent */ }
+          resolve(granted);
+        });
+      } catch (e) { resolve(false); }
+    });
+  }
+
   async function deliverPending(p) {
     var result = { ok: false, error: null };
     ccDlvAttempt315 = 0;
@@ -5015,7 +5206,7 @@
       // thread re-read must find our OUT bubble
       // matching the body; the composer-emptied rung
       // is deleted — an empty composer proves nothing.
-      var hit = await waitForValue(function () {
+      var verifyPoll215 = function () {
         var msgs = findMessages();
         // [CAPTURE-REVIVE-213 / S3] The count of matching
         // OUT bubbles must EXCEED the pre-submit baseline —
@@ -5035,7 +5226,36 @@
         } catch (e) { /* fail-silent */ }
         if (inThread) return true;
         return null;
-      }, 12000, 600);
+      };
+      // [CAPTURE-HEARTBEAT-215 / F] The verify runs in two
+      // phases now. Rig evidence, 2027-01-01: three
+      // identical app-panel sends (09:03 / 09:05 / 09:40)
+      // ALL landed on the receiving side, but sends 2 and
+      // 3 were written "failed" (not_verified_in_thread) —
+      // and the 09:40 trace, on helper 2.1.214 with the
+      // tail logic live, shows six verify attempts over
+      // ~20s reading a FROZEN parse (baseCount 1,
+      // matchCount 1, tailSeg 1, tailGrew false, the tail
+      // never changing). The mechanism is the inbox
+      // staleness proven the same morning: Facebook does
+      // not repaint background tabs, CDP typing needs no
+      // paint, and a DOM-reading verify starves on the
+      // stale render. Phase 1 is the ordinary in-page
+      // verify (~3s — a tab that IS painting verifies here,
+      // exactly as before). If it misses, a helper-owned
+      // hub tab is reloaded ONCE so the verify re-parses a
+      // fresh DOM (ccDlvVerifyAfterReload215 owns the
+      // outcome from there; this page sends no result).
+      // A user-owned or active tab is never reloaded: the
+      // worker refuses, and phase 2 simply runs the rest
+      // of the original 12s window in-page, honest failure
+      // intact.
+      var hit = await waitForValue(verifyPoll215, 3000, 600);
+      if (!hit) {
+        var handed215 = await ccDlvRequestVerifyReload215(p, baseCount213, baseTail214, baseSeg214);
+        if (handed215) { result.deferred215 = true; return result; }
+        hit = await waitForValue(verifyPoll215, 9000, 600);
+      }
       result.ok = !!hit;
       if (!hit) result.error = "not_verified_in_thread" + (attachedOk ? "" : "_nocdp");
       return result;
@@ -5053,11 +5273,67 @@
   }
   // [DLVFIX315-END]
 
+  // [CAPTURE-HEARTBEAT-215 / F] POST-RELOAD VERIFY.
+  // Runs in the FRESH content script after a verify
+  // reload (see ccDlvRequestVerifyReload215): the worker
+  // left a marker carrying the pre-submit baselines, and
+  // the pending-delivery slot is still open. This script
+  // owns the delivery's outcome now — it re-runs the
+  // count/tail verify against the fresh DOM and reports
+  // AUTOLAUNCH_REPLY_RESULT exactly as the original
+  // delivery would have. It NEVER types or submits
+  // anything: the message was already sent before the
+  // reload; the only open question is proof. The marker
+  // is consumed before verifying (single-shot — no tick
+  // can re-run this outcome), a stale marker (>2 min)
+  // is dropped for the worker's timeout sweep to settle
+  // honestly, and a parse that still lacks the bubble
+  // after the full window reports failure — the honest
+  // direction is absolute.
+  var ccDlvReloadVerifyBusy215 = false;
+  async function ccDlvVerifyAfterReload215() {
+    if (ccDlvReloadVerifyBusy215) return;
+    ccDlvReloadVerifyBusy215 = true;
+    try {
+      var store = await chrome.storage.local.get(["luca_delivery_verify_reload", "luca_pending_delivery"]);
+      var mk = store && store.luca_delivery_verify_reload;
+      var p = store && store.luca_pending_delivery;
+      if (!mk || !p || mk.messageId !== p.messageId) return;
+      if (Date.now() - (mk.at || 0) > 120000) {
+        await chrome.storage.local.remove(["luca_delivery_verify_reload"]);
+        return;
+      }
+      if (threadKeyOf(window.location.href) !== threadKeyOf(p.threadRef || "")) return;
+      await chrome.storage.local.remove(["luca_delivery_verify_reload"]);
+      var want = normMsg(p.body);
+      var hit = await waitForValue(function () {
+        var msgs = findMessages();
+        if (!msgs.length) return null;
+        var v = alDlvVerify214(msgs, want, mk.baseCount || 0, mk.baseTail || "", mk.baseSeg || 0);
+        try {
+          ccDlvAttempt315 += 1;
+          ccDlv("dlv_verify", { attempt: ccDlvAttempt315, postReload: true, threadHasBody: v.hit, baseCount: mk.baseCount || 0, matchCount: v.nowCount, tailSeg: v.seg, tailGrew: v.grew, tailBubbles: msgs.slice(-3).map(function (mm) { return { dir: mm.direction, text: String(mm.body || "").slice(0, 80) }; }) }, p.threadRef);
+        } catch (e) { /* fail-silent */ }
+        return v.hit ? true : null;
+      }, 10000, 600);
+      chrome.runtime.sendMessage(
+        { type: "AUTOLAUNCH_REPLY_RESULT", messageId: p.messageId, ok: !!hit, error: hit ? null : "not_verified_in_thread_after_reload" },
+        function () { void chrome.runtime.lastError; });
+    } catch (e) { /* the worker's timeout sweep settles the row honestly */ }
+    finally { ccDlvReloadVerifyBusy215 = false; }
+  }
+
   async function maybeDeliverPending() {
     if (delivering) return;
-    var store = await chrome.storage.local.get(["luca_pending_delivery", "luca_delivery_claim"]);
+    var store = await chrome.storage.local.get(["luca_pending_delivery", "luca_delivery_claim", "luca_delivery_verify_reload"]);
     var p = store && store.luca_pending_delivery;
     if (!p || !p.messageId || !p.threadRef) return;
+    // [CAPTURE-HEARTBEAT-215 / F] A slot carrying a
+    // verify-reload marker belongs to the post-reload
+    // verify — the message already sent; re-typing here
+    // would double-send it over an open proof question.
+    var mk215 = store && store.luca_delivery_verify_reload;
+    if (mk215 && mk215.messageId === p.messageId) { ccDlvVerifyAfterReload215(); return; }
     if (threadKeyOf(window.location.href) !== threadKeyOf(p.threadRef)) return;
     // Cross-tab claim: another Facebook tab on the same thread must
     // not deliver twice. Storage claims aren't atomic, but a 30s
@@ -5068,6 +5344,12 @@
     delivering = true;
     try {
       var res = await deliverPending(p);
+      // [CAPTURE-HEARTBEAT-215 / F] A verify-reload
+      // handoff sends NO result from this page — the
+      // post-reload verify owns the outcome, and the
+      // worker's timeout sweep remains the backstop if
+      // that page never reports.
+      if (res && res.deferred215) return;
       chrome.runtime.sendMessage(
         { type: "AUTOLAUNCH_REPLY_RESULT", messageId: p.messageId, ok: res.ok, error: res.error || null },
         function () { void chrome.runtime.lastError; });
@@ -5084,6 +5366,16 @@
   }
 
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+    if (msg && msg.type === "AUTOLAUNCH_HEARTBEAT_PROBE") {
+      // [CAPTURE-HEARTBEAT-215 / D3] The worker's
+      // heartbeat asks before it ever reloads this tab:
+      // is a walk or a delivery running HERE? Answering
+      // is all this does — the decision and the reload
+      // are the worker's, and an unanswered probe reads
+      // as busy over there (fail closed).
+      try { sendResponse({ ok: true, walk: !!walk357Running, delivering: !!delivering }); } catch (e) { /* page moved on */ }
+      return;
+    }
     if (msg && msg.type === "AUTOLAUNCH_DELIVER_NOW") {
       // ACK first (v2.1.35): the worker treats no-ACK as a dead
       // script and reloads the tab, so answering is what proves this
@@ -5113,4 +5405,9 @@
   });
   setTimeout(maybeDeliverPending, 2500);
   setInterval(maybeDeliverPending, 20000);
+  // [CAPTURE-HEARTBEAT-215 / F] If this fresh page is the
+  // landing side of a verify reload, its marker is
+  // already in storage — pick the outcome up promptly
+  // (maybeDeliverPending's own ticks route here too).
+  setTimeout(function () { ccDlvVerifyAfterReload215(); }, 1800);
 })();
