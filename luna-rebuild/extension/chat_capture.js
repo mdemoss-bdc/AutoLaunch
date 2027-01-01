@@ -2424,6 +2424,17 @@
         direction: direction,
         buyerName: nm214,
         vehicleText: vm214 ? cleanListingLabel(vm214[0]) : "",
+        // [CAPTURE-AUTOPULL-219] The row's unread marker,
+        // read off the anchor's row exactly as the walk's
+        // candidate lane reads it (alWalkRowUnread213):
+        // true when the marker is present, null when it
+        // is not seen (never a guessed false — the
+        // worker's list watch fires only on a positive
+        // true). The button-row lane has always carried
+        // its unread flag; the anchor lane carried none,
+        // so the watch could never see a /messages row
+        // arrive unread.
+        unread: alWalkRowUnread213(links[i]) ? true : null,
         surface: alListSurfaceTag215() // [CAPTURE-HEARTBEAT-215 / D1] was: marketplace_inbox-or-blank inline; the folder view tags itself now
       });
     }

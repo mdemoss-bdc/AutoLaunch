@@ -3063,8 +3063,37 @@ async function handleCaptureChat(capture, opts) {
     }
   }
   let evalDecision217 = null;
-  if (fresh.length) { try { evalDecision217 = await lucaAutoReplyEvaluate(userId, prospect); } catch (e) { /* auto-reply is fail-open */ } }
-  if (fresh.length) { try { await lucaAutoReply2Evaluate(userId, prospect); } catch (e) { /* auto-reply 2 is fail-open */ } } /*LUCA2*/
+  // [CAPTURE-AUTOPULL-219] Filing is SILENT unless an
+  // auto-reply switch is ON (Matt's product call,
+  // 2027-01-01: capture pulls messages in; it does not
+  // answer them). The evaluators below are the ONLY
+  // evaluation-for-send a filing can trigger, and each
+  // is now gated on its own per-account opt-in BEFORE
+  // it runs: the phase-1 availability evaluator runs
+  // only when luca_autoreply_availability is true, the
+  // phase-2 evaluator only when one of its three class
+  // toggles is true. With every switch off (the
+  // default), a filing writes the buyer's messages and
+  // NOTHING else — no evaluation, no decision row, no
+  // outbound row. A failed settings read reads as
+  // all-off: silence is the fail-closed direction for
+  // sending. With a switch on, the evaluator runs
+  // exactly as it did (it re-reads its own settings
+  // and re-checks its toggle inside, unchanged), and
+  // the same-turn delivery attempt below is untouched.
+  if (fresh.length) {
+    let arSettings219 = null;
+    try {
+      const arRows219 = await sbGet(`user_settings?user_id=eq.${userId}&select=luca_autoreply_availability,luca_autoreply_hours_location,luca_autoreply_visit,luca_autoreply_trade_link`);
+      arSettings219 = (arRows219 && arRows219[0]) || null;
+    } catch (e) { /* read failed — all-off, filing stays silent */ }
+    if (arSettings219 && arSettings219.luca_autoreply_availability === true) {
+      try { evalDecision217 = await lucaAutoReplyEvaluate(userId, prospect); } catch (e) { /* auto-reply is fail-open */ }
+    }
+    if (arSettings219 && (arSettings219.luca_autoreply_hours_location === true || arSettings219.luca_autoreply_visit === true || arSettings219.luca_autoreply_trade_link === true)) {
+      try { await lucaAutoReply2Evaluate(userId, prospect); } catch (e) { /* auto-reply 2 is fail-open */ }
+    }
+  }
   // [CAPTURE-DIAG-217] For a walk visit's capture (tagged
   // walkDiag217 by alWalk366SendCapture), record the
   // evaluation step on the immediate trace path: what the
@@ -3136,7 +3165,7 @@ async function handleCaptureChat(capture, opts) {
 // Any other account, any older helper, any absent/NULL/failed read
 // stays OFF, exactly as the retirement left it.
 const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
-const CAPTURE_REVIVE_MIN_VERSION = "2.1.218"; // [CAPTURE-WALKWORKER-218] floor bumped with the build, per the release pattern (an older helper has no worker-driven walk and must never run capture)
+const CAPTURE_REVIVE_MIN_VERSION = "2.1.219"; // [CAPTURE-AUTOPULL-219] floor bumped with the build, per the release pattern (an older helper has no worker-driven walk and must never run capture) // [CAPTURE-WALKWORKER-218] was 2.1.218
 function alVersionCmp213(a, b) {
   const pa = String(a || "").split(".").map(x => parseInt(x, 10) || 0);
   const pb = String(b || "").split(".").map(x => parseInt(x, 10) || 0);
@@ -3262,6 +3291,20 @@ async function lucaCaptureEnabled392(userId) {
 // route-seen visits even when the route had opened
 // the thread to reach the verdict, which could leave
 // an unread marker cleared behind a "seen" row.
+// [CAPTURE-AUTOPULL-219] Rider on the .218 design
+// above: a run now starts two ways. The button still
+// starts a MANUAL run with every .218 rule intact
+// (branch B, the owed restore, the restore-stop).
+// The list watch (see [CAPTURE-AUTOPULL-219] after
+// this region) starts an AUTO run (run.auto === true)
+// when a genuinely new unread buyer message appears:
+// an auto run owes no restore and never stops on one
+// — Matt's 2027-01-01 product call (captured threads
+// show read in Messenger; the app's New/Talking
+// stages are the attention surface). Visit success on
+// an auto run is exactly "the messages filed", and
+// every auto visit still ends with exactly one
+// outcome trace.
 const ALWALK218_SESSION_KEY = "al_walk218_run";
 const ALWALK218_REG_KEY = "luca_walk361_registry";   // the page registry's key (WALK357_REG_KEY) — one registry, two writers, same shape
 const ALWALK218_REPORT_KEY = "luca_walk361_report";  // the old report's key (WALK361_REPORT_KEY)
@@ -3420,7 +3463,7 @@ async function alWalk218TabUrl(tabId) {
 // state persisted before the first step, watchdog
 // alarm armed. The drive proceeds detached — the
 // button's reply only reports that the run started.
-async function alWalk218Start(tabId, tabUrl) {
+async function alWalk218Start(tabId, tabUrl, opts219) {
   const st = await chrome.storage.local.get(["autolaunch_user_id"]);
   const userId = st && st.autolaunch_user_id;
   if (!userId || !(await lucaCaptureEnabled392(userId))) return { ok: false, reason: "gate_off" };
@@ -3428,7 +3471,16 @@ async function alWalk218Start(tabId, tabUrl) {
   const existing = await alWalk218Load();
   if (existing) return { ok: false, reason: "walk_busy" };
   const run = {
-    v: 218,
+    v: 219,
+    // [CAPTURE-AUTOPULL-219] auto === true marks a run
+    // the list watch started by itself (no button). An
+    // auto run owes NO unread restore and never stops
+    // on one (Matt accepted the trade 2027-01-01:
+    // captured threads show read in Messenger; the
+    // app's stages are the attention surface). A manual
+    // (button) run keeps the .218 restore discipline
+    // exactly.
+    auto: !!(opts219 && opts219.auto),
     runId: "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
     tabId: tabId, userId: userId,
     startedAt: Date.now(), updatedAt: Date.now(),
@@ -3440,7 +3492,7 @@ async function alWalk218Start(tabId, tabUrl) {
   };
   await alWalk218Save(run);
   try { await chrome.alarms.create(ALWALK218_ALARM, { periodInMinutes: 1 }); } catch (e) { /* the poll-tick recovery still backstops */ }
-  await alWalk218Trace("run_start", { runId: run.runId, surface: run.startSurface }, null);
+  await alWalk218Trace("run_start", { runId: run.runId, surface: run.startSurface, auto: run.auto }, null);
   alWalk218Drive().catch(() => { /* the drive fail-safes itself; recovery is the backstop */ });
   return { ok: true, runId: run.runId };
 }
@@ -3516,15 +3568,20 @@ async function alWalk218Visit(run) {
   await alWalk218Save(run);
   await alWalk218Trace("visit_start", {
     key: cand.key || "", buyer: cand.buyerName || "",
-    unread_owed: cur.wasUnread, snippet: String(cand.snippet || "").slice(0, 80), worker: true
+    // [CAPTURE-AUTOPULL-219] an auto run owes no
+    // restore, so nothing is "owed" on its visits.
+    unread_owed: cur.wasUnread && !run.auto, auto: !!run.auto,
+    snippet: String(cand.snippet || "").slice(0, 80), worker: true
   }, ref || null);
 
   // Branch B: on a surface with no mark-as-unread
   // restore (anything that is not a /messages list),
   // a candidate known UNREAD is never opened — and
   // never recorded, so a later /messages walk can
-  // still take it.
-  if (cur.wasUnread && run.startSurface !== "msg_list") {
+  // still take it. [CAPTURE-AUTOPULL-219] Manual runs
+  // only: an auto run has no restore to protect, so
+  // branch B does not apply to it.
+  if (!run.auto && cur.wasUnread && run.startSurface !== "msg_list") {
     row.outcome = "failed";
     row.reason = "unread_restore_unavailable";
     run.counts.failed++;
@@ -3700,7 +3757,12 @@ async function alWalk218Visit(run) {
 //     restored and VERIFIED by an independent row
 //     read; a restore that does not verify (or a
 //     marker that positively reads back READ) fails
-//     the candidate and stops the walk;
+//     the candidate and stops the walk.
+//     [CAPTURE-AUTOPULL-219] MANUAL runs only. An
+//     auto run skips this step entirely: visit
+//     success is "the messages filed", the marker is
+//     spent by design, and no restore outcome can
+//     fail or stop an auto visit;
 //  3. exactly one outcome trace.
 async function alWalk218Tail(run, row, cand, reason) {
   const cur = run.cur || {};
@@ -3743,7 +3805,7 @@ async function alWalk218Tail(run, row, cand, reason) {
     run.stopText = "Walk stopped — couldn't get back to the inbox";
   }
 
-  if (cur.wasUnread && cur.opened) {
+  if (!run.auto && cur.wasUnread && cur.opened) {
     await alWalk218Trace("restore_attempt", { key: cand.key || "" }, ref);
     const rs = await alWalk218Cmd(run.tabId, "RESTORE", { cand: cand }, ALWALK218_MS.restore);
     const restored = !!(rs && rs.ok && rs.restored);
@@ -3875,7 +3937,7 @@ async function alWalk218Recover(why) {
     }
     if (cur && !cur.outcomeTraced) {
       const row = run.rows[cur.rowIdx] || { buyer: "", outcome: "failed", reason: "", msgs: 0, unread: "", close: "", threadRef: "" };
-      if (cur.wasUnread && cur.opened) {
+      if (!run.auto && cur.wasUnread && cur.opened) { // [CAPTURE-AUTOPULL-219] an auto run owes no restore, even in recovery
         const cand = (run.queue && run.queue[run.idx]) || {};
         const rs = await alWalk218Cmd(run.tabId, "RESTORE", { cand: cand }, ALWALK218_MS.restore);
         const restored = !!(rs && rs.ok && rs.restored);
@@ -3925,6 +3987,214 @@ async function alWalk218Recover(why) {
   }
 }
 // [CAPTURE-WALKWORKER-218-END]
+
+// [CAPTURE-AUTOPULL-219-BEGIN] — PULL-ONLY AUTOMATIC CAPTURE.
+//
+// Matt's product call, 2027-01-01: capture pulls buyer
+// messages into the app AS THEY ARRIVE — no button
+// press, no trip to Messenger, no user steps — and the
+// rep answers from the app (the conversation panel's
+// composer + the queued outbound lane). Three pieces:
+//
+//  1. THE CAPTURE TAB. While the pilot gate is on, the
+//     worker keeps ONE dedicated tab on the Messenger
+//     list (https://www.facebook.com/messages/): opened
+//     in the background at Chrome startup / install,
+//     restored by the periodic check (the POLL_ALARM
+//     tick) when it has gone missing. Gate off — or no
+//     signed-in user — the tab is never opened. The
+//     automatic walk drives THIS tab; the rep's own
+//     tabs are never commandeered by the automatic
+//     path. (The manual button still runs on the tab
+//     it was pressed in, exactly as .218 left it.)
+//
+//  2. THE LIST WATCH + AUTO-TRIGGER. Every snippet
+//     batch a list page sends (on-load harvest, the
+//     fast lane, the periodic pass) is diffed against
+//     the stored watch state (chrome.storage.local
+//     "al_autopull_watch_219": thread key -> last seen
+//     snippet line). A batch entry fires the trigger
+//     only when it is a genuinely NEW unread buyer
+//     line: unread === true, inbound, and its text
+//     differs from the stored line (or the thread was
+//     never seen). A static inbox therefore never
+//     re-fires — the diff, not the row's presence, is
+//     the signal. Firing starts ONE auto walk run on
+//     the capture tab: never concurrently with any
+//     other run (the .218 start refuses while a run
+//     exists), at most one start attempt per snippet
+//     batch, and an auto-start cooldown keeps a
+//     churning inbox from starting back-to-back runs.
+//     The walk itself decides what to visit (the
+//     planner + registry, unchanged); the trigger only
+//     says "something new is out there".
+//
+//  3. NO RESTORE, NO AUTO-REPLY on this path. An auto
+//     run's visits owe no unread restore (see the
+//     rider on the walk region), and filing is silent
+//     unless an auto-reply switch is on (see the gate
+//     in handleCaptureChat). Pull-only means pull-only.
+//
+// Honest limits: the capture tab is a Facebook tab
+// like any other — if Chrome is closed, the PC is
+// asleep, or the session is signed out, nothing pulls
+// until the tab is back (the keep-alive restores the
+// tab, never a session). The watch is keyed by
+// snippet text: two identical consecutive buyer lines
+// ("Ok", then "Ok" again) read as one change, not
+// two — the snippet lane's own covered-check has the
+// same property, and the walk visit's full capture
+// dedupes against the thread's stored messages, so a
+// missed re-fire costs a later pass, never a message
+// the walk would have filed.
+const ALAUTOPULL219_TAB_KEY = "al_capture_tab_219";
+const ALAUTOPULL219_WATCH_KEY = "al_autopull_watch_219";
+const ALAUTOPULL219_LAST_KEY = "al_autopull_last_auto_219";
+const ALAUTOPULL219_TAB_URL = "https://www.facebook.com/messages/";
+const ALAUTOPULL219_COOLDOWN_MS = 90000;
+const ALAUTOPULL219_WATCH_CAP = 300;
+
+// The watch key for a snippet record: anchor rows key
+// by their thread id; button rows key by their thread
+// id when they carry one, else by the buyer+listing
+// identity the walk itself uses ("bl:").
+function alAutoPull219Key(sn) {
+  if (!sn) return "";
+  const m = String(sn.threadRef || "").match(/\/t\/(\d+)/);
+  if (m) return m[1];
+  const nm = String(sn.buyerName || "").trim().toLowerCase().replace(/\s+/g, " ");
+  const lb = String(sn.vehicleLabel || sn.vehicleText || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return nm ? "bl:" + nm + "|" + lb : "";
+}
+
+// The watch diff (pure): which entries in this batch
+// are genuinely new unread buyer lines, and the next
+// watch state. An entry updates the state whenever it
+// carries a key and a line; it FIRES only when the
+// stored line differs (or is absent) AND the row is
+// unread AND inbound AND the line is a buyer's words
+// (the same content guards the snippet store loop
+// applies: no system lines, no furniture, no bare
+// domains, no relative-time-only lines).
+function alAutoPull219Diff(snippets, watch) {
+  const next = {};
+  const src = (watch && typeof watch === "object") ? watch : {};
+  for (const k of Object.keys(src)) { if (src[k] && typeof src[k].text === "string") next[k] = src[k]; }
+  const fire = [];
+  for (const sn of (Array.isArray(snippets) ? snippets : [])) {
+    if (!sn) continue;
+    const key = alAutoPull219Key(sn);
+    if (!key) continue;
+    const text = String(sn.snippet || "").trim();
+    if (text.length < 2) continue;
+    const prev = next[key];
+    const changed = !prev || prev.text !== text;
+    next[key] = { text: text, at: Date.now() };
+    if (!changed) continue;
+    if (sn.unread !== true) continue;
+    if (sn.direction === "out") continue;
+    if (lucaAutoReplyIsSystemLine(lucaAutoReplySnippetText(text))) continue;
+    if (alFurniture214(text)) continue;
+    if (alBareDomain217(text)) continue;
+    if (/^[.·]?\s*\d{1,3}\s*[mhdw]$/i.test(text)) continue;
+    fire.push(key);
+  }
+  // Bound the map: past the cap, the oldest entries
+  // (by last-seen time) fall off — a fallen thread
+  // simply re-fires on its next change, like a new
+  // thread; the walk's registry keeps that harmless.
+  const keys = Object.keys(next);
+  if (keys.length > ALAUTOPULL219_WATCH_CAP) {
+    keys.sort((a, b) => ((next[a] && next[a].at) || 0) - ((next[b] && next[b].at) || 0));
+    for (const k of keys.slice(0, keys.length - ALAUTOPULL219_WATCH_CAP)) delete next[k];
+  }
+  return { fire: fire, next: next };
+}
+
+async function alAutoPull219Watch(userId, snippets) {
+  const got = await chrome.storage.local.get([ALAUTOPULL219_WATCH_KEY]);
+  const watch = (got && got[ALAUTOPULL219_WATCH_KEY]) || {};
+  const d = alAutoPull219Diff(snippets, watch);
+  await chrome.storage.local.set({ [ALAUTOPULL219_WATCH_KEY]: d.next });
+  if (!d.fire.length) return { fired: 0, started: null };
+  await alWalk218Trace("auto_trigger", { keys: d.fire.slice(0, 5), count: d.fire.length }, null);
+  const started = await alAutoPull219MaybeStart(userId);
+  return { fired: d.fire.length, started: started };
+}
+
+// The capture tab: resolve the tracked tab, restoring
+// it when it has gone missing. Returns the tab id or
+// null. Gate off / signed out / a walk run in flight
+// all answer null WITHOUT touching any tab (a live
+// run owns its tab; a later cycle restores ours).
+async function alCaptureTab219Ensure(why) {
+  try {
+    const st = await chrome.storage.local.get(["autolaunch_user_id", ALAUTOPULL219_TAB_KEY, "luca_pending_delivery"]);
+    const userId = st && st.autolaunch_user_id;
+    if (!userId) return null;
+    if (!(await lucaCaptureEnabled392(userId))) return null; // gate off — no tab, ever
+    const run = await alWalk218Load();
+    if (run) return run.tabId; // a walk owns its tab right now — hands off
+    const tracked = (st && st[ALAUTOPULL219_TAB_KEY]) || null;
+    if (tracked && tracked.tabId != null) {
+      let tab = null;
+      try { tab = await chrome.tabs.get(tracked.tabId); } catch (e) { tab = null; }
+      if (tab) {
+        const url = String(tab.url || "");
+        if (alListSurface215(url)) return tab.id;
+        // Our tab wandered (a delivery left it on a
+        // thread, or it was navigated elsewhere). Put
+        // it back on the list — but never yank a tab
+        // the rep is actively looking at, and never
+        // interrupt a delivery in flight on it.
+        if (!tab.active && !st.luca_pending_delivery) {
+          try { await chrome.tabs.update(tab.id, { url: ALAUTOPULL219_TAB_URL }); } catch (e) { /* next cycle retries */ }
+        }
+        return tab.id;
+      }
+    }
+    const created = await chrome.tabs.create({ url: ALAUTOPULL219_TAB_URL, active: false });
+    if (created && created.id != null) {
+      await chrome.storage.local.set({ [ALAUTOPULL219_TAB_KEY]: { tabId: created.id, at: Date.now() } });
+      await alWalk218Trace("capture_tab", { action: "opened", why: why || "" }, null);
+      return created.id;
+    }
+    return null;
+  } catch (e) { return null; }
+}
+
+// Start ONE auto run, if the moment allows: gate on,
+// no run in flight (manual or auto — the .218 start
+// re-checks), the auto-start cooldown respected, and
+// the capture tab standing on a list surface.
+async function alAutoPull219MaybeStart(userId) {
+  if (!userId || !(await lucaCaptureEnabled392(userId))) return { started: false, reason: "gate_off" };
+  if (alWalk218Mem.driving || alWalk218Mem.recovering) return { started: false, reason: "walk_busy" };
+  const existing = await alWalk218Load();
+  if (existing) return { started: false, reason: "walk_busy" };
+  const lastGot = await chrome.storage.local.get([ALAUTOPULL219_LAST_KEY]);
+  const last = (lastGot && lastGot[ALAUTOPULL219_LAST_KEY]) || 0;
+  if (Date.now() - last < ALAUTOPULL219_COOLDOWN_MS) return { started: false, reason: "cooldown" };
+  const tabId = await alCaptureTab219Ensure("trigger");
+  if (tabId == null) return { started: false, reason: "no_tab" };
+  // A just-created tab needs a beat to land on the
+  // list; an existing one answers immediately. Poll
+  // the tab's URL (never its page) for a list surface.
+  let url = "";
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const u = await alWalk218TabUrl(tabId);
+    if (u === null) return { started: false, reason: "tab_gone" };
+    url = u;
+    if (alListSurface215(url)) break;
+    await new Promise(r => setTimeout(r, 500));
+  }
+  if (!alListSurface215(url)) return { started: false, reason: "no_list_surface" };
+  await chrome.storage.local.set({ [ALAUTOPULL219_LAST_KEY]: Date.now() });
+  const resp = await alWalk218Start(tabId, url, { auto: true });
+  return { started: !!(resp && resp.ok), reason: (resp && resp.reason) || "" };
+}
+// [CAPTURE-AUTOPULL-219-END]
 
 // [CAPTURE-HEARTBEAT-215 / D3] LIST HEARTBEAT.
 // Rig fact, 2027-01-01: a background Facebook tab's list
@@ -4060,6 +4330,14 @@ async function handleChatSnippets(snippets) {
   // nominations.
   if (!(await lucaCaptureEnabled392(userId))) { alCapOutcome213("snippets", null, { stored: 0, skipped: "capture_off" }); return { stored: 0, skipped: "capture_off" }; }
   if (!userId || !Array.isArray(snippets) || !snippets.length) return { stored: 0 };
+  // [CAPTURE-AUTOPULL-219] The list watch: diff this
+  // batch against the stored snippet state; a
+  // genuinely new UNREAD buyer line starts an
+  // automatic walk run on the capture tab (see the
+  // AUTOPULL region). The watch runs BEFORE the
+  // store loop below and never blocks it — a watch
+  // failure costs the trigger, never the filing.
+  try { await alAutoPull219Watch(userId, snippets); } catch (e) { /* the watch is fail-open; the lanes below are the filing */ }
   const norm = (s) => (s || "").trim().toLowerCase();
   const rows = await sbGet(`prospects?user_id=eq.${userId}&select=id,name,vehicle_label,thread_ref&order=created_at.desc&limit=200`); // [CAPTURE-SPEED-214 / A] name+label ride along: the new-thread lane below matches/creates by them
   const byThread = new Map();
@@ -15903,6 +16181,7 @@ chrome.runtime.onInstalled.addListener(() => {
   alHubSelfRefreshOnVersionChange();
   checkQueue();
   checkDwsSyncSafe();
+  alCaptureTab219Ensure("installed"); // [CAPTURE-AUTOPULL-219] open the dedicated capture tab at install when the pilot gate is on (self-gates; a no-op for everyone else)
 });
 chrome.runtime.onStartup.addListener(() => {
   chrome.alarms.create(POLL_ALARM, { periodInMinutes: POLL_MINUTES });
@@ -15910,9 +16189,10 @@ chrome.runtime.onStartup.addListener(() => {
   checkQueue();
   checkDwsSyncSafe();
   alWalk218Recover("startup"); // [CAPTURE-WALKWORKER-218] close out a walk run orphaned by a worker/browser restart before anything else touches its tab
+  alCaptureTab219Ensure("startup"); // [CAPTURE-AUTOPULL-219] the capture tab opens with Chrome (gate on only; recovery above owns any orphaned run's tab first)
 });
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === POLL_ALARM) { checkQueue(); checkOutboundReplies(); checkDwsSyncSafe(); lucaAutoReplyProcessPending(); lucaAutoReplyProcessCandidates(); lucaAutoReply2ProcessPending(); lucaHeartbeat215(); alWalk218Recover("poll"); /*LUCA2*/ } // [CAPTURE-REVIVE-213] processors restored; each self-gates on lucaCaptureEnabled392(). [CAPTURE-HEARTBEAT-215 / D3] the list heartbeat rides this same ~60s alarm (see lucaHeartbeat215) and self-gates identically. [CAPTURE-WALKWORKER-218] the poll tick also backstops walk recovery (a no-op unless an orphaned run is persisted).
+  if (alarm.name === POLL_ALARM) { checkQueue(); checkOutboundReplies(); checkDwsSyncSafe(); lucaAutoReplyProcessPending(); lucaAutoReplyProcessCandidates(); lucaAutoReply2ProcessPending(); lucaHeartbeat215(); alWalk218Recover("poll"); alCaptureTab219Ensure("poll"); /*LUCA2*/ } // [CAPTURE-REVIVE-213] processors restored; each self-gates on lucaCaptureEnabled392(). [CAPTURE-HEARTBEAT-215 / D3] the list heartbeat rides this same ~60s alarm (see lucaHeartbeat215) and self-gates identically. [CAPTURE-WALKWORKER-218] the poll tick also backstops walk recovery (a no-op unless an orphaned run is persisted).
   if (alarm.name === ALWALK218_ALARM) { alWalk218Recover("alarm"); } // [CAPTURE-WALKWORKER-218] the walk watchdog: an orphaned run is closed out (tab home, owed restore attempted, outcome traced), never silently abandoned
 });
 

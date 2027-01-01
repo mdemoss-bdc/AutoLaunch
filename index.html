@@ -2070,7 +2070,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <div class="flex items-center justify-between">
         <div>
           <strong class="text-slate-900 block">Luca auto-reply — availability only</strong>
-          <span class="text-[11px] text-slate-500">When ON, Luca himself answers a buyer's very first "Is this available?" message — and only that message — with one fixed reply, after checking the car is really still in your inventory. Everything else stays draft-only: any extra question, a second message, or a car he can't verify means no auto-reply. Needs helper 2.1.218 or newer. Off by default; turning this off stops it instantly.</span>
+          <span class="text-[11px] text-slate-500">When ON, Luca himself answers a buyer's very first "Is this available?" message — and only that message — with one fixed reply, after checking the car is really still in your inventory. Everything else stays draft-only: any extra question, a second message, or a car he can't verify means no auto-reply. Needs helper 2.1.219 or newer. Off by default; turning this off stops it instantly.</span>
         </div>
         <label class="relative inline-flex items-center cursor-pointer">
           <input type="checkbox" id="lucaAutoReplyToggle" class="sr-only peer" onchange="lucaAutoReplyToggleChanged(this)">
@@ -2325,7 +2325,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.218 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.219 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -6482,7 +6482,7 @@ let marketplaceSweepEnabled = false;
 let lucaCaptureEnabled = false;
 let lucaCaptureStoredFlag213 = false;
 const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
-const CAPTURE_REVIVE_MIN_HELPER = "2.1.218";
+const CAPTURE_REVIVE_MIN_HELPER = "2.1.219";
 function lucaCaptureRefresh213() {
   const v = (typeof helperPongVersion === "string" && helperPongVersion) ? helperPongVersion : null;
   lucaCaptureEnabled = !!(lucaCaptureStoredFlag213
@@ -22122,7 +22122,7 @@ let extPongListener = null;
 // self-reported version against it and calls out an out-of-date helper
 // instead of a bare "ready" (Matthew, 2026-10-25 — a v2.1.11 install
 // happily reported "ready" before the helper could report a version).
-const EXPECTED_EXT_VERSION = "2.1.218";
+const EXPECTED_EXT_VERSION = "2.1.219";
 // Stored helper version (2026-10-28): the PONG in checkExtensionStatus
 // and the sign-in probe below carry the helper's self-reported version.
 // Persist it on user_settings (helper_version / helper_seen_at) so Ask
@@ -23680,7 +23680,7 @@ async function loadProspects() {
       for (let msgFrom = 0; msgFrom < 10000; msgFrom += 1000) {
         const { data: msgPage } = await supabaseClient
           .from("closer_messages")
-          .select("id, prospect_id, body, direction, origin, status, created_at, auto_reply")
+          .select("id, prospect_id, body, direction, origin, status, created_at, auto_reply, delivery_error")
           .eq("user_id", currentUser.id)
           .order("created_at", { ascending: false })
           .range(msgFrom, msgFrom + 999);
@@ -23707,7 +23707,7 @@ async function loadProspects() {
         // Rows are newest-first: the first statused row per prospect is
         // its latest outbound reply state.
         if (m.status && !prospectOutbound[m.prospect_id]) {
-          prospectOutbound[m.prospect_id] = { status: m.status, body: m.body || "", created_at: m.created_at };
+          prospectOutbound[m.prospect_id] = { status: m.status, body: m.body || "", created_at: m.created_at, id: m.id, delivery_error: m.delivery_error || null }; // [CAPTURE-AUTOPULL-219] id + failure reason ride along: the failed pill names the reason and Retry re-queues this exact row
         }
       });
       // Conversation view reads oldest -> newest.
@@ -24926,7 +24926,12 @@ function renderProspects() {
             <textarea id="lucaReplyText-${escapeHtml(String(p.id))}" rows="2" placeholder="Write a reply — the helper delivers it into this Messenger thread" class="flex-1 min-w-0 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
             <button data-prospect-action="reply" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3 py-1.5 rounded-lg btn-gradient text-white text-[11px] font-bold cursor-pointer shrink-0">Send</button>
           </div>
-          <span id="lucaReplyStatus-${escapeHtml(String(p.id))}">${outboundPillHtml(prospectOutbound[p.id])}</span>
+          <div class="mt-1.5 flex items-center gap-2 flex-wrap">
+            <button data-prospect-action="draft" data-prospect-id="${escapeHtml(String(p.id))}" class="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[11px] font-bold cursor-pointer">🌙 Draft with Luca</button>
+            <span class="text-[11px] text-slate-400">Luca drafts into the reply box — you edit it and press Send. He never sends.</span>
+          </div>
+          <div id="lucaDraftNote-${escapeHtml(String(p.id))}"></div>
+          <span id="lucaReplyStatus-${escapeHtml(String(p.id))}">${outboundPillHtml(prospectOutbound[p.id], p.id)}</span>
         </div>
       </div>` : ""}
       </div>
@@ -24960,6 +24965,7 @@ document.addEventListener("click", function (e) {
   else if (act === "delete") deleteProspect(id);
   else if (act === "crm") openProspectCrm(id);
   else if (act === "reply") sendLucaReply(id, el);
+  else if (act === "retry-reply") retryLucaReply(id, el);
   else if (act === "draft") draftLucaReply(id, el);
   else if (act === "copy-draft") copyLucaDraft(id, el);
   else if (act === "nudge-draft") draftLucaNudgeReply(id, el);
@@ -25938,7 +25944,7 @@ async function refreshProspectsSoft() {
         if (btn && chat) btn.innerHTML = `💬 View conversation (${chat.count}) ▾`;
       }
       const pill = document.getElementById("lucaReplyStatus-" + p.id);
-      if (pill) pill.innerHTML = outboundPillHtml(prospectOutbound[p.id]);
+      if (pill) pill.innerHTML = outboundPillHtml(prospectOutbound[p.id], p.id);
     });
     // He's on the page watching updates land — count them as seen so
     // the sidebar badge doesn't light up for what's on his screen.
@@ -26069,17 +26075,27 @@ window.addEventListener("focus", () => {
 // The pill is the rep's receipt — it only ever shows "Delivered"
 // for a row the helper settled after verifying the bubble in the
 // thread; every other state describes the wait, not the outcome.
-function outboundPillHtml(o) {
+function outboundPillHtml(o, pid) {
   if (!o || !o.status) return "";
   const map = {
     queued: ["⏳ Queued for the helper — it delivers from your open Messenger tab", "bg-slate-100 text-slate-600 border-slate-200"],
     sending: ["📤 Delivering through Messenger…", "bg-blue-50 text-blue-700 border-blue-200"],
     sent: ["✓ Delivered — verified in the Messenger thread", "bg-emerald-50 text-emerald-700 border-emerald-200"],
-    failed: ["⚠ Not delivered — open Messenger and check the chat", "bg-rose-50 text-rose-700 border-rose-200"],
+    failed: ["⚠ Not delivered", "bg-rose-50 text-rose-700 border-rose-200"],
   };
   const hit = map[o.status];
   if (!hit) return "";
-  return `<span class="inline-block mt-1.5 px-2 py-0.5 rounded-full border text-[10px] font-bold ${hit[1]}">${hit[0]}</span>`;
+  // [CAPTURE-AUTOPULL-219] A failed delivery names its
+  // reason (the helper's delivery_error) and offers a
+  // Retry that re-queues the SAME row — a human tap,
+  // never an automatic retry.
+  let label = hit[0];
+  let retry = "";
+  if (o.status === "failed") {
+    if (o.delivery_error) label += " — " + escapeHtml(String(o.delivery_error).slice(0, 80));
+    if (pid != null) retry = ` <button data-prospect-action="retry-reply" data-prospect-id="${escapeHtml(String(pid))}" class="ml-1 px-2 py-0.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer">Retry</button>`;
+  }
+  return `<span class="inline-block mt-1.5 px-2 py-0.5 rounded-full border text-[10px] font-bold ${hit[1]}">${label}</span>${retry}`;
 }
 
 async function sendLucaReply(id, btn) {
@@ -26092,9 +26108,21 @@ async function sendLucaReply(id, btn) {
     alert("This prospect has no Messenger thread linked yet — capture the chat first.");
     return;
   }
+  // [CAPTURE-AUTOPULL-219] One reply in flight per
+  // thread: while this chat's previous reply is still
+  // queued or delivering, a second Send is refused
+  // here (not queued behind it) — two in-flight
+  // replies to one thread could land out of order or
+  // double-send, and the pill already tells the rep
+  // where the first one stands.
+  const inFlight219 = prospectOutbound[id];
+  if (inFlight219 && (inFlight219.status === "queued" || inFlight219.status === "sending")) {
+    if (statusEl) statusEl.innerHTML = `<span class="inline-block mt-1.5 px-2 py-0.5 rounded-full border text-[10px] font-bold bg-slate-100 text-slate-600 border-slate-200">⏳ A reply for this chat is already on its way — wait for it to land before sending another</span>`;
+    return;
+  }
   btn.disabled = true;
   try {
-    const { error } = await supabaseClient.from("closer_messages").insert({
+    const { data: insRows219, error } = await supabaseClient.from("closer_messages").insert({
       user_id: currentUser.id,
       prospect_id: p.id,
       thread_ref: p.thread_ref,
@@ -26102,11 +26130,11 @@ async function sendLucaReply(id, btn) {
       origin: "rep",
       body,
       status: "queued",
-    });
+    }).select("id");
     if (error) throw error;
     if (ta) ta.value = "";
-    prospectOutbound[id] = { status: "queued", body, created_at: new Date().toISOString() };
-    if (statusEl) statusEl.innerHTML = outboundPillHtml(prospectOutbound[id]);
+    prospectOutbound[id] = { status: "queued", body, created_at: new Date().toISOString(), id: (insRows219 && insRows219[0] && insRows219[0].id) || null, delivery_error: null };
+    if (statusEl) statusEl.innerHTML = outboundPillHtml(prospectOutbound[id], id);
     // Realtime fast path (2026-10-25): poke the helper through the
     // bridge so it claims the reply NOW instead of at its next
     // 1-minute poll. The alarm stays as the fallback — "time lost
@@ -26123,21 +26151,73 @@ async function sendLucaReply(id, btn) {
   }
 }
 
+// [CAPTURE-AUTOPULL-219] Retry a failed delivery: the
+// SAME closer_messages row goes back to "queued" (its
+// body is untouched — what the rep wrote is what
+// sends), the helper is nudged to claim it now, and
+// the pill flips back to queued. A human tap is the
+// only way a failed row ever moves again — nothing
+// in the app or the helper retries one on its own.
+async function retryLucaReply(id, btn) {
+  const statusEl = document.getElementById("lucaReplyStatus-" + id);
+  const o = prospectOutbound[id];
+  if (!currentUser || !o || o.status !== "failed") return;
+  if (btn) btn.disabled = true;
+  try {
+    let rowId = o.id || null;
+    if (!rowId) {
+      // Older in-memory state may not carry the row id:
+      // find this thread's latest failed outbound row.
+      const { data: found219 } = await supabaseClient.from("closer_messages")
+        .select("id")
+        .eq("user_id", currentUser.id).eq("prospect_id", id)
+        .eq("direction", "out").eq("status", "failed")
+        .order("created_at", { ascending: false }).limit(1);
+      rowId = (found219 && found219[0] && found219[0].id) || null;
+    }
+    if (!rowId) throw new Error("could not find the failed reply row");
+    const { data: upd219, error } = await supabaseClient.from("closer_messages")
+      .update({ status: "queued", delivery_error: null })
+      .eq("id", rowId).eq("user_id", currentUser.id).eq("status", "failed")
+      .select("id");
+    if (error) throw error;
+    if (!upd219 || !upd219.length) throw new Error("that reply is no longer failed — refresh and check its status");
+    prospectOutbound[id] = { status: "queued", body: o.body || "", created_at: o.created_at || new Date().toISOString(), id: rowId, delivery_error: null };
+    if (statusEl) statusEl.innerHTML = outboundPillHtml(prospectOutbound[id], id);
+    try { window.postMessage({ type: "AUTOLAUNCH_EXT_NUDGE_OUTBOUND" }, "*"); } catch (e) { /* alarm fallback */ }
+  } catch (err) {
+    alert("Could not re-queue that reply: " + err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 // LUCA DRAFTING (Phase 2, 2026-10-25): ask the luca-draft Edge Function
 // (Gemini free tier, rep profile + hard floor server-side) for a reply
-// to the captured conversation. Draft mode: the rep copies the draft
-// into Facebook themselves — Luca never sends. The function also saves
-// each draft as an origin:"ai" closer_message for later learning.
+// to the captured conversation. The function also saves each draft as
+// an origin:"ai" closer_message for later learning.
+// [CAPTURE-AUTOPULL-219] Repaired to the composer's draft affordance:
+// the old build rendered the draft into a separate panel with its own
+// textarea and a Copy button ("paste it into the Facebook chat") — a
+// leftover of the retired copy/paste flow, and the panel it targeted
+// is not even rendered in the current card, so the draft action
+// silently did nothing where the conversations live. Now the draft
+// lands IN the reply composer (lucaReplyText-<id>) as editable text.
+// Draft-only is absolute and unchanged: drafting writes nothing to
+// the outbound queue and sends nothing — the human edits the text in
+// the composer and presses Send, and the composer's final text is
+// the only text that can ever be queued.
 const lucaDrafts = {};
 async function draftLucaReply(id, btn) {
-  const panel = document.getElementById("lucaDraft-" + id);
-  if (!panel) return;
+  const ta = document.getElementById("lucaReplyText-" + id);
+  const note = document.getElementById("lucaDraftNote-" + id);
+  if (!ta) return; // the conversation panel (and its composer) is not rendered for this card
   const headers = await tiktokFunctionHeaders();
-  if (!headers) { panel.innerHTML = `<p class="mt-2 text-xs text-rose-600 font-semibold">Sign in to AutoLaunch first.</p>`; return; }
+  if (!headers) { if (note) note.innerHTML = `<p class="mt-2 text-xs text-rose-600 font-semibold">Sign in to AutoLaunch first.</p>`; return; }
   const original = btn.innerHTML;
   btn.disabled = true;
   btn.innerHTML = "Luca is thinking…";
-  panel.innerHTML = "";
+  if (note) note.innerHTML = "";
   try {
     const res = await fetch(SUPABASE_URL + "/functions/v1/luca-draft", {
       method: "POST", headers, body: JSON.stringify({ prospect_id: id }),
@@ -26148,16 +26228,16 @@ async function draftLucaReply(id, btn) {
     // AUTO-LEARN (2026-10-26): retain this draft against the current
     // buyer turn so the send that follows can be paired against it.
     retainLucaPendingDraft(id, data.draft);
-    panel.innerHTML = `
-      ${data.needs_human ? `<p class="mt-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">⚠ Luca flagged this one for you personally${data.reason ? " — " + escapeHtml(data.reason) : ""}. The draft below is just a safe holding reply.</p>` : ""}
-      <textarea id="lucaDraftText-${escapeHtml(String(id))}" rows="3" class="mt-2 w-full p-3 rounded-xl bg-blue-50 border border-blue-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600">${escapeHtml(data.draft)}</textarea>
-      <p class="mt-1 text-[11px] text-slate-400">Edit it right here if you want — Luca learns from the version you actually send: if you change his words before sending, he keeps both so he learns how you phrase things.</p>
-      <div class="mt-2 flex items-center gap-2 flex-wrap">
-        <button data-prospect-action="copy-draft" data-prospect-id="${escapeHtml(String(id))}" class="px-3 py-1.5 rounded-lg btn-gradient text-white text-[11px] font-bold cursor-pointer">Copy draft</button>
-        <span class="text-[11px] text-slate-400">Paste it into the Facebook chat — in Draft mode, Luca never sends for you.</span>
-      </div>`;
+    // The draft goes into the composer — nowhere else. Nothing is
+    // queued, nothing is sent; Send (and only Send) queues what the
+    // composer holds when it is pressed.
+    ta.value = data.draft || "";
+    if (note) note.innerHTML = `
+      ${data.needs_human ? `<p class="mt-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">⚠ Luca flagged this one for you personally${data.reason ? " — " + escapeHtml(data.reason) : ""}. The draft in the reply box is just a safe holding reply.</p>` : ""}
+      <p class="mt-1 text-[11px] text-slate-400">🌙 Luca's draft is in the reply box — edit it and press Send. If you change his words, he keeps both versions so he learns how you phrase things. Luca never sends.</p>`;
+    ta.focus();
   } catch (err) {
-    panel.innerHTML = `<p class="mt-2 text-xs text-rose-600 font-semibold">Luca couldn't draft: ${escapeHtml(err.message)}</p>`;
+    if (note) note.innerHTML = `<p class="mt-2 text-xs text-rose-600 font-semibold">Luca couldn't draft: ${escapeHtml(err.message)}</p>`;
   } finally {
     btn.disabled = false;
     btn.innerHTML = original;
