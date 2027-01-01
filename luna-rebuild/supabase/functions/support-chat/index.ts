@@ -143,7 +143,12 @@
 // support ticket files first, then luna-repairs writes the
 // case (file_escalation) and assembles the packet's identity
 // block from the verified session — identity never travels
-// through the model or this function's request body. A new
+// through the model or this function's request body.
+// [ASKLUNA-TICKETS-405] Escalations no longer file a paired
+// support ticket (Matt, 2026-12-31 19:00 ET): a ticket is
+// created by luna-repairs only if the case ends unresolved.
+// [ASKLUNA-LATENCY-405] Screenshot turns run both Gemini chains
+// on one shared 60s deadline (see callGemini). A new
 // {action:"capabilities"} reports screenshot_pilot so the
 // app shows the attach button only to pilot accounts. Ask
 // Luna takes NO repair action on a screenshot case.
@@ -191,6 +196,35 @@ const HISTORY_DISPLAY_LIMIT = 50;
 // ---------------------------------------------------------------------
 const MODELS = ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-3.1-flash-lite"];
 
+// [ASKLUNA-LATENCY-405] Budgeted Gemini calls. The screenshot path
+// runs TWO chains (vision extraction, then diagnosis) inside the
+// client's 90s window (LUNA_SUPPORT_TIMEOUT_MS in the app). The
+// legacy chain could spend 3 models x 2 attempts x 45s per chain,
+// so one 429/503 retry already broke the bound. callGemini now
+// accepts an optional shared deadline: every attempt's timeout is
+// min(per-attempt cap, time left to the deadline), a retry delay
+// is taken only when a useful attempt still fits after it, and no
+// attempt starts with less than MIN_ATTEMPT_MS left. With no opts
+// the behaviour is byte-for-behaviour the legacy chain (45s cap,
+// 2 attempts per model, 2s retry delay) — the text-only path is
+// unchanged.
+const MIN_ATTEMPT_MS = 3000;
+interface GeminiCallOpts {
+  deadlineAt?: number;       // absolute epoch-ms budget end
+  perAttemptMs?: number;     // per-attempt timeout cap
+  attemptsPerModel?: number; // attempts per model before failover
+  retryDelayMs?: number;     // delay before a same-model retry
+  minAttemptMs?: number;     // test-scaled override; production
+                             // callers never pass it (MIN_ATTEMPT_MS)
+}
+// Hard Gemini budget for one screenshot chat turn, shared by the
+// vision pass and the diagnosis call (see the chat handler).
+const SHOT_GEMINI_BUDGET_MS = 60000;
+// Vision pass caps: facts extraction is a small JSON read, and
+// the diagnosis call receives the images inline anyway, so a slow
+// vision attempt is worth less than the diagnosis time it eats.
+const SHOT_VISION_PER_ATTEMPT_MS = 10000;
+
 async function callGemini(
   apiKey: string,
   system: string,
@@ -201,11 +235,27 @@ async function callGemini(
       inlineData?: { mimeType: string; data: string };
     }[];
   }[],
+  opts: GeminiCallOpts = {},
 ): Promise<string> {
-  const delays = [0, 2000];
+  const perAttemptCap = opts.perAttemptMs ?? 45000;
+  const maxAttempts = opts.attemptsPerModel ?? 2;
+  const retryDelay = opts.retryDelayMs ?? 2000;
+  const minAttempt = opts.minAttemptMs ?? MIN_ATTEMPT_MS;
+  const deadlineAt = opts.deadlineAt ?? Number.POSITIVE_INFINITY;
   for (const model of MODELS) {
-    for (let attempt = 0; attempt < delays.length; attempt++) {
-      if (delays[attempt]) await new Promise((r) => setTimeout(r, delays[attempt]));
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt > 0 && retryDelay > 0) {
+        // Take the retry delay only if a useful attempt still
+        // fits inside the budget afterwards.
+        if (Date.now() + retryDelay + minAttempt > deadlineAt) break;
+        await new Promise((r) => setTimeout(r, retryDelay));
+      }
+      const remaining = deadlineAt - Date.now();
+      if (Number.isFinite(remaining) && remaining < minAttempt) {
+        throw new Error("The AI is busy right now — give it a minute and try again.");
+      }
+      const attemptTimeout = Number.isFinite(remaining)
+        ? Math.min(perAttemptCap, remaining) : perAttemptCap;
       let res: Response;
       try {
         res = await fetch(
@@ -213,7 +263,7 @@ async function callGemini(
           {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-            signal: AbortSignal.timeout(45000),
+            signal: AbortSignal.timeout(attemptTimeout),
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: system }] },
               contents,
@@ -3014,8 +3064,17 @@ const EXTRACTION_SYSTEM =
 async function extractScreenshotFacts(
   apiKey: string, userText: string,
   images: { mimeType: string; data: string }[],
+  deadlineAt?: number,
 ): Promise<any> {
   try {
+    // [ASKLUNA-LATENCY-405] Vision fast path: ONE attempt per
+    // model at a short cap, failover instead of same-model retry.
+    // Worst case 3 x 10s = 30s of the shared 60s budget, leaving
+    // the diagnosis call at least half. If every attempt is cut,
+    // parseExtraction's caller sees extraction_failed and the
+    // diagnosis still runs with the images inline (existing
+    // behaviour) — the deterministic cross-check is what degrades,
+    // never the diagnosis model's own read of the screenshot.
     const raw = await callGemini(apiKey, EXTRACTION_SYSTEM, [{
       role: "user",
       parts: [
@@ -3024,7 +3083,12 @@ async function extractScreenshotFacts(
           inlineData: { mimeType: im.mimeType, data: im.data },
         })),
       ],
-    }]);
+    }], {
+      deadlineAt,
+      perAttemptMs: SHOT_VISION_PER_ATTEMPT_MS,
+      attemptsPerModel: 1,
+      retryDelayMs: 0,
+    });
     return parseExtraction(raw);
   } catch {
     return {
@@ -3211,7 +3275,10 @@ async function fileEscalationViaRepairs(
           "Authorization": auth,
           "apikey": Deno.env.get("SUPABASE_ANON_KEY")!,
         },
-        signal: AbortSignal.timeout(20000),
+        // [ASKLUNA-LATENCY-405] 10s, not 20s: this call happens
+        // after the reply is stored but before the response
+        // returns, so it spends the client's 90s window too.
+        signal: AbortSignal.timeout(10000),
         body: JSON.stringify({ action: "file_escalation", ...payload }),
       },
     );
@@ -3453,11 +3520,18 @@ Deno.serve(async (req) => {
       diagnosisClass: "screenshot_case",
     };
     let shotBlock = "";
+    let shotDeadlineAt: number | undefined;
     if (shotPaths.length && (await getScreenshotPilot(user.id))) {
       shotImages = await downloadScreenshots(supabase, shotPaths);
       if (shotImages.length) {
+        // [ASKLUNA-LATENCY-405] One deadline for BOTH Gemini
+        // chains in this turn. Hard bound: vision + diagnosis
+        // together can never exceed SHOT_GEMINI_BUDGET_MS (60s),
+        // whatever the provider does — every attempt timeout is
+        // clamped to the time left (see callGemini).
+        shotDeadlineAt = Date.now() + SHOT_GEMINI_BUDGET_MS;
         shotFacts = await extractScreenshotFacts(
-          apiKey, latest.body, shotImages);
+          apiKey, latest.body, shotImages, shotDeadlineAt);
         const ev = await buildScreenshotEvidence(
           supabase, user.id, shotFacts);
         shotEvidence = ev.text;
@@ -3502,7 +3576,17 @@ Deno.serve(async (req) => {
 
     let rawReply: string;
     try {
-      rawReply = await callGemini(apiKey, system, contents);
+      // [ASKLUNA-LATENCY-405] Screenshot turns run the diagnosis
+      // on the SAME deadline the vision pass started; text-only
+      // turns keep the legacy unbudgeted chain.
+      rawReply = shotImages.length
+        ? await callGemini(apiKey, system, contents, {
+          deadlineAt: shotDeadlineAt,
+          perAttemptMs: 45000,
+          attemptsPerModel: 2,
+          retryDelayMs: 1000,
+        })
+        : await callGemini(apiKey, system, contents);
     } catch (e) {
       return json({
         ok: false,
@@ -3526,19 +3610,17 @@ Deno.serve(async (req) => {
     let escalationCaseId: string | null = null;
     if (escalateSummary) {
       try {
-        // The paired Owner-inbox ticket files FIRST (approved
-        // default, 2026-12-31): it is the user's paper trail
-        // AND the fallback record if the packet cannot be
-        // completed (spec §4) — if luna-repairs answers
-        // identity_incomplete, the ticket is what carries the
-        // case, and the failure is logged here service-side.
-        const pairedTicketId = await fileTicket(
-          supabase,
-          user.id,
-          [...messages, { role: "assistant", body: reply }],
-          snap,
-          { suspectedDefect: true, defectSummary: escalateSummary },
-        );
+        // [ASKLUNA-TICKETS-405] NEW ticket policy (Matt,
+        // 2026-12-31 19:00 ET, supersedes the phase-1 paired-
+        // ticket default): NO support ticket is filed at
+        // escalation time. The luna_repairs case IS the record.
+        // A ticket is created later, by luna-repairs, ONLY when
+        // the case ends unresolved by Ask Luna + Luna (owner
+        // decision needed, not-a-defect requiring Matt's call,
+        // or cannot fix) — see ensureUnresolvedCaseTickets in
+        // luna-repairs, which writes evidence.support_ticket_id
+        // back onto the case. support_ticket_id therefore goes
+        // out null here and stays null until such an ending.
         const filed = await fileEscalationViaRepairs(auth, {
           diagnosis_summary: escalateSummary,
           diagnosis: reply,
@@ -3550,13 +3632,29 @@ Deno.serve(async (req) => {
             evidence: shotEvidence,
           },
           image_paths: shotPaths,
-          support_ticket_id: pairedTicketId,
+          support_ticket_id: null,
           queue_row_id: shotHints.queueRowId,
           vin: shotHints.vin,
           diagnosis_class: shotHints.diagnosisClass,
         });
         if (filed && filed.ok && filed.case_id) {
           escalationCaseId = filed.case_id;
+        } else if (filed && filed.code === "identity_incomplete") {
+          // Spec §4 hard-rule fallback, retained deliberately:
+          // NO case exists (the packet's identity block could
+          // not be assembled), so the case can never reach an
+          // unresolved ending and the terminal-ticket path can
+          // never fire for it. This plain ticket is the ONLY
+          // record, not a paired ticket — it files exactly when
+          // there is no case to pair with.
+          await fileTicket(
+            supabase,
+            user.id,
+            [...messages, { role: "assistant", body: reply }],
+            snap,
+            { suspectedDefect: true, defectSummary: escalateSummary },
+          );
+          console.log("support-chat: escalation identity_incomplete, fallback ticket filed");
         } else {
           console.log("support-chat: escalation not filed",
             JSON.stringify(filed ?? {}).slice(0, 300));

@@ -3151,9 +3151,13 @@ async function fileEscalation(svc: any, user: any, body: any) {
     if (imagePaths.length >= 3) break;
   }
 
-  const ticketId = typeof body?.support_ticket_id === "string" &&
-    /^[0-9a-f-]{36}$/i.test(body.support_ticket_id)
-    ? body.support_ticket_id : null;
+  // [ASKLUNA-TICKETS-405] Ticket policy (Matt, 2026-12-31):
+  // an escalation NEVER carries a ticket id any more. Any
+  // support_ticket_id in the request body is ignored by design —
+  // the only writer of evidence.support_ticket_id is the
+  // terminal-unresolved pass below (ensureCaseTicket), which
+  // sets it when IT creates the case's one ticket.
+  const ticketId: string | null = null;
 
   // Dedupe hints are verified against the caller's own rows before
   // they key anything: a queue_row_id or VIN that is not this
@@ -3483,6 +3487,161 @@ async function confirmCaseNotices(svc: any, userId: string, body: any) {
 }
 
 // ---------------------------------------------------------------------
+// [ASKLUNA-TICKETS-405] Terminal-unresolved support tickets
+// (Matt, 2026-12-31 19:00 ET: "I don't need support tickets
+// unless ask Luna and you together can't fix them" — supersedes
+// the phase-1 default that every screenshot escalation ALSO
+// filed a paired Owner-inbox ticket).
+//
+// Adjacency, stated plainly: outcomes are NOT written through
+// this function. Outside Luna writes the outcome directly onto
+// the luna_repairs row (status + evidence.resolution /
+// evidence.decision_needed / evidence.close_class). So there is
+// no writeback hook to hang ticket creation on; instead this
+// pass is the hook, and it runs from three places that DO pass
+// through here: (1) the nightly sweep (the guarantee — every
+// account, every night), (2) claim_case_notices (the caller's
+// next Ask Luna history load — prompt, per-user), and (3) the
+// explicit { action: "ensure_case_tickets" } caller action,
+// which is the precise touchpoint for the outcome writer: after
+// writing an outcome onto a case row, call it (caller's JWT,
+// optional case_id) and the ticket exists before the digest
+// runs. All three funnel into ensureUnresolvedCaseTickets.
+//
+// When a ticket is owed (caseTicketDecision):
+// - evidence.close_class in {needs_owner_decision,
+//   not_a_defect_needs_call, cannot_fix} -> ticket;
+//   in {fixed, resolved_no_ticket, duplicate} -> never.
+// - No close_class (the legacy writeback style): an OPEN case
+//   carrying evidence.decision_needed -> ticket (owner decision
+//   needed); a case closed dismissed or failed -> ticket
+//   (not-a-defect / cannot-fix endings land there); applied,
+//   expired and undone -> no ticket.
+// - A case that already has evidence.support_ticket_id (a
+//   legacy paired ticket, or this pass's own) -> never again.
+//
+// Dedupe (one ticket per case, EVER): the pass claims the case
+// by stamping evidence.unresolved_ticket = {state:"claimed"}
+// with an optimistic-concurrency update on updated_at (the
+// notice-claim pattern), inserts the ONE support_tickets row,
+// then stamps state "filed" + support_ticket_id onto the case.
+// A claim abandoned mid-pass is retryable after
+// CASE_TICKET_CLAIM_LEASE_MS; a "filed" stamp is final.
+// ---------------------------------------------------------------------
+const CASE_TICKET_CLAIM_LEASE_MS = 15 * 60 * 1000;
+const CASE_TICKET_REASONS: Record<string, string> = {
+  needs_owner_decision: "needs the owner's decision",
+  not_a_defect_needs_call: "not a defect, and it needs the owner's call",
+  cannot_fix: "Ask Luna and Luna together could not fix it",
+  terminal_dismissed: "closed without a fix (dismissed)",
+  terminal_failed: "closed without a fix (failed)",
+};
+
+function caseTicketDecision(row: any): { needs: boolean; reason: string } {
+  const ev = (row?.evidence && typeof row.evidence === "object")
+    ? row.evidence : {};
+  if (typeof ev.support_ticket_id === "string" && ev.support_ticket_id) {
+    return { needs: false, reason: "already_ticketed" };
+  }
+  const ut = (ev.unresolved_ticket && typeof ev.unresolved_ticket === "object")
+    ? ev.unresolved_ticket : null;
+  if (ut?.state === "filed") return { needs: false, reason: "already_ticketed" };
+  if (ut?.state === "claimed" && typeof ut.at === "string" &&
+      Date.now() - Date.parse(ut.at) < CASE_TICKET_CLAIM_LEASE_MS) {
+    return { needs: false, reason: "claim_in_flight" };
+  }
+  const closeClass = escalationSlug(ev.close_class);
+  if (closeClass) {
+    if (["needs_owner_decision", "not_a_defect_needs_call", "cannot_fix"]
+      .includes(closeClass)) {
+      return { needs: true, reason: closeClass };
+    }
+    return { needs: false, reason: "closed_resolved:" + closeClass };
+  }
+  if (["proposed", "needs_verify", "ready"].includes(row.status) &&
+      typeof ev.decision_needed === "string" && ev.decision_needed.trim()) {
+    return { needs: true, reason: "needs_owner_decision" };
+  }
+  if (row.status === "dismissed") return { needs: true, reason: "terminal_dismissed" };
+  if (row.status === "failed") return { needs: true, reason: "terminal_failed" };
+  return { needs: false, reason: "not_unresolved" };
+}
+
+async function ensureCaseTicket(svc: any, row: any): Promise<boolean> {
+  const decision = caseTicketDecision(row);
+  if (!decision.needs) return false;
+  const ev = { ...(row.evidence ?? {}) };
+  const nowIso = new Date().toISOString();
+  ev.unresolved_ticket = { state: "claimed", at: nowIso, reason: decision.reason };
+  const { data: claimed } = await svc.from("luna_repairs")
+    .update({ evidence: ev, updated_at: nowIso })
+    .eq("id", row.id).eq("updated_at", row.updated_at)
+    .select("id");
+  if (!claimed || !claimed.length) return false; // lost the race
+  const outcome = screenshotOutcomeText(row);
+  const snapshotText = [
+    "Ask Luna screenshot case " + row.id + " ended unresolved: " +
+      (CASE_TICKET_REASONS[decision.reason] ?? decision.reason) + ".",
+    "Case summary: " + String(row.summary ?? "").slice(0, 600),
+    outcome ? "Outcome on the case: " + outcome.slice(0, 1200) : "",
+    typeof ev.diagnosis === "string"
+      ? "Ask Luna's diagnosis: " + ev.diagnosis.slice(0, 2000) : "",
+  ].filter(Boolean).join("\n");
+  const { data: ticket, error } = await svc.from("support_tickets")
+    .insert({
+      user_id: row.user_id,
+      transcript: [{
+        role: "assistant",
+        body: ("Screenshot case " + row.id + ": " +
+          String(row.summary ?? "")).slice(0, 2000),
+      }],
+      snapshot_summary: ("Unresolved Ask Luna case — " +
+        (CASE_TICKET_REASONS[decision.reason] ?? decision.reason)).slice(0, 300),
+      snapshot: snapshotText.slice(0, 6000),
+      priority: "standard",
+      suspected_defect: false,
+      defect_summary: String(row.summary ?? "").slice(0, 600),
+    })
+    .select("id").single();
+  if (error || !ticket) {
+    // Leave the claim stamped: the lease makes it retryable, so
+    // a transient insert failure delays the ticket, never loses
+    // it — and never duplicates it.
+    console.error("luna-repairs ensureCaseTicket insert", error);
+    return false;
+  }
+  const filedEv = {
+    ...ev,
+    support_ticket_id: ticket.id,
+    unresolved_ticket: {
+      state: "filed", at: new Date().toISOString(),
+      reason: decision.reason, ticket_id: ticket.id,
+    },
+  };
+  await svc.from("luna_repairs")
+    .update({ evidence: filedEv, updated_at: new Date().toISOString() })
+    .eq("id", row.id);
+  return true;
+}
+
+async function ensureUnresolvedCaseTickets(
+  svc: any, userId?: string, caseId?: string,
+): Promise<number> {
+  let q = svc.from("luna_repairs")
+    .select("*")
+    .eq("action", SCREENSHOT_ESCALATION_ACTION)
+    .order("updated_at", { ascending: true }).limit(50);
+  if (userId) q = q.eq("user_id", userId);
+  if (caseId) q = q.eq("id", caseId);
+  const { data: rows } = await q;
+  let filed = 0;
+  for (const row of rows ?? []) {
+    if (await ensureCaseTicket(svc, row)) filed++;
+  }
+  return filed;
+}
+
+// ---------------------------------------------------------------------
 // Screenshot retention (approved default, 2026-12-31): images on
 // screenshot cases closed more than 30 days ago are deleted from
 // the private bucket by the nightly sweep. The extracted facts and
@@ -3635,10 +3794,16 @@ Deno.serve(async (req: Request) => {
     // 30 days ago are deleted from the private bucket; the
     // extracted facts and the diagnosis stay on the record.
     const screenshotImagesDeleted = await screenshotRetentionPass(svc);
+    // [ASKLUNA-TICKETS-405] The sweep is the guarantee for the
+    // terminal-unresolved ticket policy: every screenshot case
+    // that ended unresolved gets its ONE Owner-inbox ticket
+    // here, even if the user never reopens Ask Luna.
+    const caseTicketsFiled = await ensureUnresolvedCaseTickets(svc);
     return json({
       ok: true, users: (users ?? []).length,
       proposals_created: proposals, auto_applied: autoApplied, auto_retried: autoRetried,
       screenshot_images_deleted: screenshotImagesDeleted,
+      case_tickets_filed: caseTicketsFiled,
     });
   }
 
@@ -3668,7 +3833,27 @@ Deno.serve(async (req: Request) => {
   // session's own cases — the case ids in a confirm body are
   // re-checked against the caller's rows before anything flips.
   if (action === "claim_case_notices") {
+    // [ASKLUNA-TICKETS-405] Opportunistic per-user ticket pass:
+    // if one of the caller's cases ended unresolved, its ticket
+    // files on their next Ask Luna open instead of waiting for
+    // the nightly sweep. Same funnel, same dedupe.
+    await ensureUnresolvedCaseTickets(svc, userId);
     return json({ ok: true, notices: await claimCaseNotices(svc, userId) });
+  }
+
+  // [ASKLUNA-TICKETS-405] The outcome writer's precise
+  // touchpoint: outside Luna writes the outcome onto the case
+  // row directly (status / evidence.resolution /
+  // evidence.decision_needed / evidence.close_class), then
+  // calls this action on the case owner's JWT (optionally with
+  // case_id) to file the terminal-unresolved ticket immediately
+  // rather than at the next sweep. Idempotent by construction.
+  if (action === "ensure_case_tickets") {
+    const caseId = typeof body?.case_id === "string" ? body.case_id : undefined;
+    return json({
+      ok: true,
+      filed: await ensureUnresolvedCaseTickets(svc, userId, caseId),
+    });
   }
 
   if (action === "confirm_case_notices") {
