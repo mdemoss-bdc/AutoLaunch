@@ -20249,6 +20249,105 @@ async function retryInstagramQueueItem(id) {
     }
 }
 
+// =====================================================================
+// QUEUE WAIT REASONS (2027-01-01): a pending row the helper is
+// deliberately NOT claiming looks identical to a stuck row in this
+// panel — the daily-cap refusal that stranded CX13938 all day wrote
+// nothing anywhere a user could see. The reasons below are computed
+// in the app, at render time, from the same live values the
+// extension's checkQueue gates on, and mirror those gates exactly:
+//   daily cap  -> POST rows only (the helper's selection loop:
+//                 deletes, shares and price updates still run at
+//                 the cap; Post Now and limit-override rows are
+//                 claimed even at the cap, so they never wait on
+//                 it);
+//   vacation   -> every action except deletes (the claim window
+//                 narrows to deletes plus the one marked test-lane
+//                 job, so a reel-ready manual_test row is not held);
+//   op. hours  -> every action, test lane included (the cycle
+//                 claims NOTHING while the window is closed).
+// Only marketplace/facebook rows pass through that claim window at
+// all, so other channels never carry one of these reasons. When
+// several gates hold a row, the first in cap -> vacation -> hours
+// order is shown. The snapshot is refreshed by loadPostingQueue on
+// every load (the open modal re-polls every 30s), and every read is
+// fail-soft: an unreadable value means NO reason is shown, never a
+// guessed one.
+// =====================================================================
+let queueWaitState = null;
+
+// [PURE-QUEUEWAIT-BEGIN] — extracted and unit-exercised by the
+// build harness; keep free of DOM/supabase references. `wait` is
+// the snapshot refreshQueueWaitState builds:
+// { postedToday, limit, capReached, vacation, hoursClosed, opensLabel }.
+function queueWaitReasonFor(item, wait) {
+  if (!item || !wait || item.status !== "pending") return "";
+  const channel = item.target_channel || "marketplace";
+  if (channel !== "marketplace" && channel !== "facebook") return "";
+  const action = (typeof item.action === "string" && item.action) ? item.action : "post";
+  if (action === "post" && item.post_now !== true && item.limit_override !== true && wait.capReached) {
+    return "Waiting: daily limit reached (" + wait.postedToday + "/" + wait.limit + "). Posting resumes tomorrow.";
+  }
+  if (wait.vacation && action !== "delete" && !(item.manual_test === true && item.awaiting_reel !== true)) {
+    const resume = action === "post" ? "Posts resume"
+      : action === "update_price" ? "Price edits resume"
+      : action === "share" ? "Shares resume"
+      : action === "verify_listing" ? "Listing checks resume"
+      : action === "attach_video" ? "Video attaches resume"
+      : "Jobs resume";
+    return "Held by Vacation Mode. " + resume + " when you turn it off.";
+  }
+  if (wait.hoursClosed) {
+    return wait.opensLabel
+      ? "Waiting for operating hours (opens " + wait.opensLabel + ")."
+      : "Waiting for operating hours.";
+  }
+  return "";
+}
+// [PURE-QUEUEWAIT-END]
+
+// Snapshot the three gates from live values. The posted-today count
+// is the ONE added query in this build, and it mirrors the helper's
+// todaysPostCount exactly (scraped_inventory ROWS — not distinct
+// VINs — with marketplace_posted_at at or after local midnight);
+// the app's own getDailyPostUsage counter is deliberately NOT
+// reused: it unions queued VINs into its count, so it can disagree
+// with the helper's gate and put a false reason on a row. Vacation
+// and operating hours read the settings globals the app already
+// maintains (no extra reads). The count query is skipped entirely
+// when nothing is pending.
+async function refreshQueueWaitState() {
+  const wait = { postedToday: 0, limit: 10, capReached: false, vacation: false, hoursClosed: false, opensLabel: "" };
+  try {
+    wait.vacation = (typeof vacationModeEnabled !== "undefined") && vacationModeEnabled === true;
+    if (typeof operatingHoursEnabled !== "undefined" && operatingHoursEnabled === true && typeof operatingHoursGateOpen === "function") {
+      wait.hoursClosed = !operatingHoursGateOpen();
+      if (wait.hoursClosed && typeof ophoursToMinutes === "function" && typeof ophoursFormatMinutes === "function") {
+        wait.opensLabel = ophoursFormatMinutes(ophoursToMinutes(operatingHoursStart));
+      }
+    }
+    const limitRaw = (typeof userDailyPostLimit !== "undefined") ? userDailyPostLimit : 10;
+    wait.limit = (typeof limitRaw === "number" && isFinite(limitRaw)) ? limitRaw : 10;
+    const anyPending = Array.isArray(postingQueue) && postingQueue.some(i => i && i.status === "pending");
+    if (anyPending && currentUser && typeof supabaseClient !== "undefined" && supabaseClient) {
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      const { data, error } = await supabaseClient
+        .from("scraped_inventory")
+        .select("vin")
+        .eq("user_id", currentUser.id)
+        .gte("marketplace_posted_at", start.toISOString());
+      if (!error && Array.isArray(data)) {
+        wait.postedToday = data.length;
+        wait.capReached = wait.limit < 999 && wait.postedToday >= wait.limit;
+      }
+    }
+  } catch (e) {
+    wait.capReached = false;
+  }
+  queueWaitState = wait;
+}
+
 function renderFacebookQueueRow(item) {
 
 const car = rawInventory.find(c => c.vin === item.vin) || null;
@@ -20263,6 +20362,7 @@ const blockedInfo = item.status === "pending" && item.action !== "delete" && ite
 // Phase B: a DELETE job (e.g. a sold car's listing removal) must read as
 // a removal at every stage — pending = queued, processing = in flight,
 // completed = removed — never as a generic post "Pending".
+const waitReason = queueWaitReasonFor(item, queueWaitState);
 const statusChip = blockedNoPhoto
     ? `<span class="px-2 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-semibold">🚫 No photos — won't post</span>`
     : blockedNoPrice
@@ -20318,6 +20418,9 @@ const statusChip = blockedNoPhoto
                     ${item.status === 'failed' && queueFailReason(item) ? `
                     <div class="text-xs font-semibold text-rose-600">
                         Why: ${escapeHtml(queueFailReason(item))}
+                    </div>` : ''}${waitReason ? `
+                    <div class="text-xs font-semibold text-amber-700">
+                        ${escapeHtml(waitReason)}
                     </div>` : ''}
 
                 </div>
@@ -20574,6 +20677,13 @@ async function loadPostingQueue() {
             instagramQueueRows = [];
             igIntentCoveredVins = new Set();
         }
+
+        // QUEUE WAIT REASONS: snapshot the claim gates from live
+        // values before rendering, so a held row can say why it is
+        // waiting (see the QUEUE WAIT REASONS block above
+        // renderFacebookQueueRow). Fail-soft by construction: a
+        // failed snapshot simply leaves every row reason-free.
+        await refreshQueueWaitState();
 
         const displayRows = mergeQueueDisplayRows(postingQueue, instagramQueueRows);
         syncQueueBulkBar();
