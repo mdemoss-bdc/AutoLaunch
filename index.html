@@ -2070,7 +2070,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
       <div class="flex items-center justify-between">
         <div>
           <strong class="text-slate-900 block">Luca auto-reply — availability only</strong>
-          <span class="text-[11px] text-slate-500">When ON, Luca himself answers a buyer's very first "Is this available?" message — and only that message — with one fixed reply, after checking the car is really still in your inventory. Everything else stays draft-only: any extra question, a second message, or a car he can't verify means no auto-reply. Needs helper 2.1.213 or newer. Off by default; turning this off stops it instantly.</span>
+          <span class="text-[11px] text-slate-500">When ON, Luca himself answers a buyer's very first "Is this available?" message — and only that message — with one fixed reply, after checking the car is really still in your inventory. Everything else stays draft-only: any extra question, a second message, or a car he can't verify means no auto-reply. Needs helper 2.1.214 or newer. Off by default; turning this off stops it instantly.</span>
         </div>
         <label class="relative inline-flex items-center cursor-pointer">
           <input type="checkbox" id="lucaAutoReplyToggle" class="sr-only peer" onchange="lucaAutoReplyToggleChanged(this)">
@@ -2325,7 +2325,7 @@ body.dark-shell #inventoryTableBody .text-blue-600 { color: var(--d-link-bright)
             <i class="fa-solid fa-download"></i>
             <span>Download the helper (ZIP)</span>
           </a><br>
-          <span class="text-xs text-slate-400">Helper 2.213 — manual install</span></span>
+          <span class="text-xs text-slate-400">Helper 2.214 — manual install</span></span>
         </li>
         <li class="flex gap-3">
           <span class="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0">2</span>
@@ -6482,7 +6482,7 @@ let marketplaceSweepEnabled = false;
 let lucaCaptureEnabled = false;
 let lucaCaptureStoredFlag213 = false;
 const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
-const CAPTURE_REVIVE_MIN_HELPER = "2.1.213";
+const CAPTURE_REVIVE_MIN_HELPER = "2.1.214";
 function lucaCaptureRefresh213() {
   const v = (typeof helperPongVersion === "string" && helperPongVersion) ? helperPongVersion : null;
   lucaCaptureEnabled = !!(lucaCaptureStoredFlag213
@@ -22122,7 +22122,7 @@ let extPongListener = null;
 // self-reported version against it and calls out an out-of-date helper
 // instead of a bare "ready" (Matthew, 2026-10-25 — a v2.1.11 install
 // happily reported "ready" before the helper could report a version).
-const EXPECTED_EXT_VERSION = "2.1.213";
+const EXPECTED_EXT_VERSION = "2.1.214";
 // Stored helper version (2026-10-28): the PONG in checkExtensionStatus
 // and the sign-in probe below carry the helper's self-reported version.
 // Persist it on user_settings (helper_version / helper_seen_at) so Ask

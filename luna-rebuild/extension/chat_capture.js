@@ -542,6 +542,13 @@
     "Buyer details": 1, "Seller details": 1,
     "Send a quick response": 1,
     "View buyer": 1, "View seller": 1, "More options": 1,
+    // [CAPTURE-SPEED-214 / C] The similar-items link family:
+    // "View similar items" was stored as an inbound buyer
+    // message on the 2027-01-01 rig (it rendered as bubble #1
+    // in the app panel). Whole-text labels, same class as the
+    // other chrome above — a buyer sentence mentioning items
+    // is untouched, the bare link text never is a message.
+    "View similar items": 1, "See similar items": 1, "Shop similar items": 1,
     // v2.50 (sync repair): the generic participant placeholder and
     // composer/header furniture from half-rendered threads —
     // Matthew's live junk rows, 2026-10-27. Never a message body,
@@ -1717,6 +1724,7 @@
       if (t === "Message sent" || t === "Message delivered") continue;
       if (/^Send a quick response\b/.test(t) && /Tap a response to send it/.test(t)) continue; // [CAPTURE-REVIVE-213 / S4] the FUSED quick-response card (header + instruction in one node) — the whole-text rule below cannot see it; Facebook furniture, never a buyer message
       if (/Messages and calls are secured with end-to-end encryption/.test(t)) continue; // [CAPTURE-REVIVE-213 / S4] the E2EE furniture sentence, never a buyer message // status furniture, not a message
+      if (/^(View|See|Shop|Browse) similar items\.?$/i.test(t)) continue; // [CAPTURE-SPEED-214 / C] the similar-items link, whole-text — Facebook furniture, never a buyer message (rig 2027-01-01: stored as bubble #1)
       if (/^(View buyer|More options|Privacy & support|Messages|Send a quick response|Marketplace)$/.test(t)) continue;
       if (/^Conversation titled /.test(t)) continue;
       if (/^Conversation with /.test(t)) continue; // v2.50: half-rendered thread header
@@ -2218,11 +2226,31 @@
       }
       if (snippet.length < 2) continue;
       if (/Messages and calls are secured with end-to-end encryption/.test(snippet)) continue; // [CAPTURE-REVIVE-213 / S4] the E2EE furniture sentence is not a buyer message (longest-segment rule used to store it as one); the worker-side guard in handleChatSnippets backs this up
+      if (/^(View|See|Shop|Browse) similar items\.?$/i.test(snippet)) continue; // [CAPTURE-SPEED-214 / C] the similar-items link is not a buyer message; the worker-side guard in handleChatSnippets backs this up
       if (isChromeText(snippet, null)) continue; // v2.1.48: a chrome label is not a snippet
+      // [CAPTURE-SPEED-214 / A] Row identity rides along: the
+      // same name/label parse collectThreadStubs performs, so
+      // the worker's snippet lane can CREATE the prospect for a
+      // brand-new thread from this record alone (previously the
+      // snippet carried no identity and an unknown thread was
+      // dropped no matter how fast it arrived). Rough is fine —
+      // full captures self-heal names/labels exactly as they do
+      // for stubs; a wrong THREAD still cannot happen, the key
+      // comes from the href.
+      var nm214 = segs[0] || "";
+      var youAt214 = nm214.indexOf("You:");
+      if (youAt214 > 0) nm214 = nm214.slice(0, youAt214).trim();
+      if (nm214.length > 30) nm214 = "";
+      if (!nm214 || /\$/.test(nm214) || /^(Chats|Marketplace|New message)/i.test(nm214)) nm214 = "";
+      if (isJunkName(nm214)) nm214 = "";
+      var vm214 = rowText.match(/\$\d[\d,]*\s*-\s*[^·]{4,80}/);
       out.push({
         threadRef: "https://www.facebook.com/messages/t/" + key,
         snippet: snippet.slice(0, 140),
-        direction: direction
+        direction: direction,
+        buyerName: nm214,
+        vehicleText: vm214 ? cleanListingLabel(vm214[0]) : "",
+        surface: (window.location.pathname || "").indexOf("/marketplace/inbox") === 0 ? "marketplace_inbox" : ""
       });
     }
     return out;
@@ -2737,6 +2765,7 @@
       if (t === "Message sent" || t === "Message delivered") continue;
       if (/^Send a quick response\b/.test(t) && /Tap a response to send it/.test(t)) continue; // [CAPTURE-REVIVE-213 / S4] the FUSED quick-response card (header + instruction in one node) — the whole-text rule below cannot see it; Facebook furniture, never a buyer message
       if (/Messages and calls are secured with end-to-end encryption/.test(t)) continue; // [CAPTURE-REVIVE-213 / S4] the E2EE furniture sentence, never a buyer message
+      if (/^(View|See|Shop|Browse) similar items\.?$/i.test(t)) continue; // [CAPTURE-SPEED-214 / C] the similar-items link, whole-text — Facebook furniture, never a buyer message
       if (/^(View buyer|More options|Privacy & support|Messages|Send a quick response|Marketplace)$/.test(t)) continue;
       if (/^Conversation titled /.test(t)) continue;
       if (/^Conversation with /.test(t)) continue;
@@ -4276,7 +4305,16 @@
     var jobs = [];
     try {
       if (onInboxListSurface()) {
-        collectThreadStubs().forEach(function (c) { jobs.push(sendCaptureTracked(c)); });
+        // [CAPTURE-SPEED-214 / A] Stub captures are awaited
+        // BEFORE the snippet lane runs: a brand-new thread's
+        // prospect shell should exist by the time its first
+        // message is judged, not race it. (The worker's
+        // snippet lane can now create the prospect itself as
+        // the backstop — this ordering just makes the common
+        // path deterministic.)
+        var stubJobs214 = [];
+        collectThreadStubs().forEach(function (c) { stubJobs214.push(sendCaptureTracked(c)); });
+        await Promise.all(stubJobs214);
         var snippets = collectThreadSnippets().concat(collectInboxButtonRows());
         if (snippets.length) {
           jobs.push(new Promise(function (resolve) {
@@ -4331,6 +4369,74 @@
     } catch (e) { /* heuristics must never break the page */ }
   }
 
+  // [CAPTURE-SPEED-214 / A] INSTANT-SYNC FAST LANE.
+  // Measured live 2027-01-01: a message in an already-open
+  // thread synced in ~50s, but a FIRST message in a brand-new
+  // thread (sent 09:07 ET) was still uncaptured at 09:12 —
+  // new-thread discovery waited on the walk / app-poke cadence,
+  // and the worker's snippet lane dropped unknown threads.
+  // This lane watches the inbox LIST for row changes and
+  // harvests a newly-appearing (or newly-changed) row in the
+  // same beat: its stub capture first, then its snippet, both
+  // sent immediately — not on the 45s interval and not on the
+  // 2s/6s observer cadence above. Signatures dedupe rows whose
+  // text has not changed (the worker dedupes again server-side,
+  // so a re-send is harmless; a MISSED row is the failure this
+  // lane exists to kill). HARD RULE: this lane reads rendered
+  // row text only — it never clicks a row, never navigates,
+  // never opens a thread, so it can never clear an unread
+  // marker. The pilot gate parks it exactly like every other
+  // lane (ccCaptureOff392, and the worker refuses regardless).
+  var alFast214Seen = {}; // row key -> last harvested signature
+  async function autoPassFast214() {
+    if (!onInboxListSurface()) return { skipped: "not_list" };
+    ccCaptureRefresh392();
+    if (ccCaptureOff392()) return { skipped: "capture_off" };
+    var stubs = collectThreadStubs();
+    var snippets = collectThreadSnippets().concat(collectInboxButtonRows());
+    var newSeen214 = {};
+    var changedStubs214 = [];
+    var changedSnips214 = [];
+    stubs.forEach(function (c) {
+      var k = threadKeyOf(c.threadUrl || "");
+      if (!k) return;
+      var sig = String(c.buyerName || "") + "|" + String(c.vehicleText || "");
+      newSeen214["s:" + k] = sig;
+      if (alFast214Seen["s:" + k] !== sig) changedStubs214.push(c);
+    });
+    snippets.forEach(function (sn) {
+      var k = sn.rowKind === "inbox_button"
+        ? "b:" + String(sn.buyerName || "") + "|" + String(sn.vehicleLabel || "")
+        : "t:" + threadKeyOf(sn.threadRef || "");
+      if (!k || k === "t:") return;
+      var sig = String(sn.snippet || "") + "|" + String(sn.direction || "");
+      newSeen214[k] = sig;
+      if (alFast214Seen[k] !== sig) changedSnips214.push(sn);
+    });
+    // The seen-map is rebuilt from the CURRENT list each pass:
+    // a row that scrolls out and back re-harvests (harmless,
+    // worker dedupes), and the map can never grow past the list.
+    alFast214Seen = newSeen214;
+    if (!changedStubs214.length && !changedSnips214.length) return { changed: 0 };
+    // Stub first, awaited: the prospect shell lands before the
+    // snippet lane judges the thread (the worker can also
+    // create from the snippet record itself — belt and braces).
+    for (var fi = 0; fi < changedStubs214.length; fi++) {
+      await sendCaptureTracked(changedStubs214[fi]);
+    }
+    if (changedSnips214.length) {
+      await new Promise(function (resolve) {
+        try {
+          chrome.runtime.sendMessage({ type: "AUTOLAUNCH_CHAT_SNIPPETS", snippets: changedSnips214 }, function () {
+            void chrome.runtime.lastError;
+            resolve(null);
+          });
+        } catch (e) { resolve(null); }
+      });
+    }
+    return { changed: changedStubs214.length + changedSnips214.length };
+  }
+
   // Fast pickup (v2.1.33): a new buyer message rewrites its list row
   // within seconds. Watch the list for changes and run a pass shortly
   // after (debounced, at most ~4x a minute) instead of waiting out the
@@ -4350,6 +4456,27 @@
     });
     listObserver.observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) { /* the 45s timer still covers it */ }
+
+  // [CAPTURE-SPEED-214 / A] The fast lane's own observer:
+  // 300ms debounce, 1.5s minimum gap — a new buyer's row is
+  // harvested within about a second of Facebook painting it,
+  // instead of the 2s/6s cadence above (kept for chat surfaces
+  // and as this lane's backstop) or the 45s timer.
+  var fast214Timer = null;
+  var lastFast214 = 0;
+  try {
+    var fastObserver214 = new MutationObserver(function () {
+      if (!onInboxListSurface()) return;
+      if (fast214Timer) return;
+      fast214Timer = setTimeout(function () {
+        fast214Timer = null;
+        if (Date.now() - lastFast214 < 1500) return;
+        lastFast214 = Date.now();
+        autoPassFast214();
+      }, 300);
+    });
+    fastObserver214.observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) { /* the 45s timer and the v2.1.33 observer still cover the list */ }
 
   // Facebook is a SPA: the button must survive route changes.
   setInterval(injectButton, 1500);
@@ -4696,6 +4823,58 @@
     }
     return true;
   }
+  // [CAPTURE-SPEED-214 / B] Grouped-tail delivery verify.
+  // Live trace, 2027-01-01 rig stage 2: a repeat send of an
+  // identical text committed (dlv_type) and submitted
+  // (dlv_submit), yet dlv_verify read baseCount 1, matchCount 1
+  // on all six attempts and the row was written failed — while
+  // the message HAD delivered (proven on the receiving side).
+  // Facebook renders consecutive same-sender messages as ONE
+  // grouped node, so the OUT-bubble count for the exact body
+  // can never rise on an immediate repeat. These helpers give
+  // the verify a second, independent witness: the tail outbound
+  // group's combined text. Success also counts when that text
+  // GREW by the sent body — it ends with the body and is longer
+  // than the pre-send snapshot by at least the body, or the
+  // body's occurrence count inside the tail group increased
+  // (the two bodies fused into one node). Neither witness can
+  // fire on an unchanged thread, so a send that never landed
+  // still fails honestly. Pure functions of (msgs, want, base)
+  // so the harness exercises the exact shipped logic.
+  function alDlvTail214(msgs) {
+    var last = "";
+    var list = msgs || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].direction === "out") last = String(list[i].body || "");
+    }
+    return last;
+  }
+  function alDlvSeg214(tailNorm, want) {
+    if (!tailNorm || !want) return 0;
+    var n = 0, idx = 0;
+    while (idx <= tailNorm.length - want.length) {
+      var j = tailNorm.indexOf(want, idx);
+      if (j < 0) break;
+      n++;
+      idx = j + Math.max(1, want.length);
+    }
+    return n;
+  }
+  function alDlvVerify214(msgs, want, baseCount, baseTailNorm, baseSeg) {
+    var list = msgs || [];
+    var nowCount = 0;
+    for (var i = 0; i < list.length; i++) {
+      var mm = list[i];
+      if (mm.direction === "out" && (normMsg(mm.body) === want || normMsg(mm.body).indexOf(want.slice(0, 60)) === 0)) nowCount++;
+    }
+    var tail = normMsg(alDlvTail214(list));
+    var seg = alDlvSeg214(tail, want);
+    var countUp = nowCount > baseCount;
+    var segUp = seg > baseSeg;
+    var grew = !!want && tail.length - String(baseTailNorm || "").length >= want.length && tail.slice(-want.length) === want;
+    return { hit: !!(countUp || segUp || grew), nowCount: nowCount, tail: tail, seg: seg, countUp: countUp, segUp: segUp, grew: grew };
+  }
+
   async function deliverPending(p) {
     var result = { ok: false, error: null };
     ccDlvAttempt315 = 0;
@@ -4803,6 +4982,13 @@
         return n;
       };
       var baseCount213 = countOut213();
+      // [CAPTURE-SPEED-214 / B] Tail snapshot, same moment as
+      // the count baseline: the last OUT group's combined
+      // text (normalized) and how many times the body already
+      // occurs inside it. The verify below accepts growth of
+      // either witness — count OR tail — never neither.
+      var baseTail214 = normMsg(alDlvTail214(findMessages()));
+      var baseSeg214 = alDlvSeg214(baseTail214, want);
       // ---- SUBMIT: only ever reached with the body
       // SEEN sitting in the composer.
       if (attachedOk) {
@@ -4834,11 +5020,18 @@
         // [CAPTURE-REVIVE-213 / S3] The count of matching
         // OUT bubbles must EXCEED the pre-submit baseline —
         // existence alone no longer proves this send.
-        var nowCount213 = countOut213();
-        var inThread = nowCount213 > baseCount213;
+        // [CAPTURE-SPEED-214 / B] OR the tail outbound group
+        // must have GROWN by the body: Facebook groups
+        // back-to-back same-sender messages into one node, so
+        // an immediate repeat of an identical text can never
+        // raise the count (rig stage 2, 2027-01-01: verified
+        // failed on a message that had in fact delivered).
+        var v214 = alDlvVerify214(msgs, want, baseCount213, baseTail214, baseSeg214);
+        var nowCount213 = v214.nowCount;
+        var inThread = v214.hit;
         try {
           ccDlvAttempt315 += 1;
-          ccDlv("dlv_verify", { attempt: ccDlvAttempt315, composerText: textOf(composer).slice(0, 120), threadHasBody: inThread, baseCount: baseCount213, matchCount: nowCount213, tailBubbles: msgs.slice(-3).map(function (mm) { return { dir: mm.direction, text: String(mm.body || "").slice(0, 80) }; }) }, p.threadRef);
+          ccDlv("dlv_verify", { attempt: ccDlvAttempt315, composerText: textOf(composer).slice(0, 120), threadHasBody: inThread, baseCount: baseCount213, matchCount: nowCount213, tailSeg: v214.seg, tailGrew: v214.grew, tailBubbles: msgs.slice(-3).map(function (mm) { return { dir: mm.direction, text: String(mm.body || "").slice(0, 80) }; }) }, p.threadRef);
         } catch (e) { /* fail-silent */ }
         if (inThread) return true;
         return null;

@@ -2345,6 +2345,25 @@ function lucaAutoReplySnippetText(raw) {
   return t.trim();
 }
 
+// [CAPTURE-SPEED-214 / C] Worker-side furniture guard: the
+// Facebook-chrome texts that must never be stored as a buyer
+// message from ANY lane — the E2EE sentence (the 2.1.213
+// guard, folded in here), the fused quick-response card, and
+// the similar-items link family ("View similar items" was
+// stored as an inbound buyer message on the 2027-01-01 rig
+// and rendered as bubble #1 in the app panel). Whole-text /
+// anchored matches only, same discipline as the scrape-side
+// cuts in chat_capture.js: a buyer sentence that merely
+// mentions these words is a message and survives.
+function alFurniture214(text) {
+  const t = String(text || "").trim();
+  if (!t) return false;
+  if (/Messages and calls are secured with end-to-end encryption/.test(t)) return true;
+  if (/^(View|See|Shop|Browse) similar items\.?$/i.test(t)) return true;
+  if (/^Send a quick response\b/.test(t) && /Tap a response to send it/.test(t)) return true;
+  return false;
+}
+
 // Facebook's first-contact system line (v2.1.106, note
 // 59): the /marketplace/inbox preview of a first listing
 // inquiry is FB's own sentence, not the buyer's words —
@@ -2859,7 +2878,7 @@ async function handleCaptureChat(capture, opts) {
   // follows it in the batch. A name written anywhere else,
   // or as the only buyer message, is kept.
   const captureMessages311 = (capture.messages || []).filter(m =>
-    !(m && typeof m.body === "string" && /^.+ is waiting for your response\.?$/.test(m.body.trim())));
+    !(m && typeof m.body === "string" && (/^.+ is waiting for your response\.?$/.test(m.body.trim()) || alFurniture214(m.body)))); // [CAPTURE-SPEED-214 / C] furniture belt: the worker drops what the scrape cuts, on every capture path
   const firstBuyer311 = captureMessages311.findIndex(m => m && m.direction !== "out");
   if (firstBuyer311 >= 0) {
     const buyerCount311 = captureMessages311.filter(m => m && m.direction !== "out").length;
@@ -2956,7 +2975,7 @@ async function handleCaptureChat(capture, opts) {
 // Any other account, any older helper, any absent/NULL/failed read
 // stays OFF, exactly as the retirement left it.
 const CAPTURE_REVIVE_OWNER_ID = "40a95557-504a-460f-a891-462bb2b4f25c";
-const CAPTURE_REVIVE_MIN_VERSION = "2.1.213";
+const CAPTURE_REVIVE_MIN_VERSION = "2.1.214"; // [CAPTURE-SPEED-214] floor bumped with the build, per the release pattern (an older helper can never run the fast lane)
 function alVersionCmp213(a, b) {
   const pa = String(a || "").split(".").map(x => parseInt(x, 10) || 0);
   const pb = String(b || "").split(".").map(x => parseInt(x, 10) || 0);
@@ -2994,7 +3013,7 @@ async function handleChatSnippets(snippets) {
   if (!(await lucaCaptureEnabled392(userId))) { alCapOutcome213("snippets", null, { stored: 0, skipped: "capture_off" }); return { stored: 0, skipped: "capture_off" }; }
   if (!userId || !Array.isArray(snippets) || !snippets.length) return { stored: 0 };
   const norm = (s) => (s || "").trim().toLowerCase();
-  const rows = await sbGet(`prospects?user_id=eq.${userId}&select=id,thread_ref&order=created_at.desc&limit=200`);
+  const rows = await sbGet(`prospects?user_id=eq.${userId}&select=id,name,vehicle_label,thread_ref&order=created_at.desc&limit=200`); // [CAPTURE-SPEED-214 / A] name+label ride along: the new-thread lane below matches/creates by them
   const byThread = new Map();
   rows.forEach(r => { if (r.thread_ref) byThread.set(alThreadKey(r.thread_ref), r); });
   // [CAPTURE-REVIVE-213 / S5] Exact lookup for any snippet ref
@@ -3022,16 +3041,120 @@ async function handleChatSnippets(snippets) {
   // from ever deciding (also the salvage chain).
   // A snippet nominates; it never decides.
   try { await lucaAutoReplyNoteCandidates(userId, snippets); } catch (e) { /* auto-reply trigger is fail-open */ }
+
+  // [CAPTURE-SPEED-214 / A] NEW-THREAD CREATION LANE.
+  // Measured live 2027-01-01: a brand-new thread's first
+  // message (sent 09:07 ET) was still uncaptured at 09:12 —
+  // this lane used to file snippets ONLY for prospects that
+  // already existed, so a new thread waited for a walk or an
+  // app poke to birth its prospect, and the buyer's first
+  // message sat in the inbox while the buyer shopped other
+  // cars. Now a snippet record that carries row identity
+  // (chat_capture sends buyerName/vehicleText for anchor rows
+  // since this build; button rows always carried them) can
+  // CREATE the prospect here, under the exact discipline of
+  // handleCaptureChat's create path: the pilot gate already
+  // ran at this function's head, the tombstone check runs
+  // before creation, and autoCreateGate must return a
+  // positive seller-side signal (Marketplace-inbox surface,
+  // or the label matching one of the user's own posted cars)
+  // — no signal, no creation, fail closed exactly as before.
+  // Creation is not storage: the store loop below still
+  // applies every content guard, and a system line or
+  // furniture text creates nothing and files nothing.
+  const newProspects214 = new Set();
+  const buttonProspect214 = new Map();
+  const blKey214 = (n, l) => lucaAutoReplyNameKey(n) + "|" + lucaAutoReplyLabelKey(l);
+  let postedCars214 = null;
+  const gateCtx214 = async () => {
+    if (postedCars214) return { postedCars: postedCars214 };
+    try {
+      postedCars214 = await sbGet(`scraped_inventory?user_id=eq.${userId}&marketplace_posted_at=not.is.null&select=year,make,model&limit=300`) || [];
+    } catch (e) { postedCars214 = []; }
+    return { postedCars: postedCars214 };
+  };
+  const createProspect214 = async (name214, label214, threadRef214) => {
+    const created = await sbPost("prospects", {
+      user_id: userId,
+      name: name214,
+      vehicle_label: label214 || null,
+      stage: "new",
+      source: "marketplace",
+      thread_ref: threadRef214 || null,
+      notes: "Captured from a Marketplace chat by Luca."
+    });
+    const p = created && created[0];
+    if (p) { newProspects214.add(p.id); rows.push(p); }
+    return p || null;
+  };
+  for (const sn of (snippets || []).slice(0, 15)) {
+    if (!sn) continue;
+    const body214 = String(sn.snippet || "").trim();
+    if (sn.rowKind === "inbox_button") {
+      const nmB214 = String(sn.buyerName || "").trim();
+      const lbB214 = String(sn.vehicleLabel || "").trim();
+      if (!nmB214 || !lbB214) continue;
+      const hitsB214 = rows.filter(p => p &&
+        lucaAutoReplyNameKey(p.name) === lucaAutoReplyNameKey(nmB214) &&
+        lucaAutoReplyLabelKey(p.vehicle_label) === lucaAutoReplyLabelKey(lbB214));
+      if (hitsB214.length === 1) { buttonProspect214.set(blKey214(nmB214, lbB214), hitsB214[0]); continue; }
+      if (hitsB214.length > 1) continue; // ambiguous — never guess, never duplicate
+      const gateB214 = autoCreateGate({ buyerName: nmB214, vehicleText: lbB214, surface: "marketplace_inbox", sellerContext: false, selfFbId: "", buyerFbId: "" }, await gateCtx214());
+      if (!gateB214.create) continue;
+      const pB214 = await createProspect214(nmB214, lbB214, null);
+      if (pB214) buttonProspect214.set(blKey214(nmB214, lbB214), pB214);
+      continue;
+    }
+    if (sn.direction === "out") continue;
+    const k214 = alThreadKey(sn.threadRef || "");
+    if (!k214 || byThread.has(k214)) continue;
+    if (body214.length < 2) continue;
+    if (lucaAutoReplyIsSystemLine(lucaAutoReplySnippetText(body214))) continue; // FB's system line nominates only — it is not buyer words and cannot birth a filed message
+    if (alFurniture214(body214)) continue;
+    if (/^[.·]?\s*\d{1,3}\s*[mhdw]$/i.test(body214)) continue;
+    if (lucaAutoReplyIsRepTemplateText(body214)) continue;
+    const nm214 = String(sn.buyerName || "").trim();
+    const lb214 = String(sn.vehicleText || "").trim();
+    if (!nm214) continue;
+    if (/^\d+$/.test(k214)) {
+      try {
+        const tombs214 = await sbGet(`prospect_tombstones?user_id=eq.${userId}&thread_ref=eq.${encodeURIComponent(k214)}&select=id&limit=1`);
+        if (tombs214 && tombs214.length) continue; // a deleted thread stays deleted
+      } catch (e) { /* read failed — the gate below still guards creation */ }
+    }
+    const gate214 = autoCreateGate({ buyerName: nm214, vehicleText: lb214, surface: sn.surface || "", sellerContext: false, selfFbId: "", buyerFbId: "" }, await gateCtx214());
+    if (!gate214.create) continue;
+    const p214 = await createProspect214(nm214, lb214, (sn.threadRef || "").slice(0, 300));
+    if (p214) byThread.set(k214, p214);
+  }
+
   let stored = 0;
+  const filedFirst214 = [];
   for (const sn of snippets.slice(0, 15)) {
-    // v2.1.108 (note 60): button records are never stored.
-    if (sn && sn.rowKind === "inbox_button") continue;
-    const prospect = byThread.get(alThreadKey(sn.threadRef || ""));
+    // v2.1.108 (note 60): button records are never stored —
+    // [CAPTURE-SPEED-214 / A] with ONE scoped exception: a
+    // prospect THIS call created from the button row itself.
+    // Its preview is the thread's first inbound line from
+    // list-surface data, and filing it is what lands a
+    // brand-new Marketplace-inbox thread in seconds instead
+    // of at the next thread open. Pre-existing prospects keep
+    // the never-stored rule exactly as before.
+    let prospect = null;
+    let isButton214 = false;
+    if (sn && sn.rowKind === "inbox_button") {
+      prospect = buttonProspect214.get(blKey214(sn.buyerName || "", sn.vehicleLabel || "")) || null;
+      if (!prospect || !newProspects214.has(prospect.id)) continue;
+      isButton214 = true;
+    } else {
+      prospect = byThread.get(alThreadKey(sn.threadRef || ""));
+    }
     const body = String(sn.snippet || "").trim();
     if (!prospect || body.length < 2) continue;
     // v2.1.106 (note 59): FB's first-contact system line is a
     // nomination signal, never a message — it is never stored.
     if (lucaAutoReplyIsSystemLine(lucaAutoReplySnippetText(body))) continue;
+    if (isButton214 && lucaAutoReplyIsWaitingNudge(body)) continue; // FB's awaiting-reply nudge is chrome, not buyer words
+    if (alFurniture214(body)) continue; // [CAPTURE-SPEED-214 / C] worker-side furniture guard — no lane stores Facebook's own words (similar-items family, fused quick-response card, E2EE)
     // v2.1.134 (note 84): a snippet that is ONLY a relative time
     // label (".5m", "5m", "2h") is the row's timestamp segment,
     // never a message — the segment filter upstream misses the
@@ -3049,7 +3172,17 @@ async function handleChatSnippets(snippets) {
     if (/Messages and calls are secured with end-to-end encryption/.test(body)) continue;
     const direction = sn.direction === "out" ? "out" : "in";
     const recent = await sbGet(`closer_messages?user_id=eq.${userId}&prospect_id=eq.${prospect.id}&select=body,direction&order=created_at.desc&limit=30`);
-    if (!recent.length) continue; // v2.1.105 (note 58): no captured messages yet — the nomination above owns this thread; a stored preview would be mistaken for a capture downstream.
+    // [CAPTURE-SPEED-214 / A] A prospect created by THIS call
+    // has no captured messages yet BY DEFINITION — the note-58
+    // skip below exists so a preview is never mistaken for a
+    // capture on a thread the nomination lane owns. Here the
+    // filing IS the capture event: this snippet is the
+    // thread's first inbound message, from list-surface data,
+    // and storing it is the defect-A fix. The exemption is
+    // scoped to prospects born in this call; every other
+    // thread keeps the note-58 rule byte-for-byte.
+    const isNew214 = newProspects214.has(prospect.id);
+    if (!recent.length && !isNew214) continue; // v2.1.105 (note 58): no captured messages yet — the nomination above owns this thread; a stored preview would be mistaken for a capture downstream.
     const covered = recent.some(m => {
       const b = norm(m.body);
       const s = norm(body);
@@ -3065,9 +3198,22 @@ async function handleChatSnippets(snippets) {
       body: body.slice(0, 500)
     }]);
     stored++;
+    if (isNew214 && direction === "in") filedFirst214.push(prospect);
   }
-  alCapOutcome213("snippets", null, { stored: stored, offered: snippets.length });
-  return { stored };
+  // [CAPTURE-SPEED-214 / A] Immediate evaluation: a first
+  // message filed by this call is judged NOW, in this same
+  // worker turn — the availability decision no longer waits
+  // for the 60s POLL_ALARM tick (the poll stays as backstop,
+  // and lucaAutoReplyEvaluate self-guards: pilot gate, one
+  // decision per thread, toggle, inventory and first-message
+  // rules all unchanged). Fail-open, exactly like the
+  // handleCaptureChat hook.
+  for (const p214 of filedFirst214) {
+    try { await lucaAutoReplyEvaluate(userId, p214); } catch (e) { /* auto-reply is fail-open */ }
+    try { await lucaAutoReply2Evaluate(userId, p214); } catch (e) { /* auto-reply 2 is fail-open */ }
+  }
+  alCapOutcome213("snippets", null, { stored: stored, offered: snippets.length, created: newProspects214.size, firstFiled: filedFirst214.length });
+  return { stored, created: newProspects214.size };
 }
 
 
@@ -4213,7 +4359,7 @@ let outboundBusy = false;
 async function checkOutboundReplies() {
   // [CAPTURE-REVIVE-213] The Item 4 early return is removed; the
   // claim engine runs again, behind lucaCaptureEnabled392() (pilot
-  // owner + helper >= 2.1.213 + stored flag) at its head below.
+  // owner + helper >= 2.1.214 + stored flag) at its head below.
   if (outboundBusy) return;
   outboundBusy = true;
   try {
