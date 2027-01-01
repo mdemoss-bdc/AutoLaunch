@@ -39,6 +39,14 @@
 // confirmed contract, validates the reason vocabulary, and records
 // the server time, the reason, and the owner on the contract row.
 //
+// CANDIDATE (rep-promise-build): adds the promise-approval actions
+// list_promises and decide_promise (006_rep_promise_approvals.sql).
+// The Owner sees the exact submitted words and approves or declines
+// them as-is: this function passes only the promise id and the
+// decision, never a text, so an approval cannot restate or alter
+// the promise. Approval is what writes the words onto the contract
+// record (in the database, same transaction, server timestamp).
+//
 // CANDIDATE (rep-selfdeal-build): adds the self-dealing guard
 // actions. create_contract first reads the dealer account's
 // verified email from the account record and passes it to the
@@ -255,6 +263,14 @@ Deno.serve(async (req) => {
       return call("rep_books_delete_payment", { p_id: b["id"] });
     case "books_rep_ytd":
       return call("rep_books_rep_ytd", { p_year: b["year"] });
+    case "list_promises":
+      return call("rep_owner_list_promises", {});
+    case "decide_promise":
+      return call("rep_owner_decide_promise", {
+        p_id: b["id"],
+        p_decision: b["decision"],
+        p_owner_id: userData.user.id,
+      });
     case "end_contract":
       return call("rep_owner_end_contract", {
         p_contract_id: b["id"],

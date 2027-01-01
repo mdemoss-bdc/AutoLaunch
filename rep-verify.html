@@ -26,6 +26,10 @@
   .statebox.voidbox { background:#fef2f2; border:1px solid #fca5a5; color:#991b1b; font-weight:600; }
   .statebox.discardbox { background:#f1f5f9; border:1px solid var(--line); color:var(--ink); }
   .statebox a { font-weight:700; }
+  .amendbox { background:#f0fdf4; border:1px solid #bbf7d0; color:var(--ink); }
+  .amendbox .ahead { font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.06em; color:#166534; }
+  .amendbox .atext { font-size:15px; font-weight:600; margin-top:6px; white-space:pre-wrap; }
+  .amendbox .awhen { font-size:12.5px; color:var(--muted); margin-top:6px; }
   .err { color:#b91c1c; font-weight:600; }
 </style>
 </head>
@@ -48,6 +52,7 @@
     <div class="statebox voidbox" id="voidedNotice" style="display:none;"></div>
     <div class="statebox endedbox" id="endedNotice" style="display:none;"></div>
     <div class="statebox discardbox" id="discardedNotice" style="display:none;"></div>
+    <div id="amendments"></div>
     <p class="note">A printed contract is a copy. If anything on the paper does not match what this page shows, the paper has been changed and this record governs. This page shows contract facts only. It never shows tax IDs, bank details, or any other private information.</p>
   </div>
 </main>
@@ -59,6 +64,16 @@ const REP_VERIFY_RPC = "https://api.autolaunch.org/rest/v1/rpc/rep_verify_contra
 const SUPABASE_ANON_KEY = "sb_publishable_hkEU-TniEPk-ShSxBZQ-kQ_zGrDUC8w";
 
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+function fmtETTime(iso) {
+  const d = new Date(iso);
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York",
+    year: "numeric", month: "numeric", day: "numeric",
+    hour: "numeric", minute: "2-digit", timeZoneName: "short" }).formatToParts(d);
+  const g = k => { const x = parts.find(p => p.type === k); return x ? x.value : ""; };
+  return MONTHS[Number(g("month")) - 1] + " " + Number(g("day")) + ", " + g("year")
+    + ", " + g("hour") + ":" + g("minute") + " " + g("dayPeriod") + " " + g("timeZoneName");
+}
+
 function fmtET(iso) {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York",
     year: "numeric", month: "numeric", day: "numeric" }).formatToParts(new Date(iso));
@@ -130,6 +145,26 @@ function fmtET(iso) {
         dn.appendChild(document.createTextNode("."));
       }
       dn.style.display = "block";
+    }
+    const amps = Array.isArray(r.approved_promises) ? r.approved_promises : [];
+    if (amps.length) {
+      const wrap = document.getElementById("amendments");
+      amps.forEach(ap => {
+        const box = document.createElement("div");
+        box.className = "statebox amendbox";
+        const head = document.createElement("div");
+        head.className = "ahead";
+        head.textContent = "Approved promise — part of this contract";
+        const txt = document.createElement("div");
+        txt.className = "atext";
+        txt.textContent = ap.text || "";
+        const when = document.createElement("div");
+        when.className = "awhen";
+        when.textContent = "Approved by the Owner and recorded on this contract on "
+          + fmtETTime(ap.approved_at) + ", word for word as approved.";
+        box.appendChild(head); box.appendChild(txt); box.appendChild(when);
+        wrap.appendChild(box);
+      });
     }
     state.style.display = "none";
     const dl = document.getElementById("verifyFacts");
